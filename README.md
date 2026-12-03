@@ -4,7 +4,7 @@
 
 <!-- TODO before launch: a 10-second GIF here showing upload -> workbook. -->
 
-Free and open source. Run it yourself, or use the hosted version (coming soon).
+Free and open source. Run it yourself, or use the hosted version (coming soon; how it works: [docs/HOSTED.md](docs/HOSTED.md)).
 
 ## What it does
 

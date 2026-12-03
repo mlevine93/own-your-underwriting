@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "own-your-underwriting"
-version = "0.2.0"
+version = "0.3.0.dev0"
 description = "Open-source rent roll and T-12 standardization for multifamily underwriting. Every number traced to its source cell."
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }
@@ -17,13 +17,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27"]
+dev = ["pytest>=8", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12"]
+hosted = ["sqlalchemy>=2.0", "stripe>=12", "psycopg[binary]>=3.1"]
 
 [project.scripts]
 oyu = "oyu.cli:main"
+oyu-admin = "oyu.hosted.admin:main"
 
 [tool.setuptools]
-packages = ["oyu"]
+packages = ["oyu", "oyu.hosted"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

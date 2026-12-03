@@ -14,9 +14,8 @@
 - A review screen to fix flagged mappings and re-export
 
 ## v0.3: hosted version
-- Sign-up (name, email, company), Stripe billing, usage limits
-- Saved custom chart of accounts per team
-- Still no file storage by default
+- Built privately (Dec 2026), not deployed: sign-up (name, email, company, role) with email log-in links, waitlist, Free/Pro/Team limits, Stripe billing in test mode, saved mapping per team, anonymous usage stats, account deletion. See docs/HOSTED.md
+- Before launch (Gate 4): Railway + Postgres, Resend email, Stripe live keys, privacy policy and terms, migrations
 
 ## Later
 - Text PDFs, then scanned PDFs (OCR)

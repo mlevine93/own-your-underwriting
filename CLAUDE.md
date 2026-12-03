@@ -9,8 +9,9 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 3. **Tie out.** Compare against the file's own totals (rent roll total row; T-12 Total Income / Total Operating Expenses / NOI). A mismatch is an `error` flag.
 4. **Below NOI stays below NOI:** capex, reserves, debt service, depreciation, non-operating items.
 5. **No real deal data in this repo.** Only synthetic samples from `scripts/make_samples.py`. Real files go in `private/` (git-ignored). Never use any past employer's files, templates, models, or data, and never name the employer.
-6. **Uploads are never stored** by the web app. Keep processing in memory.
+6. **Uploads are never stored** by the web app or the hosted app. Keep processing in memory. Hosted stats are counts only; log errors by type, never by message.
 7. **Every change to parsing or mapping gets a test.** Expected values come from the sample data, not from running the parser.
+8. **Stripe stays in test mode** until Mack approves Gate 4. Don't deploy, create paid resources or point the domain without his go.
 
 ## Layout
 
@@ -21,6 +22,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `oyu/reconcile.py` rent roll vs T-12 checks (tolerances at the top); gaps are warnings, never auto-fixes
 - `oyu/pipeline.py` `process()` + `to_workbook()`
 - `oyu/cli.py` `oyu` command (`--mapping`, `--export-mapping`); `oyu/web.py` FastAPI app: `/` page with a review step, `/api/review` (JSON), `/process` (xlsx), `/api/mapping` (CSV). Stateless: the browser re-sends files each step
+- `oyu/hosted/` the hosted version (v0.3): `app.py` (FastAPI: sign-up, email log-in links, limits, account page), `db.py` (all storage; never files, names or dollars), `billing.py` (Stripe, test mode only), `config.py` (env settings, plan limits, refuses live Stripe keys), `admin.py` (`oyu-admin`). See docs/HOSTED.md
 - `scripts/make_samples.py` builds `samples/` and `samples/expected.json`
 - `scripts/make_pms_samples.py` builds `tests/fixtures/pms/`: synthetic files shaped like Yardi, RealPage, Entrata, AppFolio and ResMan exports (approximations, not copies), plus their `expected.json`
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)
@@ -31,7 +33,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `pip install -e ".[dev]"` then `pytest`
 - `python scripts/make_samples.py` / `python scripts/make_pms_samples.py` after changing sample data
 - `python scripts/coverage.py` to see how the parser does on the messy export shapes
-- `uvicorn oyu.web:app --reload`
+- `uvicorn oyu.web:app --reload` (self-host) / `OYU_SIGNUPS_OPEN=1 uvicorn oyu.hosted.app:app --reload` (hosted, needs `.[hosted]`)
 
 ## License
 
