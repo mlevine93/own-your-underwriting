@@ -120,16 +120,20 @@ def to_workbook(report: Report) -> bytes:
         _widths(ws, [18, 8, 10, 11, 11, 16, 26])
 
         ws = wb.create_sheet("Rent Roll (clean)")
-        _header(ws, 1, ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Status", "Status in file", "Lease start", "Lease end", "Source row"])
+        charges = any(u.charges for u in rr.units)
+        _header(ws, 1, ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Status", "Status in file", "Lease start", "Lease end", "Source row"]
+                + (["Other charges", "Charge detail (code: amount @ cell)"] if charges else []))
         for r, u in enumerate(rr.units, start=2):
             vals = [u.unit, u.floorplan, u.sqft, u.market_rent, u.rent, u.status, u.raw_status, u.lease_start, u.lease_end, u.row_ref]
+            if charges:
+                vals += [u.other_charges, "; ".join(f"{c}: {a:,.2f} @ {ref}" for c, a, ref in u.charges)]
             for c, v in enumerate(vals, start=1):
                 cell = ws.cell(row=r, column=c, value=v)
-                if c in (4, 5):
+                if c in (4, 5, 11):
                     cell.number_format = MONEY2
                 if c in (8, 9) and v:
                     cell.number_format = "yyyy-mm-dd"
-        _widths(ws, [10, 14, 8, 13, 13, 12, 16, 12, 12, 22])
+        _widths(ws, [10, 14, 8, 13, 13, 12, 16, 12, 12, 22] + ([13, 60] if charges else []))
 
         if rr.expirations:
             ws = wb.create_sheet("Lease Expirations")

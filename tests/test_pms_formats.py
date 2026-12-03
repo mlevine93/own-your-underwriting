@@ -21,12 +21,7 @@ FIX = Path(__file__).resolve().parent / "fixtures" / "pms"
 EXPECTED = json.loads((FIX / "expected.json").read_text())
 AS_OF = date.fromisoformat(EXPECTED["as_of"])
 
-KNOWN_GAPS = {
-    "yardi-rent-roll.xlsx": "one row per charge, future-resident section repeats a unit, no status column",
-    "entrata-t12.csv": "no section headers: 'Utility Reimbursement' and 'Model/Admin Units' are ambiguous",
-    "appfolio-t12.xlsx": "24 months with a 24-month Total column: every line flagged",
-    "resman-t12.xlsx": "losses printed as positive numbers under a 'Less:' heading",
-}
+KNOWN_GAPS: dict[str, str] = {}  # file name -> why it fails today; empty means every shape passes
 
 
 def _mark(name):

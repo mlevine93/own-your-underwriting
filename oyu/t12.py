@@ -81,6 +81,23 @@ def _find_header(grid: Grid) -> tuple[int, list[int], int | None] | None:
     return best
 
 
+def _total_covers_all_months(rows: Grid, month_cols: list[int], total_col: int) -> bool:
+    """True when the total column matches the sum of every month column (e.g. a 24-month total)
+    on most rows, and not the sum of the last 12."""
+    all_hits = last12_hits = 0
+    for row in rows:
+        if total_col >= len(row) or row[total_col].number is None:
+            continue
+        vals = [row[i].number or 0.0 for i in month_cols if i < len(row)]
+        all_sum, last_sum = sum(vals), sum(vals[-12:])
+        if abs(all_sum - last_sum) <= 1.0:
+            continue  # this row can't tell the two apart
+        tot = row[total_col].number
+        all_hits += abs(tot - all_sum) <= 1.0
+        last12_hits += abs(tot - last_sum) <= 1.0
+    return all_hits > 0 and all_hits > last12_hits
+
+
 def _label_col(grid: Grid, start: int, first_month: int) -> tuple[int, int | None]:
     """Pick the column left of the months with the most text (labels); a column of mostly codes is the account column."""
     text_counts: dict[int, int] = {}
@@ -117,16 +134,27 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
     if not found:
         raise ValueError("Couldn't find 12 month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
     h_idx, month_cols, total_col = found
+    header = grid[h_idx]
     if len(month_cols) > 12:
         flags.append(Flag("info", "t12", f"Found {len(month_cols)} month columns; using the last 12 as the trailing twelve months."))
+        if total_col is not None and _total_covers_all_months(grid[h_idx + 1 :], month_cols, total_col):
+            flags.append(Flag("info", "t12", f"The '{header[total_col].text}' column is the total of all {len(month_cols)} months, not the trailing 12, so it isn't used. Totals are the sum of the last 12 months.", header[total_col].ref))
+            total_col = None
         month_cols = month_cols[-12:]
-    header = grid[h_idx]
     month_labels = [header[i].text for i in month_cols]
     label_col, account_col = _label_col(grid, h_idx + 1, month_cols[0])
 
     items: list[LineItem] = []
     section: str | None = None
+    less_block = False  # inside a "Less: ..." heading, where losses may be printed as positive numbers
     file_tot: dict[str, tuple[float, str]] = {}
+    # Files without section headers: lines above the first grand income row are income.
+    grand_income_row = None
+    for r_i, row in enumerate(grid[h_idx + 1 :], start=h_idx + 1):
+        if label_col < len(row) and normalize_label(row[label_col].text) in GRAND_INCOME:
+            grand_income_row = r_i
+            break
+    implied_flagged = False
 
     def row_total(row: list[Cell]) -> tuple[float | None, str]:
         if total_col is not None and total_col < len(row) and row[total_col].number is not None:
@@ -134,7 +162,7 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
         vals = [row[i].number for i in month_cols if i < len(row) and row[i].number is not None]
         return (sum(vals), "") if vals else (None, "")
 
-    for row in grid[h_idx + 1 :]:
+    for r_i, row in enumerate(grid[h_idx + 1 :], start=h_idx + 1):
         if label_col >= len(row):
             continue
         label = row[label_col].text
@@ -146,6 +174,7 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
             s = _section_from_header(label)
             if s:
                 section = s
+            less_block = n.startswith("less")
             continue
         if n.startswith(SUBTOTAL_START) or "net operating income" in n:
             tot, ref = row_total(row)
@@ -172,7 +201,21 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
         if file_total is not None and abs(file_total - computed) > 1.0:
             flags.append(Flag("error", "t12", f"'{label}': 12 months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
 
-        category, reason = classify(label, section)
+        line_section = section
+        if section is None and grand_income_row is not None and r_i < grand_income_row:
+            line_section = "income"
+            if not implied_flagged:
+                flags.append(Flag("info", "t12", f"No section headers: lines above '{grid[grand_income_row][label_col].text}' are treated as income, lines below it as expenses.", grid[grand_income_row][label_col].ref))
+                implied_flagged = True
+        category, reason = classify(label, line_section)
+        if line_section != section:
+            reason += " (above the total income row)"
+        if less_block and category in DEDUCTIONS and computed > 0:
+            months = [-v for v in months]
+            computed = -computed
+            file_total = -file_total if file_total is not None else None
+            reason += "; shown as positive under a 'Less:' heading, so subtracted"
+            flags.append(Flag("info", "t12", f"'{label}' is printed as a positive number under a 'Less:' heading; treated as a deduction ({computed:,.2f}).", row[label_col].ref))
         if category is None:
             flags.append(Flag("error", "t12", f"'{label}' couldn't be mapped ({reason}); excluded from NOI until mapped.", row[label_col].ref))
         elif category.startswith("unmapped"):

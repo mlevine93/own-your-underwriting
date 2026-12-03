@@ -28,9 +28,15 @@ FIELDS: dict[str, list[str]] = {
     "tenant": ["tenant", "resident", "resident name", "tenant name", "lessee", "name"],
     "lease_start": ["lease start", "lease from", "lease begin", "start date", "move in", "move in date"],
     "lease_end": ["lease end", "lease to", "lease expiration", "lease exp", "expiration", "expiration date", "end date"],
+    # Multi-line charge rent rolls: one row per lease charge (rent, pet, parking...).
+    "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
+    "charge_amount": ["amount", "charge amount", "charges"],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end"]
+FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+# Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
+RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
+FUTURE_WORDS = ("future", "applicant", "pending move in")
 
 OCCUPIED_WORDS = ("occupied", "occ", "current", "notice", "ntv", "eviction", "leased", "o")
 VACANT_WORDS = ("vacant", "vac", "v", "unrented", "available")
@@ -56,6 +62,11 @@ class Unit:
     lease_end: date | None
     row_ref: str
     refs: dict[str, str] = field(default_factory=dict)  # field -> cell ref
+    charges: list[tuple[str, float, str]] = field(default_factory=list)  # (code, amount, cell ref), multi-line formats
+
+    @property
+    def other_charges(self) -> float:
+        return sum(a for c, a, _ in self.charges if _norm(c) not in RENT_CHARGE_CODES)
 
 
 @dataclass
@@ -170,6 +181,15 @@ def _is_heading_row(row: list[Cell], cols: dict[str, int], unit_cell: Cell) -> b
     return all(c is None or c.is_empty for c in others)
 
 
+def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
+    unit.charges.append((code_cell.text, amt_cell.number, amt_cell.ref))
+
+
+def _row_rent_charge(row: list[Cell], cols: dict[str, int]) -> bool:
+    code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+    return bool(code_cell is not None and _norm(code_cell.text) in RENT_CHARGE_CODES and amt_cell is not None and (amt_cell.number or 0) > 0)
+
+
 def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
     i = cols.get(f)
     if i is None or i >= len(row):
@@ -192,25 +212,42 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     if h_rows == 2:
         flags.append(Flag("info", "rent_roll", f"Header spans two rows (rows {h_idx + 1} and {h_idx + 2}); read as: {', '.join(c.text for c in header_row if c.text)}.", grid[h_idx][0].ref if grid[h_idx] else ""))
     for f in ("market_rent", "rent", "status", "sqft", "lease_end"):
+        if f == "rent" and "charge_amount" in cols:
+            continue  # multi-line charge format: rent comes from the rent charge rows
         if f not in cols:
             flags.append(Flag("warning", "rent_roll", f"No '{f.replace('_', ' ')}' column found; related metrics are skipped or inferred."))
 
+    multi_charge = "charge_amount" in cols and "rent" not in cols
+    if multi_charge:
+        flags.append(Flag("info", "rent_roll", "One row per lease charge: in-place rent is the sum of rent charges (codes: " + ", ".join(sorted(RENT_CHARGE_CODES)) + "); other charges are kept separately.", header_row[cols["charge_amount"]].ref))
     units: list[Unit] = []
     seen: dict[str, str] = {}
     file_totals: dict[str, tuple[float, str]] = {}
+    in_future = False
+    skipped_future = 0
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
+        if texts and _norm(texts[0]).startswith("summary"):
+            flags.append(Flag("info", "rent_roll", "Stopped reading units at the file's summary block.", next(c.ref for c in row if isinstance(c.value, str))))
+            break
         if any(t.startswith(TOTAL_WORDS) for t in texts):
             mr = _get(row, cols, "market_rent")
             if mr is not None and mr.number is not None:
                 file_totals["market_rent"] = (mr.number, mr.ref)
             continue
         if unit_cell is None or unit_cell.is_empty:
+            code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if multi_charge and units and not in_future and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
+                _add_charge(units[-1], code_cell, amt_cell)
             continue
         uid = unit_cell.text
         if _is_heading_row(row, cols, unit_cell):
-            flags.append(Flag("info", "rent_roll", f"Skipped a heading row, not a unit: '{uid}'.", unit_cell.ref))
+            in_future = any(w in _norm(uid) for w in FUTURE_WORDS)
+            flags.append(Flag("info", "rent_roll", f"Skipped a heading row, not a unit: '{uid}'." + (" Rows under it are future residents and aren't counted." if in_future else ""), unit_cell.ref))
+            continue
+        if in_future:
+            skipped_future += 1
             continue
         if uid in seen:
             flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Multi-line charge formats aren't supported in v1; check the file.", unit_cell.ref))
@@ -240,7 +277,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             if status == "unknown":
                 flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
         else:
-            status = "occupied" if (rent or 0) > 0 or tenant.lower() not in ("", "vacant") else "vacant"
+            from_name = _status(tenant) if tenant else "unknown"
+            if from_name in ("vacant", "non_revenue"):
+                status = from_name
+            else:
+                status = "occupied" if (rent or 0) > 0 or (multi_charge and _row_rent_charge(row, cols)) or tenant.lower() not in ("", "vacant") else "vacant"
 
         fp_cell = _get(row, cols, "floorplan")
         u = Unit(
@@ -258,7 +299,13 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             refs={"market_rent": mkt_ref, "rent": rent_ref, "sqft": sqft_ref},
         )
         units.append(u)
+        if multi_charge:
+            code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
+                _add_charge(u, code_cell, amt_cell)
 
+        if multi_charge:
+            continue  # rent and rent checks are finished after all charge rows are read
         if "market_rent" in cols and mkt is None:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: market rent missing.", mkt_ref or unit_cell.ref))
         if status == "occupied" and "rent" in cols and not rent:
@@ -266,6 +313,21 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f}; check for a typo.", rent_ref))
 
+    if skipped_future:
+        flags.append(Flag("info", "rent_roll", f"{skipped_future} future resident / applicant row(s) not counted as units."))
+    if multi_charge:
+        for u in units:
+            rent_charges = [a for c, a, _ in u.charges if _norm(c) in RENT_CHARGE_CODES]
+            u.rent = sum(rent_charges) if rent_charges else None
+            if u.charges:
+                u.refs["rent"] = u.charges[0][2]
+            if "market_rent" in cols and u.market_rent is None:
+                flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: market rent missing.", u.row_ref))
+            if u.status == "occupied" and not u.rent:
+                flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
+        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges} - RENT_CHARGE_CODES)
+        if other_codes:
+            flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
     if "status" not in cols:
         flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
     if not units:

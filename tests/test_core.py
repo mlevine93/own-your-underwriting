@@ -275,3 +275,107 @@ def test_group_heading_row_is_not_a_unit():
     assert rr.result.metric("Occupied units") == 2
     assert rr.result.metric("In-place rent, occupied units (monthly)") == 2950
     assert any("heading row" in f.message for f in rr.result.flags)
+
+
+def test_multi_line_charges_roll_up_per_unit():
+    g = grid([
+        ["Unit", "Unit", "Resident", "Market", "Charge", "Amount"],
+        [None, "Sq Ft", None, "Rent", "Code", None],
+        ["101", 700, "t0000001", 1500, "rent", 1450],
+        [None, None, None, None, "pet", 35],
+        [None, None, None, None, "park", 50],
+        ["102", 700, "VACANT", 1500, None, None],
+        ["103", 700, "MODEL", 1500, None, None],
+        ["104", 900, "t0000002", 1800, "rent", 1800],
+        ["Future Residents/Applicants", None, None, None, None, None],
+        ["102", 700, "t0000003", 1500, "rent", 1500],
+        ["Summary Groups", None, None, None, None, None],
+        ["Occupied Units", None, None, None, None, 2],
+    ])
+    rr = parse_rent_roll(g, as_of=date(2026, 11, 30))
+    m = rr.result.metric
+    assert m("Total units") == 4
+    assert m("Occupied units") == 2
+    assert m("Vacant units") == 1
+    assert m("Non-revenue units (model/down)") == 1
+    assert m("In-place rent, occupied units (monthly)") == 1450 + 1800
+    assert rr.units[0].other_charges == 85
+    assert [c for c, _, _ in rr.units[0].charges] == ["rent", "pet", "park"]
+    assert not [f for f in rr.result.flags if f.severity == "error"]
+
+
+# ---------- T-12 shapes (Dec 2026 fixes) ----------
+
+M12 = ["Jan 2026", "Feb 2026", "Mar 2026", "Apr 2026", "May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026", "Nov 2026", "Dec 2026"]
+M24 = ["Jan 2025", "Feb 2025", "Mar 2025", "Apr 2025", "May 2025", "Jun 2025", "Jul 2025", "Aug 2025", "Sep 2025", "Oct 2025", "Nov 2025", "Dec 2025"] + M12
+
+
+def test_t12_less_heading_flips_positive_losses():
+    g = grid([
+        ["Account"] + M12 + ["Total"],
+        ["Rental Income"],
+        ["Gross Potential Rent"] + [1000] * 12 + [12000],
+        ["Less: Rental Losses"],
+        ["Vacancy Loss"] + [100] * 12 + [1200],
+        ["Concessions"] + [-10] * 12 + [-120],  # already negative: left alone
+        ["Other Income"],
+        ["Late Fees"] + [5] * 12 + [60],
+        ["Total Income"] + [895] * 12 + [10740],
+        ["Operating Expenses"],
+        ["Payroll"] + [300] * 12 + [3600],
+        ["Total Operating Expenses"] + [300] * 12 + [3600],
+    ])
+    t = parse_t12(g)
+    assert t.result.metric("Total income (T-12)") == 12000 - 1200 - 120 + 60
+    assert t.result.metric("NOI (T-12)") == 12000 - 1200 - 120 + 60 - 3600
+    vac = next(i for i in t.items if i.label == "Vacancy Loss")
+    assert vac.total == -1200 and vac.category == "vacancy"
+    assert not [f for f in t.result.flags if f.severity == "error"]
+    assert any("Less:" in f.message for f in t.result.flags)
+
+
+def test_t12_without_section_headers_uses_total_income_row():
+    g = grid([
+        ["Account Name"] + M12,
+        ["Gross Potential Rent"] + [1000] * 12,
+        ["Utility Reimbursement"] + [50] * 12,  # 'utilit' is also an expense keyword
+        ["Total Revenue"] + [1050] * 12,
+        ["Water/Sewer Utilities"] + [80] * 12,
+        ["Total Expenses"] + [80] * 12,
+        ["Net Operating Income"] + [970] * 12,
+    ])
+    t = parse_t12(g)
+    cats = {i.label: i.category for i in t.items}
+    assert cats == {"Gross Potential Rent": "gpr", "Utility Reimbursement": "other_income", "Water/Sewer Utilities": "utilities"}
+    assert t.result.metric("NOI (T-12)") == 970 * 12
+    assert any("NOI ties" in f.message for f in t.result.flags)
+
+
+def test_t12_24_month_total_column_is_ignored():
+    g = grid([
+        ["Account Name"] + M24 + ["Total"],
+        ["Income"],
+        ["Gross Potential Rent"] + [900] * 12 + [1000] * 12 + [22800],
+        ["Total Income"] + [900] * 12 + [1000] * 12 + [22800],
+        ["Expense"],
+        ["Payroll"] + [250] * 12 + [300] * 12 + [6600],
+        ["Total Operating Expenses"] + [250] * 12 + [300] * 12 + [6600],
+    ])
+    t = parse_t12(g)
+    assert t.result.metric("Total income (T-12)") == 12000
+    assert t.result.metric("Total operating expenses (T-12)") == 3600
+    assert not [f for f in t.result.flags if f.severity == "error"]
+    assert any("isn't used" in f.message for f in t.result.flags)
+
+
+def test_t12_13_month_file_keeps_a_trailing_12_total():
+    g = grid([
+        ["Account Name", "Dec 2025"] + M12 + ["12 Mo Total"],
+        ["Income"],
+        ["Gross Potential Rent", 500] + [1000] * 12 + [12000],
+        ["Total Income", 500] + [1000] * 12 + [12000],
+    ])
+    t = parse_t12(g)
+    assert t.result.metric("Total income (T-12)") == 12000
+    assert not any("isn't used" in f.message for f in t.result.flags)
+    assert any("Total income ties" in f.message for f in t.result.flags)
