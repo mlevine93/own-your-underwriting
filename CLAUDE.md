@@ -1,0 +1,34 @@
+# Own Your Underwriting: project guide for Claude Code
+
+Open-source rent roll + T-12 standardization for multifamily underwriting. Owner: Mack Levine (builds with AI, doesn't hand-code; explain changes in plain English).
+
+## Non-negotiable rules
+
+1. **Never invent a number.** Every output number must trace to a source cell (`Cell.ref`) or a stated computation on the Sources tab.
+2. **Flag, never guess.** When a header, status, or line item can't be read with confidence, add a `Flag` and keep going. Don't silently drop or reclassify.
+3. **Tie out.** Compare against the file's own totals (rent roll total row; T-12 Total Income / Total Operating Expenses / NOI). A mismatch is an `error` flag.
+4. **Below NOI stays below NOI:** capex, reserves, debt service, depreciation, non-operating items.
+5. **No real deal data in this repo.** Only synthetic samples from `scripts/make_samples.py`. Real files go in `private/` (git-ignored). Never use any past employer's files, templates, models, or data, and never name the employer.
+6. **Uploads are never stored** by the web app. Keep processing in memory.
+7. **Every change to parsing or mapping gets a test.** Expected values come from the sample data, not from running the parser.
+
+## Layout
+
+- `oyu/readers.py` Excel/CSV into a grid of `Cell(value, ref)`
+- `oyu/rentroll.py` rent roll parsing, unit mix, loss-to-lease, expirations
+- `oyu/coa.py` chart of accounts + keyword rules (edit here to change mapping)
+- `oyu/t12.py` T-12 parsing, sections, subtotals, tie-outs, T-3 annualized
+- `oyu/pipeline.py` `process()` + `to_workbook()`
+- `oyu/cli.py` `oyu` command; `oyu/web.py` FastAPI one-page app
+- `scripts/make_samples.py` builds `samples/` and `samples/expected.json`
+- `tests/test_core.py`
+
+## Commands
+
+- `pip install -e ".[dev]"` then `pytest`
+- `python scripts/make_samples.py` after changing the sample data
+- `uvicorn oyu.web:app --reload`
+
+## License
+
+AGPL-3.0-only for the core. Commercial license terms are in COMMERCIAL.md (draft; needs a lawyer before launch).

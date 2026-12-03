@@ -1,0 +1,250 @@
+"""Parse a T-12 (trailing twelve month operating statement) and map it to the standard chart of accounts.
+
+Rules:
+- Month columns are found from the header row, never assumed by position.
+- Subtotal rows (Total Income, NOI...) are never summed; they are used to tie out.
+- Every line keeps the cell references of its numbers.
+- A line that can't be mapped goes to an 'Unmapped' bucket inside its section and is flagged,
+  so NOI still ties to the file while a human reviews it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
+from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, classify, normalize_label
+from .model import Flag, Metric, Result
+from .readers import Cell, Grid
+
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+_MONTH_TEXT = re.compile(
+    r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?[\s\-/']*(\d{2}|\d{4})?$"
+)
+_MONTH_NUM = re.compile(r"^(\d{1,2})[/\-](\d{4}|\d{2})$|^(\d{4})[/\-](\d{1,2})$")
+GRAND_INCOME = {
+    "total income", "total revenue", "total revenues", "effective gross income", "effective gross revenue",
+    "total operating income", "total operating revenue", "egi", "total rental and other income",
+}
+GRAND_EXPENSE = {"total operating expenses", "total expenses", "total opex", "total operating expense"}
+TOTAL_HEADER = ("total", "t12", "t 12", "ttm", "trailing", "12 month", "annual", "ytd")
+SUBTOTAL_START = ("total", "net operating income", "noi", "effective gross", "net rental income", "net income", "cash flow", "gross income")
+
+
+def _is_month(cell: Cell) -> bool:
+    if isinstance(cell.value, date):
+        return True
+    t = cell.text.lower().strip()
+    if not t:
+        return False
+    return bool(_MONTH_TEXT.match(t) or _MONTH_NUM.match(t))
+
+
+@dataclass
+class LineItem:
+    label: str
+    account: str
+    section: str | None
+    category: str | None
+    reason: str
+    months: list[float]
+    total: float
+    file_total: float | None
+    row_ref: str
+    month_refs: list[str] = field(default_factory=list)
+    total_ref: str = ""
+
+
+@dataclass
+class T12:
+    month_labels: list[str]
+    items: list[LineItem]
+    categories: list[dict]
+    result: Result
+    header_ref: str
+
+
+def _find_header(grid: Grid) -> tuple[int, list[int], int | None] | None:
+    best = None
+    for r, row in enumerate(grid[:40]):
+        month_cols = [i for i, c in enumerate(row) if _is_month(c)]
+        if len(month_cols) >= 12 and (best is None or len(month_cols) > len(best[1])):
+            total_col = None
+            for i, c in enumerate(row):
+                if i in month_cols:
+                    continue
+                t = c.text.lower()
+                if t and any(t.startswith(w) or w in t for w in TOTAL_HEADER):
+                    total_col = i
+            best = (r, month_cols, total_col)
+    return best
+
+
+def _label_col(grid: Grid, start: int, first_month: int) -> tuple[int, int | None]:
+    """Pick the column left of the months with the most text (labels); a column of mostly codes is the account column."""
+    text_counts: dict[int, int] = {}
+    code_counts: dict[int, int] = {}
+    for row in grid[start : start + 200]:
+        for i in range(min(first_month, len(row))):
+            c = row[i]
+            if isinstance(c.value, str) and re.search(r"[a-zA-Z]{3,}", c.value):
+                text_counts[i] = text_counts.get(i, 0) + 1
+            elif c.number is not None or (isinstance(c.value, str) and re.match(r"^[\d\-\.]+$", c.value)):
+                code_counts[i] = code_counts.get(i, 0) + 1
+    if not text_counts:
+        raise ValueError("Couldn't find a column of line item names to the left of the month columns.")
+    label = max(text_counts, key=lambda i: text_counts[i])
+    account = max(code_counts, key=lambda i: code_counts[i]) if code_counts else None
+    return label, account
+
+
+def _section_from_header(label: str) -> str | None:
+    n = normalize_label(label)
+    if any(w in n for w in ("capital", "non operating", "nonoperating", "below the line", "debt service", "other expenses below")):
+        return "below_line"
+    if "expense" in n or n in ("expenses", "operating expenses", "opex"):
+        return "expense"
+    if "income" in n or "revenue" in n or n in ("rental", "revenues"):
+        return "income"
+    return None
+
+
+def parse_t12(grid: Grid, units: int | None = None) -> T12:
+    result = Result()
+    flags = result.flags
+    found = _find_header(grid)
+    if not found:
+        raise ValueError("Couldn't find 12 month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
+    h_idx, month_cols, total_col = found
+    if len(month_cols) > 12:
+        flags.append(Flag("info", "t12", f"Found {len(month_cols)} month columns; using the last 12 as the trailing twelve months."))
+        month_cols = month_cols[-12:]
+    header = grid[h_idx]
+    month_labels = [header[i].text for i in month_cols]
+    label_col, account_col = _label_col(grid, h_idx + 1, month_cols[0])
+
+    items: list[LineItem] = []
+    section: str | None = None
+    file_tot: dict[str, tuple[float, str]] = {}
+
+    def row_total(row: list[Cell]) -> tuple[float | None, str]:
+        if total_col is not None and total_col < len(row) and row[total_col].number is not None:
+            return row[total_col].number, row[total_col].ref
+        vals = [row[i].number for i in month_cols if i < len(row) and row[i].number is not None]
+        return (sum(vals), "") if vals else (None, "")
+
+    for row in grid[h_idx + 1 :]:
+        if label_col >= len(row):
+            continue
+        label = row[label_col].text
+        if not label:
+            continue
+        nums = [row[i] for i in month_cols if i < len(row) and row[i].number is not None]
+        n = normalize_label(label)
+        if not nums and (total_col is None or total_col >= len(row) or row[total_col].number is None):
+            s = _section_from_header(label)
+            if s:
+                section = s
+            continue
+        if n.startswith(SUBTOTAL_START) or "net operating income" in n:
+            tot, ref = row_total(row)
+            if tot is not None:
+                if "net operating income" in n or n == "noi":
+                    file_tot["noi"] = (tot, ref or row[label_col].ref)
+                elif n in GRAND_EXPENSE:
+                    file_tot["expense"] = (tot, ref or row[label_col].ref)
+                elif n in GRAND_INCOME:
+                    file_tot["income"] = (tot, ref or row[label_col].ref)
+            if n in GRAND_INCOME and section in (None, "income"):
+                section = "expense"  # a grand income total usually ends the income section
+            continue
+
+        months = []
+        refs = []
+        for i in month_cols:
+            c = row[i] if i < len(row) else None
+            months.append(c.number if c is not None and c.number is not None else 0.0)
+            refs.append(c.ref if c is not None else "")
+        computed = sum(months)
+        file_total = row[total_col].number if total_col is not None and total_col < len(row) else None
+        total_ref = row[total_col].ref if total_col is not None and total_col < len(row) else ""
+        if file_total is not None and abs(file_total - computed) > 1.0:
+            flags.append(Flag("error", "t12", f"'{label}': 12 months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
+
+        category, reason = classify(label, section)
+        if category is None:
+            flags.append(Flag("error", "t12", f"'{label}' couldn't be mapped ({reason}); excluded from NOI until mapped.", row[label_col].ref))
+        elif category.startswith("unmapped"):
+            flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it in coa.py.", row[label_col].ref))
+
+        account = row[account_col].text if account_col is not None and account_col < len(row) else ""
+        items.append(LineItem(label, account, section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
+
+    if not items:
+        raise ValueError("Found the month header but no line items under it.")
+
+    # Category roll-up
+    cats: list[dict] = []
+    by_cat: dict[str, list[LineItem]] = {}
+    for it in items:
+        if it.category:
+            by_cat.setdefault(it.category, []).append(it)
+
+    def t3(its: list[LineItem]) -> float:
+        return sum(sum(i.months[-3:]) for i in its) * 4
+
+    income_t12 = sum(i.total for i in items if i.category and CATEGORY_GROUP[i.category] == "income")
+    expense_t12 = sum(i.total for i in items if i.category and CATEGORY_GROUP[i.category] == "expense")
+    income_t3 = t3([i for i in items if i.category and CATEGORY_GROUP[i.category] == "income"])
+    expense_t3 = t3([i for i in items if i.category and CATEGORY_GROUP[i.category] == "expense"])
+    for key, name, group in CATEGORIES:
+        its = by_cat.get(key, [])
+        if not its:
+            continue
+        total = sum(i.total for i in its)
+        row = {
+            "Category": name,
+            "Group": group,
+            "Line items": len(its),
+            "T-12": total,
+            "T-3 annualized": t3(its),
+            "% of income (T-12)": (total / income_t12) if income_t12 else None,
+        }
+        if units:
+            row["Per unit (T-12)"] = total / units
+        cats.append(row)
+        if key in DEDUCTIONS and total > 0:
+            flags.append(Flag("warning", "t12", f"{name} totals +{total:,.0f}. Losses are usually negative on a T-12; check whether the file subtracts it elsewhere."))
+        if group == "expense" and total < 0:
+            flags.append(Flag("warning", "t12", f"{name} totals {total:,.0f} (negative). Check for credits or a sign flip."))
+
+    noi_t12 = income_t12 - expense_t12
+    noi_t3 = income_t3 - expense_t3
+    item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
+    m = result.metrics
+    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines; {item_span}"))
+    m.append(Metric("Total operating expenses (T-12)", expense_t12, "Sum of expense-category lines (excludes below-NOI items)"))
+    m.append(Metric("NOI (T-12)", noi_t12, "Total income - total operating expenses"))
+    m.append(Metric("Expense ratio (T-12)", expense_t12 / income_t12 if income_t12 else None, "Operating expenses / total income"))
+    m.append(Metric("Total income (T-3 annualized)", income_t3, f"Last 3 months ({', '.join(month_labels[-3:])}) x 4"))
+    m.append(Metric("Total operating expenses (T-3 annualized)", expense_t3, "Last 3 months x 4"))
+    m.append(Metric("NOI (T-3 annualized)", noi_t3, "T-3 income - T-3 expenses"))
+    if units:
+        m.append(Metric("NOI per unit (T-12)", noi_t12 / units, f"NOI / {units} units from the rent roll"))
+        m.append(Metric("Operating expenses per unit (T-12)", expense_t12 / units, f"Operating expenses / {units} units"))
+    below = sum(i.total for i in items if i.category == "below_line")
+    if below:
+        m.append(Metric("Below-NOI items (T-12)", below, "Capex, reserves, debt service and non-operating lines; not in NOI"))
+
+    for key, label, computed in (("income", "Total income", income_t12), ("expense", "Total operating expenses", expense_t12), ("noi", "NOI", noi_t12)):
+        if key in file_tot:
+            ft, ref = file_tot[key]
+            if abs(ft - computed) > 1.0:
+                flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f} (difference {computed - ft:,.2f}).", ref))
+            else:
+                flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}).", ref))
+    if "noi" not in file_tot:
+        flags.append(Flag("info", "t12", "The file has no NOI row to tie out against."))
+
+    return T12(month_labels, items, cats, result, header[month_cols[0]].ref)

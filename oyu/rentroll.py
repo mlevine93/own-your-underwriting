@@ -1,0 +1,317 @@
+"""Parse a multifamily rent roll (one row per unit) and summarize it.
+
+Rules: find columns by header name, never by position. Anything the parser
+can't read with confidence becomes a Flag instead of a guess.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+
+from .model import Flag, Metric, Result
+from .readers import Cell, Grid, parse_date
+
+# Field -> header names. Exact matches win over "contains" matches.
+FIELDS: dict[str, list[str]] = {
+    "unit": ["unit", "unit #", "unit no", "unit number", "unit id", "apt", "apartment", "apt #", "bldg unit"],
+    "floorplan": ["floorplan", "floor plan", "unit type", "plan", "type", "bed bath", "bd ba", "unit style"],
+    "sqft": ["sqft", "sq ft", "sf", "square feet", "rentable sf", "unit sf", "area", "size"],
+    "market_rent": ["market rent", "market", "asking rent", "potential rent", "gross potential rent"],
+    "rent": [
+        "lease rent", "actual rent", "in place rent", "in-place rent", "contract rent", "current rent",
+        "effective rent", "charged rent", "rent amount", "monthly rent", "rent",
+    ],
+    "status": ["status", "unit status", "occupancy status", "lease status", "occupancy"],
+    "tenant": ["tenant", "resident", "resident name", "tenant name", "lessee", "name"],
+    "lease_start": ["lease start", "lease from", "lease begin", "start date", "move in", "move in date"],
+    "lease_end": ["lease end", "lease to", "lease expiration", "lease exp", "expiration", "expiration date", "end date"],
+}
+# Resolve the specific fields before the generic ones ("market rent" before "rent").
+FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end"]
+
+OCCUPIED_WORDS = ("occupied", "occ", "current", "notice", "ntv", "eviction", "leased", "o")
+VACANT_WORDS = ("vacant", "vac", "v", "unrented", "available")
+NON_REVENUE_WORDS = ("model", "down", "admin", "office", "employee", "non revenue", "non-revenue")
+TOTAL_WORDS = ("total", "summary", "average", "grand total", "subtotal")
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9#&/ -]", " ", text.lower()).replace("-", " ").replace("/", " ")).strip()
+
+
+@dataclass
+class Unit:
+    unit: str
+    floorplan: str
+    sqft: float | None
+    market_rent: float | None
+    rent: float | None
+    status: str  # occupied | vacant | non_revenue | unknown
+    raw_status: str
+    tenant: str
+    lease_start: date | None
+    lease_end: date | None
+    row_ref: str
+    refs: dict[str, str] = field(default_factory=dict)  # field -> cell ref
+
+
+@dataclass
+class RentRoll:
+    units: list[Unit]
+    columns: dict[str, str]  # field -> header text found
+    header_ref: str
+    result: Result
+    unit_mix: list[dict]
+    expirations: list[dict]
+
+
+def _match_columns(row: list[Cell]) -> dict[str, int]:
+    headers = {i: _norm(c.text) for i, c in enumerate(row) if c.text}
+    found: dict[str, int] = {}
+    used: set[int] = set()
+    for exact in (True, False):
+        for f in FIELD_ORDER:
+            if f in found:
+                continue
+            for name in FIELDS[f]:
+                n = _norm(name)
+                hits = [
+                    i for i, h in headers.items()
+                    if i not in used and (h == n if exact else (n in h.split(" ") if " " not in n else n in h))
+                ]
+                if f == "rent" and not exact:
+                    hits = [i for i in hits if "market" not in headers[i]]
+                if hits:
+                    found[f] = hits[0]
+                    used.add(hits[0])
+                    break
+    return found
+
+
+def _find_header(grid: Grid) -> tuple[int, dict[str, int]] | None:
+    best: tuple[int, dict[str, int]] | None = None
+    for r, row in enumerate(grid[:40]):
+        cols = _match_columns(row)
+        if "unit" not in cols:
+            continue
+        if best is None or len(cols) > len(best[1]):
+            best = (r, cols)
+    if best and len(best[1]) >= 3:
+        return best
+    return None
+
+
+def _status(raw: str) -> str:
+    s = _norm(raw)
+    if not s:
+        return "unknown"
+    words = s.split(" ")
+    if any(w in s for w in NON_REVENUE_WORDS if " " in w) or any(w in words for w in NON_REVENUE_WORDS):
+        return "non_revenue"
+    if any(w in words for w in VACANT_WORDS) or s.startswith("vacant"):
+        return "vacant"
+    if any(w in words for w in OCCUPIED_WORDS) or s.startswith("occupied"):
+        return "occupied"
+    return "unknown"
+
+
+def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
+    i = cols.get(f)
+    if i is None or i >= len(row):
+        return None
+    return row[i]
+
+
+def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
+    as_of = as_of or date.today()
+    result = Result()
+    flags = result.flags
+    found = _find_header(grid)
+    if not found:
+        raise ValueError(
+            "Couldn't find the rent roll header row. Expected a row with a Unit column plus at least two of: "
+            "floorplan, sq ft, market rent, rent, status, lease dates."
+        )
+    h_idx, cols = found
+    header_row = grid[h_idx]
+    columns = {f: header_row[i].text for f, i in cols.items()}
+    for f in ("market_rent", "rent", "status", "sqft", "lease_end"):
+        if f not in cols:
+            flags.append(Flag("warning", "rent_roll", f"No '{f.replace('_', ' ')}' column found; related metrics are skipped or inferred."))
+
+    units: list[Unit] = []
+    seen: dict[str, str] = {}
+    file_totals: dict[str, tuple[float, str]] = {}
+    for row in grid[h_idx + 1 :]:
+        unit_cell = _get(row, cols, "unit")
+        texts = [c.text.lower() for c in row if isinstance(c.value, str)]
+        if any(t.startswith(TOTAL_WORDS) for t in texts):
+            mr = _get(row, cols, "market_rent")
+            if mr is not None and mr.number is not None:
+                file_totals["market_rent"] = (mr.number, mr.ref)
+            continue
+        if unit_cell is None or unit_cell.is_empty:
+            continue
+        uid = unit_cell.text
+        if uid in seen:
+            flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Multi-line charge formats aren't supported in v1; check the file.", unit_cell.ref))
+            continue
+        seen[uid] = unit_cell.ref
+
+        def num(f: str) -> tuple[float | None, str]:
+            c = _get(row, cols, f)
+            if c is None:
+                return None, ""
+            return c.number, c.ref
+
+        sqft, sqft_ref = num("sqft")
+        mkt, mkt_ref = num("market_rent")
+        rent, rent_ref = num("rent")
+        st_cell = _get(row, cols, "status")
+        raw_status = st_cell.text if st_cell else ""
+        tenant_cell = _get(row, cols, "tenant")
+        tenant = tenant_cell.text if tenant_cell else ""
+        ls_cell = _get(row, cols, "lease_start")
+        le_cell = _get(row, cols, "lease_end")
+        lease_start = ls_cell.value if ls_cell and isinstance(ls_cell.value, date) else (parse_date(ls_cell.text) if ls_cell else None)
+        lease_end = le_cell.value if le_cell and isinstance(le_cell.value, date) else (parse_date(le_cell.text) if le_cell else None)
+
+        if st_cell is not None:
+            status = _status(raw_status)
+            if status == "unknown":
+                flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
+        else:
+            status = "occupied" if (rent or 0) > 0 or tenant.lower() not in ("", "vacant") else "vacant"
+
+        fp_cell = _get(row, cols, "floorplan")
+        u = Unit(
+            unit=uid,
+            floorplan=fp_cell.text if fp_cell and fp_cell.text else "(none)",
+            sqft=sqft,
+            market_rent=mkt,
+            rent=rent,
+            status=status,
+            raw_status=raw_status,
+            tenant=tenant,
+            lease_start=lease_start,
+            lease_end=lease_end,
+            row_ref=unit_cell.ref,
+            refs={"market_rent": mkt_ref, "rent": rent_ref, "sqft": sqft_ref},
+        )
+        units.append(u)
+
+        if "market_rent" in cols and mkt is None:
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: market rent missing.", mkt_ref or unit_cell.ref))
+        if status == "occupied" and "rent" in cols and not rent:
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: occupied but in-place rent is blank or zero.", rent_ref or unit_cell.ref))
+        if status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f}; check for a typo.", rent_ref))
+
+    if "status" not in cols:
+        flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
+    if not units:
+        raise ValueError("Found the header row but no unit rows under it.")
+
+    first_ref, last_ref = units[0].row_ref, units[-1].row_ref
+    span = f"{len(units)} unit rows, {first_ref} to {last_ref}"
+    occ = [u for u in units if u.status == "occupied"]
+    vac = [u for u in units if u.status == "vacant"]
+    nonrev = [u for u in units if u.status == "non_revenue"]
+    unknown = [u for u in units if u.status == "unknown"]
+    total = len(units)
+    m = result.metrics
+    m.append(Metric("Total units", total, f"Count of {span}"))
+    m.append(Metric("Occupied units", len(occ), "Units whose status reads occupied, current, notice or similar"))
+    m.append(Metric("Vacant units", len(vac), "Units whose status reads vacant"))
+    if nonrev:
+        m.append(Metric("Non-revenue units (model/down)", len(nonrev), "Model, down, admin or employee units"))
+    if unknown:
+        m.append(Metric("Units with unrecognized status", len(unknown), "See Flags"))
+    m.append(Metric("Physical occupancy", len(occ) / total, "Occupied units / total units"))
+
+    sq = [u.sqft for u in units if u.sqft]
+    if sq:
+        m.append(Metric("Total rentable sq ft", sum(sq), f"Sum of sq ft column ({columns.get('sqft')}), {len(sq)} units"))
+        m.append(Metric("Average unit size (sq ft)", sum(sq) / len(sq), "Total sq ft / units with a size"))
+
+    mk = [u for u in units if u.market_rent is not None]
+    if mk:
+        total_mkt = sum(u.market_rent for u in mk)
+        m.append(Metric("Market rent, all units (monthly)", total_mkt, f"Sum of '{columns.get('market_rent')}' over {len(mk)} units"))
+        m.append(Metric("Market rent, all units (annual GPR)", total_mkt * 12, "Monthly market rent x 12"))
+        m.append(Metric("Average market rent", total_mkt / len(mk), "Monthly market rent / units with a market rent"))
+        if "market_rent" in file_totals:
+            ft, ref = file_totals["market_rent"]
+            if abs(ft - total_mkt) > 1.0:
+                flags.append(Flag("error", "rent_roll", f"File's total market rent {ft:,.2f} doesn't match the sum of unit rows {total_mkt:,.2f}.", ref))
+            else:
+                flags.append(Flag("info", "rent_roll", f"Total market rent ties to the file's own total row ({ft:,.2f}).", ref))
+
+    paid = [u for u in occ if u.rent]
+    if paid:
+        total_rent = sum(u.rent for u in paid)
+        m.append(Metric("In-place rent, occupied units (monthly)", total_rent, f"Sum of '{columns.get('rent')}' over {len(paid)} occupied units"))
+        m.append(Metric("Average in-place rent (occupied)", total_rent / len(paid), "In-place rent / occupied units with rent"))
+        both = [u for u in paid if u.market_rent]
+        if both:
+            ltl = sum(u.market_rent - u.rent for u in both)
+            mkt_both = sum(u.market_rent for u in both)
+            m.append(Metric("Loss-to-lease (monthly)", ltl, f"Sum of market minus in-place rent over {len(both)} occupied units"))
+            m.append(Metric("Loss-to-lease %", ltl / mkt_both if mkt_both else None, "Loss-to-lease / market rent of those same units"))
+        if mk:
+            m.append(Metric("Economic occupancy (rent roll)", total_rent / sum(u.market_rent for u in mk), "In-place rent of occupied units / market rent of all units"))
+
+    # Unit mix
+    groups: dict[str, list[Unit]] = defaultdict(list)
+    for u in units:
+        groups[u.floorplan].append(u)
+    unit_mix = []
+    for fp, us in sorted(groups.items()):
+        o = [u for u in us if u.status == "occupied"]
+        s = [u.sqft for u in us if u.sqft]
+        mr = [u.market_rent for u in us if u.market_rent is not None]
+        ip = [u.rent for u in o if u.rent]
+        unit_mix.append({
+            "Floorplan": fp,
+            "Units": len(us),
+            "Occupied": len(o),
+            "Occupancy": len(o) / len(us),
+            "Avg sq ft": sum(s) / len(s) if s else None,
+            "Avg market rent": sum(mr) / len(mr) if mr else None,
+            "Avg in-place rent (occupied)": sum(ip) / len(ip) if ip else None,
+        })
+
+    # Lease expirations, next 12 months from as_of
+    expirations = []
+    if "lease_end" in cols:
+        buckets: dict[str, int] = defaultdict(int)
+        mtm = 0
+        no_date = 0
+        for u in occ:
+            if u.lease_end is None:
+                no_date += 1
+            elif u.lease_end < as_of:
+                mtm += 1
+            else:
+                months = (u.lease_end.year - as_of.year) * 12 + (u.lease_end.month - as_of.month)
+                if months < 12:
+                    buckets[f"{u.lease_end.year}-{u.lease_end.month:02d}"] += 1
+                else:
+                    buckets["12+ months"] += 1
+        expirations.append({"Period": "Expired / month-to-month", "Leases": mtm})
+        y, mo = as_of.year, as_of.month
+        for _ in range(12):
+            key = f"{y}-{mo:02d}"
+            expirations.append({"Period": key, "Leases": buckets.get(key, 0)})
+            mo += 1
+            if mo > 12:
+                y, mo = y + 1, 1
+        expirations.append({"Period": "12+ months", "Leases": buckets.get("12+ months", 0)})
+        if no_date:
+            expirations.append({"Period": "No lease end date", "Leases": no_date})
+            flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
+
+    return RentRoll(units, columns, header_row[0].ref if header_row else "", result, unit_mix, expirations)

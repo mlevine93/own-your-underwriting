@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+underwriting.xlsx
+# Never commit real deal files. Put them here; this folder is ignored.
+private/
+*.pdf

@@ -1,0 +1,24 @@
+# Roadmap
+
+## v0.1 (now)
+- Rent roll and T-12 from Excel or CSV
+- Standard chart of accounts with editable keyword rules
+- Tie-outs, flags, and a Sources tab for every number
+- CLI, one-page web app, Docker
+
+## v0.2: real-file hardening (private beta)
+- Run 10+ real (permissioned) rent rolls and T-12s from beta users; add a test fixture for every format that breaks (synthetic copy, never the real file)
+- Yardi, RealPage, Entrata and AppFolio export presets
+- Multi-line charge rent rolls (one unit, several charge rows)
+- A review screen to fix flagged mappings and re-export
+
+## v0.3: hosted version
+- Sign-up (name, email, company), Stripe billing, usage limits
+- Saved custom chart of accounts per team
+- Still no file storage by default
+
+## Later
+- Text PDFs, then scanned PDFs (OCR)
+- Map into a user's own Excel template
+- Rent roll vs T-12 reconciliation by month
+- Opt-in, anonymized benchmarks (needs legal review first)

@@ -1,0 +1,41 @@
+{
+  "as_of": "2026-11-30",
+  "rent_roll": {
+    "total_units": 48,
+    "occupied": 43,
+    "vacant": 4,
+    "non_revenue": 1,
+    "market_rent_monthly": 85600.0,
+    "inplace_rent_occupied": 75450.0,
+    "loss_to_lease_monthly": 1700.0,
+    "total_sqft": 45200,
+    "expired_mtm": 3
+  },
+  "t12": {
+    "total_income": 971781.6,
+    "total_expenses": 480623.44,
+    "noi": 491158.16,
+    "noi_t3": 491158.16,
+    "below_line": 36360.0,
+    "categories": {
+      "gpr": 1037472.0,
+      "loss_to_lease": -18180.0,
+      "vacancy": -63024.0,
+      "concessions": -9696.0,
+      "bad_debt": -4848.0,
+      "non_revenue_units": -22422.0,
+      "other_income": 52479.6,
+      "payroll": 144228.0,
+      "repairs": 31512.0,
+      "turnover": 16968.0,
+      "contract_services": 13938.0,
+      "utilities": 69690.0,
+      "marketing": 8484.0,
+      "general_admin": 12726.0,
+      "management_fee": 29153.44,
+      "taxes": 115140.0,
+      "insurance": 38784.0
+    },
+    "line_items": 28
+  }
+}

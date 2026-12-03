@@ -1,0 +1,225 @@
+"""Core accuracy tests. The expected numbers come from scripts/make_samples.py, computed from the
+sample data directly, never from the parser."""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+from oyu.coa import classify
+from oyu.pipeline import process, to_workbook
+from oyu.readers import Cell, parse_number
+from oyu.rentroll import parse_rent_roll
+from oyu.t12 import parse_t12
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+EXPECTED = json.loads((SAMPLES / "expected.json").read_text())
+AS_OF = date.fromisoformat(EXPECTED["as_of"])
+
+
+def load(name: str) -> tuple[bytes, str]:
+    return (SAMPLES / name).read_bytes(), name
+
+
+def grid(rows: list[list]) -> list[list[Cell]]:
+    from oyu.readers import _normalize
+
+    return [[Cell(_normalize(v), f"Test!{chr(65 + c)}{r + 1}") for c, v in enumerate(row)] for r, row in enumerate(rows)]
+
+
+# ---------- readers ----------
+
+@pytest.mark.parametrize("raw,expected", [
+    ("1,234.50", 1234.5), ("$(1,200)", -1200.0), ("(45)", -45.0), ("-45", -45.0), (12, 12.0),
+    ("5%", 0.05), ("$ 2,000", 2000.0), ("abc", None), ("", None), ("1.2.3", None), (True, None),
+])
+def test_parse_number(raw, expected):
+    assert parse_number(raw) == expected
+
+
+# ---------- rent roll ----------
+
+def test_rent_roll_matches_expected():
+    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), as_of=AS_OF)
+    e = EXPECTED["rent_roll"]
+    rr = report.rent_roll
+    r = rr.result
+    assert r.metric("Total units") == e["total_units"]
+    assert r.metric("Occupied units") == e["occupied"]
+    assert r.metric("Vacant units") == e["vacant"]
+    assert r.metric("Non-revenue units (model/down)") == e["non_revenue"]
+    assert r.metric("Market rent, all units (monthly)") == pytest.approx(e["market_rent_monthly"])
+    assert r.metric("In-place rent, occupied units (monthly)") == pytest.approx(e["inplace_rent_occupied"])
+    assert r.metric("Loss-to-lease (monthly)") == pytest.approx(e["loss_to_lease_monthly"])
+    assert r.metric("Total rentable sq ft") == pytest.approx(e["total_sqft"])
+    assert r.metric("Physical occupancy") == pytest.approx(e["occupied"] / e["total_units"])
+    mtm = next(x["Leases"] for x in rr.expirations if x["Period"].startswith("Expired"))
+    assert mtm == e["expired_mtm"]
+    assert sum(x["Units"] for x in rr.unit_mix) == e["total_units"]
+    assert not report.errors
+
+
+def test_rent_roll_header_found_below_title_rows_and_total_row_ties():
+    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), as_of=AS_OF)
+    assert any("ties to the file's own total" in f.message for f in report.flags)
+
+
+def test_duplicate_unit_is_an_error_not_a_merge():
+    g = grid([["Unit", "Market Rent", "Lease Rent", "Status"], ["101", 1000, 950, "Occupied"], ["101", 1000, 950, "Occupied"]])
+    rr = parse_rent_roll(g, as_of=AS_OF)
+    assert len(rr.units) == 1
+    assert any(f.severity == "error" and "more than once" in f.message for f in rr.result.flags)
+
+
+def test_unrecognized_status_is_flagged_and_not_counted_occupied():
+    g = grid([["Unit", "Market Rent", "Lease Rent", "Status"], ["101", 1000, 950, "Occupied"], ["102", 1000, 900, "Pending XYZ"]])
+    rr = parse_rent_roll(g, as_of=AS_OF)
+    assert rr.result.metric("Occupied units") == 1
+    assert any("not recognized" in f.message for f in rr.result.flags)
+
+
+def test_market_rent_column_not_confused_with_rent():
+    g = grid([["Unit", "Rent", "Market Rent", "Status"], ["101", 950, 1000, "Occupied"]])
+    rr = parse_rent_roll(g, as_of=AS_OF)
+    assert rr.units[0].market_rent == 1000 and rr.units[0].rent == 950
+
+
+def test_total_row_mismatch_is_an_error():
+    g = grid([["Unit", "Market Rent", "Lease Rent", "Status"], ["101", 1000, 950, "Occupied"], ["Total", 1500, None, None]])
+    rr = parse_rent_roll(g, as_of=AS_OF)
+    assert any(f.severity == "error" and "doesn't match" in f.message for f in rr.result.flags)
+
+
+def test_missing_header_raises_clear_error():
+    with pytest.raises(ValueError, match="header row"):
+        parse_rent_roll(grid([["a", "b"], [1, 2]]), as_of=AS_OF)
+
+
+# ---------- T-12 ----------
+
+@pytest.mark.parametrize("name", ["maple-court-t12.xlsx", "maple-court-t12.csv"])
+def test_t12_matches_expected(name):
+    report = process(t12=load(name))
+    e = EXPECTED["t12"]
+    r = report.t12.result
+    assert r.metric("Total income (T-12)") == pytest.approx(e["total_income"], abs=0.01)
+    assert r.metric("Total operating expenses (T-12)") == pytest.approx(e["total_expenses"], abs=0.01)
+    assert r.metric("NOI (T-12)") == pytest.approx(e["noi"], abs=0.01)
+    assert r.metric("NOI (T-3 annualized)") == pytest.approx(e["noi_t3"], abs=0.01)
+    assert r.metric("Below-NOI items (T-12)") == pytest.approx(e["below_line"], abs=0.01)
+    assert len(report.t12.items) == e["line_items"]
+    assert not report.errors
+    assert any("NOI ties" in f.message for f in report.flags)
+
+
+def test_every_sample_line_maps_to_the_right_category():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ms", SAMPLES.parent / "scripts" / "make_samples.py")
+    ms = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ms)
+    report = process(t12=load("maple-court-t12.xlsx"))
+    for it in report.t12.items:
+        assert it.category == ms.EXPECTED_CATEGORY[it.label], it.label
+    by_cat: dict[str, float] = {}
+    for it in report.t12.items:
+        by_cat[it.category] = by_cat.get(it.category, 0) + it.total
+    for k, v in EXPECTED["t12"]["categories"].items():
+        assert by_cat[k] == pytest.approx(v, abs=0.01), k
+
+
+MONTHS = ["Jan 2026", "Feb 2026", "Mar 2026", "Apr 2026", "May 2026", "Jun 2026", "Jul 2026", "Aug 2026", "Sep 2026", "Oct 2026", "Nov 2026", "Dec 2026"]
+
+
+def _t12(lines: list[tuple[str, float]], noi: float | None = None, total_override: dict | None = None) -> list[list]:
+    rows = [["Description"] + MONTHS + ["Total"], ["Income"]]
+    for label, v in lines:
+        if label == "Expenses":
+            rows.append(["Expenses"])
+            continue
+        tot = (total_override or {}).get(label, v * 12)
+        rows.append([label] + [v] * 12 + [tot])
+    if noi is not None:
+        rows.append(["Net Operating Income"] + [noi / 12] * 12 + [noi])
+    return rows
+
+
+def test_unmapped_line_is_flagged_and_still_counted_so_noi_ties():
+    rows = _t12([("Rental Income", 1000), ("Expenses", 0), ("Repairs", 100), ("Mystery Widget Charge", 50)], noi=(1000 - 150) * 12)
+    t = parse_t12(grid(rows))
+    assert any(f.severity == "warning" and "Mystery Widget Charge" in f.message for f in t.result.flags)
+    assert t.result.metric("NOI (T-12)") == pytest.approx(850 * 12)
+    assert any("NOI ties" in f.message for f in t.result.flags)
+
+
+def test_line_total_mismatch_is_an_error():
+    rows = _t12([("Rental Income", 1000), ("Expenses", 0), ("Repairs", 100)], total_override={"Repairs": 999})
+    t = parse_t12(grid(rows))
+    assert any(f.severity == "error" and "Repairs" in f.message and "sum to" in f.message for f in t.result.flags)
+
+
+def test_noi_that_does_not_tie_is_an_error():
+    rows = _t12([("Rental Income", 1000), ("Expenses", 0), ("Repairs", 100)], noi=5)
+    t = parse_t12(grid(rows))
+    assert any(f.severity == "error" and "NOI doesn't tie" in f.message for f in t.result.flags)
+
+
+def test_capex_and_debt_service_stay_below_noi():
+    rows = _t12([("Rental Income", 1000), ("Expenses", 0), ("Repairs", 100), ("Capital Improvements", 300), ("Debt Service", 400)])
+    t = parse_t12(grid(rows))
+    assert t.result.metric("NOI (T-12)") == pytest.approx(900 * 12)
+    assert t.result.metric("Below-NOI items (T-12)") == pytest.approx(700 * 12)
+
+
+def test_more_than_12_months_uses_the_last_12():
+    months = [f"{m} 2025" for m in ["Jan", "Feb", "Mar"]] + MONTHS
+    rows = [["Description"] + months, ["Income"], ["Rental Income"] + [1] * 3 + [10] * 12]
+    t = parse_t12(grid(rows))
+    assert t.result.metric("Total income (T-12)") == pytest.approx(120)
+
+
+@pytest.mark.parametrize("label,section,expected", [
+    ("Carpet Cleaning", "expense", "turnover"),
+    ("Pet Rent", "income", "other_income"),
+    ("Payroll Taxes", "expense", "payroll"),
+    ("Employee Health Insurance", "expense", "payroll"),
+    ("Property Insurance", "expense", "insurance"),
+    ("Office Supplies", "expense", "general_admin"),
+    ("Replacement Reserves", "expense", "below_line"),
+    ("Management Fee", None, None),  # ambiguous without a section: flagged, never guessed
+])
+def test_classification_edge_cases(label, section, expected):
+    assert classify(label, section)[0] == expected
+
+
+# ---------- output ----------
+
+def test_workbook_has_every_tab_and_traces_numbers():
+    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
+    wb = load_workbook(io.BytesIO(to_workbook(report)))
+    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Flags", "Sources"]
+    src = wb["Sources"]
+    assert src.max_row - 1 == len(report.metrics)
+    assert all(src.cell(row=r, column=3).value for r in range(2, src.max_row + 1))
+    mapped = wb["T-12 (mapped)"]
+    assert mapped.cell(row=2, column=19).value.startswith("T12!")  # source row ref
+
+
+def test_web_upload_returns_workbook():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    c = TestClient(app)
+    assert c.get("/health").json()["ok"] is True
+    data, name = load("maple-court-t12.xlsx")
+    r = c.post("/process", files={"t12": (name, data)})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/vnd.openxmlformats")
+    bad = c.post("/process", files={"t12": ("notes.csv", b"hello,world\n1,2\n")})
+    assert bad.status_code == 422
