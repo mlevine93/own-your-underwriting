@@ -10,3 +10,7 @@ underwriting.xlsx
 private/
 *.pdf
 *.db
+
+# landing page
+node_modules/
+waitlist.csv

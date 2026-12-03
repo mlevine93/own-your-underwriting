@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Own Your Underwriting: rent roll and T-12 cleanup you can trace</title>
+<meta name="description" content="Free, open-source tool that turns a multifamily rent roll and T-12 into one clean, standardized workbook, with every number traced to the cell it came from.">
+<!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="styles.css">
+<script src="waitlist.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="#main"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
+    <nav aria-label="Page sections">
+      <a href="#how">How it works</a>
+      <a href="#options">Self-host or hosted</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">Questions</a>
+      <!-- The repo is private until Gate 4, so this link only works for collaborators today. -->
+      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="hero wrap">
+  <p class="eyebrow">Version 0.2, private beta</p>
+  <h1>Underwriting you can trace.</h1>
+  <!-- Source: README.md opening line and "The accuracy rules". -->
+  <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. Anything it can't read with confidence is flagged, never guessed.</p>
+  <p class="actions">
+    <a class="btn" href="#waitlist">Join the waitlist</a>
+    <a class="plain" href="https://github.com/mlevine93/own-your-underwriting">See the code on GitHub</a>
+  </p>
+  <p class="note">Free and open source. Run it on your own computer today, or <a href="#waitlist">get on the list for the hosted version</a>.</p>
+  <figure class="shot hero-shot">
+    <img src="shots/review-flag.webp" width="1200" height="909" alt="Review screen for a 48-unit sample deal: summary numbers, one warning for a T-12 line called Kiosk Revenue that matched no rule, and that line highlighted with its source cell">
+    <figcaption>The review screen. One T-12 line didn't match any rule, so it's flagged with the cell it came from. NOI still ties to the file.</figcaption>
+  </figure>
+  <!-- Screenshots: oyu v0.2.0 web app, run on samples/larkspur-flats-* (PR #2) on Dec 3, 2026. -->
+  <p class="caption">Screenshots use Larkspur Flats, the made-up 48-unit sample deal in the repo. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".</p>
+</section>
+
+<section class="wrap narrow" aria-labelledby="why-h">
+  <h2 id="why-h">Why I built it</h2>
+  <p>I'm Mack Levine. I've spent about a decade in institutional multifamily: acquisitions, JVs, preferred equity, asset management and dispositions. Every deal starts the same way, with a rent roll and a T-12 in whatever shape the property manager's system exported, and cleanup before you can trust a single number.</p>
+  <p>I wanted a tool that does that cleanup the same way every time, shows its work, and runs on your own machine so a confidential file never has to leave it. So I built one and made it free.</p>
+</section>
+
+<section class="wrap" aria-labelledby="does-h">
+  <h2 id="does-h">What it does today</h2>
+  <!-- Source: README.md "What it does", "Review and re-map", "Use your own chart of accounts". -->
+  <div class="grid four">
+    <article class="card">
+      <h3>Reads messy exports</h3>
+      <p>Excel or CSV. Title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, 13 or 24 month columns, losses printed as positives.</p>
+    </article>
+    <article class="card">
+      <h3>One clean workbook</h3>
+      <p>Summary, unit mix, clean rent roll, lease expirations, T-12 by category, every T-12 line mapped, reconciliation, flags and sources.</p>
+    </article>
+    <article class="card">
+      <h3>Every number traced</h3>
+      <p>The Sources tab says how each summary number was computed and from which cells. Nothing in the output exists without a cell behind it.</p>
+    </article>
+    <article class="card">
+      <h3>Flags, never guesses</h3>
+      <p>A line it can't map, a status it doesn't know, or a total that doesn't add up goes on the Flags tab for a human to look at.</p>
+    </article>
+    <article class="card">
+      <h3>Ties out to the file</h3>
+      <p>If the T-12 says NOI is X, it checks its mapped lines add up to X and tells you when they don't. Capex and reserves stay below NOI.</p>
+    </article>
+    <article class="card">
+      <h3>Rent roll vs T-12</h3>
+      <p>Checks GPR against market rent, vacancy loss against vacant units, and non-revenue units, and warns you where they drift apart.</p>
+    </article>
+    <article class="card">
+      <h3>Review and re-map</h3>
+      <p>See every flagged line, pick a category, press Recheck to see the new tie-outs, then download the workbook.</p>
+    </article>
+    <article class="card">
+      <h3>Your chart of accounts</h3>
+      <p>Save your choices as a mapping file. The next T-12 from that property manager maps itself the same way.</p>
+    </article>
+  </div>
+
+  <div class="shots">
+    <figure class="shot">
+      <a href="shots/traced.webp"><img src="shots/traced.webp" width="1200" height="817" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
+      <figcaption>Every T-12 line: the category it went to, why, and the cell it came from</figcaption>
+    </figure>
+    <figure class="shot">
+      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" width="1200" height="904" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors, 0 warnings"></a>
+      <figcaption>After picking "Other income" and pressing Recheck: 0 warnings</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="wrap narrow" aria-labelledby="notyet-h">
+  <h2 id="notyet-h">What is not ready</h2>
+  <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
+  <div class="plainbox">
+    <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
+    <p>Not in it yet: PDFs, offering memos, debt and returns, multi-property files. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Check every output against the Flags tab before you rely on it, and <a href="https://github.com/mlevine93/own-your-underwriting/issues">report what breaks</a>. Describe the problem; never send the file.</p>
+  </div>
+</section>
+
+<section class="wrap" id="how" aria-labelledby="how-h">
+  <h2 id="how-h">How it works</h2>
+  <ol class="steps">
+    <li>
+      <h3>Upload</h3>
+      <p>A rent roll and a T-12, Excel or CSV, as they came out of the property management system. Add a rent roll date if you want lease expirations.</p>
+    </li>
+    <li>
+      <h3>Review</h3>
+      <p>See the summary, every flag, and any T-12 line it wasn't sure about. Pick a category and press Recheck.</p>
+    </li>
+    <li>
+      <h3>Download</h3>
+      <p>One workbook with every number traced. Save your mapping file too, so the next upload maps the same way.</p>
+    </li>
+  </ol>
+  <!-- Source: README.md "Run it"; pyproject.toml requires-python >= 3.11. -->
+  <p class="aside">Want to run it now? It needs Python 3.11 or newer. The full steps are in the <a href="https://github.com/mlevine93/own-your-underwriting#run-it">README</a>.</p>
+  <pre><code>pip install -e .
+uvicorn oyu.web:app
+# open http://localhost:8000</code></pre>
+</section>
+
+<section class="wrap" id="options" aria-labelledby="options-h">
+  <h2 id="options-h">Self-host or hosted</h2>
+  <!-- Source: plan doc "Data" and "Hosted version (v0.3)". -->
+  <div class="table-scroll">
+    <table class="compare">
+      <thead>
+        <tr><th scope="col"></th><th scope="col">Run it yourself</th><th scope="col">Hosted (coming)</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Where your files go</th><td>Nowhere. They never leave your computer.</td><td>Through our server while they're processed, then dropped. Never written to disk, the database or logs.</td></tr>
+        <tr><th scope="row">Setup</th><td>Python 3.11+ or Docker, a few commands</td><td>Sign up in a browser</td></tr>
+        <tr><th scope="row">Cost</th><td>Free</td><td>Free tier, then a monthly plan (see Pricing)</td></tr>
+        <tr><th scope="row">Saved mappings</th><td>A mapping file you keep</td><td>Saved to your team, used on every upload</td></tr>
+        <tr><th scope="row">Status</th><td>Available now (private beta)</td><td>Waitlist</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="aside">If your firm won't let a deal file touch an outside server, self-host. That's why it's the first option, not the fallback.</p>
+</section>
+
+<section class="wrap" id="pricing" aria-labelledby="price-h">
+  <h2 id="price-h">Pricing</h2>
+  <p class="tag">Proposed pricing, not final</p>
+  <!-- Source: plan doc "Money", approved at Gate 2 on Dec 3, 2026 as prices to test in the beta. -->
+  <p class="price-lede">These are the prices we're testing in the beta. They may change before the hosted version opens, and nobody is charged until it does.</p>
+  <div class="grid">
+    <article class="card">
+      <h3>Run it yourself</h3>
+      <p class="price">Free</p>
+      <ul>
+        <li>The whole tool, on your own computer</li>
+        <li>Open source under AGPLv3</li>
+        <li>Your files never leave your machine</li>
+      </ul>
+    </article>
+    <article class="card">
+      <h3>Hosted, free</h3>
+      <p class="price">$0</p>
+      <ul>
+        <li>3 deals a month</li>
+        <li>Sign-up required</li>
+        <li>Nothing stored</li>
+      </ul>
+    </article>
+    <article class="card pick">
+      <h3>Pro</h3>
+      <p class="price">$29 <span>a month</span></p>
+      <ul>
+        <li>Unlimited deals</li>
+        <li>Saved mapping file</li>
+        <li>Priority fixes</li>
+      </ul>
+    </article>
+    <article class="card">
+      <h3>Team</h3>
+      <p class="price">$99 <span>a month</span></p>
+      <ul>
+        <li>Up to 5 seats</li>
+        <li>Shared mapping file</li>
+        <li>Team workspace</li>
+      </ul>
+    </article>
+    <article class="card">
+      <h3>Setup for your firm</h3>
+      <p class="price">$2,500 <span>to $5,000</span></p>
+      <ul>
+        <li>One-time fee</li>
+        <li>Mapped to your chart of accounts</li>
+        <li>Fit to your model, team trained on it</li>
+      </ul>
+    </article>
+    <article class="card">
+      <h3>Commercial license</h3>
+      <p class="price">Quote</p>
+      <ul>
+        <li>For firms embedding it in their own software</li>
+        <li>Or keeping their changes private</li>
+        <li>Use without the AGPL's obligations</li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<section class="wrap narrow" id="faq" aria-labelledby="faq-h">
+  <h2 id="faq-h">Questions</h2>
+
+  <details>
+    <summary>Do you keep my files?</summary>
+    <p>No. Self-hosted, nothing leaves your computer. On the hosted version the file passes through our server while it's processed, then it and the workbook are dropped. They're never written to disk, the database or the logs.</p>
+  </details>
+  <details>
+    <summary>Does it use AI to read the numbers?</summary>
+    <p>No. It's a rules engine: the same file gives the same answer every time, and every number points back to a cell. If it isn't sure, it flags the line instead of guessing.</p>
+  </details>
+  <details>
+    <summary>Which property management systems does it work with?</summary>
+    <p>It reads Excel and CSV exports. It's been tested on files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, not on real ones yet. If yours breaks, describe what happened in an issue and I'll build a test file in that shape and fix it.</p>
+  </details>
+  <details>
+    <summary>What about PDFs?</summary>
+    <p>Not yet. Text PDFs are next on the roadmap, then scanned ones. If most of your files arrive as PDFs, say so in an issue. It helps set the order.</p>
+  </details>
+  <details>
+    <summary>What happens when it can't read a line?</summary>
+    <p>It goes on the Flags tab with the cell it came from, and it's counted in an "unmapped" bucket so NOI still ties. Map it on the review screen, or once in your mapping file so it never comes up again.</p>
+  </details>
+  <details>
+    <summary>Can it use my firm's chart of accounts?</summary>
+    <p>Yes. Export the built-in rules as a CSV, edit them in Excel, and load the file with every upload. Or have us set it up for you.</p>
+  </details>
+  <details>
+    <summary>What does the AGPL license mean for me?</summary>
+    <p>You can use it, change it and run it for free, including at work. If you offer a changed version to other people over a network, you have to publish your changes. Firms that want to embed it or keep changes private can buy a commercial license.</p>
+  </details>
+  <details>
+    <summary>When does the hosted version open?</summary>
+    <p>After the private beta, once real files run clean. There's no date yet. Join the waitlist and you'll hear first.</p>
+  </details>
+</section>
+
+<section class="wrap narrow" id="waitlist" aria-labelledby="wait-h">
+  <h2 id="wait-h">Get the hosted version first</h2>
+  <p>Leave your details and you'll hear when the hosted version opens. That's the only email you'll get from this list.</p>
+  <form class="form card" id="waitlist-form" action="/api/waitlist" method="post" novalidate>
+    <label>Name <input name="name" autocomplete="name" required maxlength="100"></label>
+    <label>Work email <input name="email" type="email" autocomplete="email" required maxlength="254"></label>
+    <label>Company <input name="company" autocomplete="organization" required maxlength="120"></label>
+    <label>Role
+      <select name="role" required>
+        <option value="">Pick one</option>
+        <option>Analyst</option>
+        <option>Associate</option>
+        <option>VP or Director</option>
+        <option>Principal or Owner</option>
+        <option>Asset manager</option>
+        <option>Lender or broker</option>
+        <option>Other</option>
+      </select>
+    </label>
+    <!-- Honeypot for bots. People never see it. -->
+    <div class="hp" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>
+    <div class="full">
+      <button class="btn" type="submit">Join the waitlist</button>
+      <p class="form-status" id="form-status" role="status" aria-live="polite"></p>
+      <p class="fine">We keep your name, email, company and role, and nothing else. To be taken off, reply to any email from us.</p>
+    </div>
+  </form>
+</section>
+
+<section class="wrap narrow closing" aria-labelledby="setup-h">
+  <div class="cta">
+    <h2 id="setup-h">Want it set up for your team?</h2>
+    <p>I'll map it to your chart of accounts and your model, and get your team running it on your own machines.</p>
+    <p class="actions"><a class="btn" href="https://mackloganlevine.com">Talk to Mack</a></p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <p class="by">Made by Mack Levine. Also in the family: <a href="https://ownyouremail.io">Own Your Email</a>.</p>
+    <p>
+      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
+      <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/ROADMAP.md">Roadmap</a>
+      <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/LICENSE">License</a>
+      <a href="https://mackloganlevine.com">mackloganlevine.com</a>
+    </p>
+  </div>
+</footer>
+</body>
+</html>
