@@ -45,7 +45,7 @@ def test_parse_number(raw, expected):
 # ---------- rent roll ----------
 
 def test_rent_roll_matches_expected():
-    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), as_of=AS_OF)
+    report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), as_of=AS_OF)
     e = EXPECTED["rent_roll"]
     rr = report.rent_roll
     r = rr.result
@@ -65,7 +65,7 @@ def test_rent_roll_matches_expected():
 
 
 def test_rent_roll_header_found_below_title_rows_and_total_row_ties():
-    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), as_of=AS_OF)
+    report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), as_of=AS_OF)
     assert any("ties to the file's own total" in f.message for f in report.flags)
 
 
@@ -102,7 +102,7 @@ def test_missing_header_raises_clear_error():
 
 # ---------- T-12 ----------
 
-@pytest.mark.parametrize("name", ["maple-court-t12.xlsx", "maple-court-t12.csv"])
+@pytest.mark.parametrize("name", ["larkspur-flats-t12.xlsx", "larkspur-flats-t12.csv"])
 def test_t12_matches_expected(name):
     report = process(t12=load(name))
     e = EXPECTED["t12"]
@@ -125,7 +125,7 @@ def test_every_sample_line_maps_to_the_right_category():
     spec = importlib.util.spec_from_file_location("ms", SAMPLES.parent / "scripts" / "make_samples.py")
     ms = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ms)
-    report = process(t12=load("maple-court-t12.xlsx"))
+    report = process(t12=load("larkspur-flats-t12.xlsx"))
     for it in report.t12.items:
         assert it.category == ms.EXPECTED_CATEGORY[it.label], it.label
     by_cat: dict[str, float] = {}
@@ -202,7 +202,7 @@ def test_classification_edge_cases(label, section, expected):
 # ---------- output ----------
 
 def test_workbook_has_every_tab_and_traces_numbers():
-    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
+    report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), t12=load("larkspur-flats-t12.xlsx"), as_of=AS_OF)
     wb = load_workbook(io.BytesIO(to_workbook(report)))
     assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Reconciliation", "Flags", "Sources"]
     src = wb["Sources"]
@@ -219,7 +219,7 @@ def test_web_upload_returns_workbook():
 
     c = TestClient(app)
     assert c.get("/health").json()["ok"] is True
-    data, name = load("maple-court-t12.xlsx")
+    data, name = load("larkspur-flats-t12.xlsx")
     r = c.post("/process", files={"t12": (name, data)})
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("application/vnd.openxmlformats")
@@ -384,7 +384,7 @@ def test_t12_13_month_file_keeps_a_trailing_12_total():
 # ---------- rent roll vs T-12 reconciliation ----------
 
 def test_reconciliation_matches_sample():
-    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
+    report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), t12=load("larkspur-flats-t12.xlsx"), as_of=AS_OF)
     e = EXPECTED["reconciliation"]
     by = {c.name.split(":")[0]: c for c in report.checks}
     assert len(report.checks) == 4
@@ -436,8 +436,8 @@ def test_default_mapping_round_trips_through_csv():
     assert m.expense_rules == DEFAULT_MAPPING.expense_rules
     assert m.below_line == DEFAULT_MAPPING.below_line
     # Same results on the sample as the built-in rules
-    a = process(t12=load("maple-court-t12.xlsx"))
-    b = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    a = process(t12=load("larkspur-flats-t12.xlsx"))
+    b = process(t12=load("larkspur-flats-t12.xlsx"), mapping=m)
     assert [i.category for i in a.t12.items] == [i.category for i in b.t12.items]
 
 
@@ -445,7 +445,7 @@ def test_mapping_file_line_and_account_overrides():
     from oyu.coa import load_mapping
 
     m = load_mapping("type,match,category\nline,Pest Control,repairs\naccount,5000,general_admin\n", "test.csv")
-    report = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    report = process(t12=load("larkspur-flats-t12.xlsx"), mapping=m)
     cats = {i.label: (i.category, i.reason) for i in report.t12.items}
     assert cats["Pest Control"][0] == "repairs" and "test.csv" in cats["Pest Control"][1]
     assert cats["Payroll"][0] == "general_admin" and "account 5000" in cats["Payroll"][1]
@@ -486,7 +486,7 @@ def test_cli_exports_and_uses_mapping(tmp_path):
     assert text.startswith("type,match,category") and "keyword,payroll,payroll" in text
     out.write_text("type,match,category\nline,Pest Control,repairs\n" + text.split("\n", 1)[1])
     wb_path = tmp_path / "u.xlsx"
-    assert main(["--t12", str(SAMPLES / "maple-court-t12.xlsx"), "--mapping", str(out), "--out", str(wb_path)]) == 0
+    assert main(["--t12", str(SAMPLES / "larkspur-flats-t12.xlsx"), "--mapping", str(out), "--out", str(wb_path)]) == 0
     mapped = load_workbook(wb_path)["T-12 (mapped)"]
     row = next(r for r in mapped.iter_rows(values_only=True) if r[0] == "Pest Control")
     assert row[2] == "Repairs & maintenance"
@@ -545,3 +545,14 @@ def test_web_review_rejects_bad_override():
 
     r = TestClient(app).post("/api/review", files={"t12": ("t12.csv", _odd_t12_csv(), "text/csv")}, data={"overrides": '{"Payroll": "nonsense"}'})
     assert r.status_code == 422 and "Unknown category" in r.json()["detail"]
+
+
+# ---------- sample deal name ----------
+
+def test_sample_deal_is_larkspur_flats():
+    # The sample was renamed from "Maple Court", which the tieout repo also uses for its sample.
+    names = sorted(p.name for p in SAMPLES.iterdir() if p.suffix in {".xlsx", ".csv"})
+    assert names == ["larkspur-flats-rent-roll.xlsx", "larkspur-flats-t12.csv", "larkspur-flats-t12.xlsx"]
+    for name in ("larkspur-flats-rent-roll.xlsx", "larkspur-flats-t12.xlsx"):
+        ws = load_workbook(SAMPLES / name).active
+        assert ws["A1"].value == "Larkspur Flats (sample data)"

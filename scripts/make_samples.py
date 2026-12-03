@@ -1,4 +1,4 @@
-"""Build the synthetic sample deal ("Maple Court Apartments", a made-up 48-unit property).
+"""Build the synthetic sample deal ("Larkspur Flats", a made-up 48-unit property).
 
 Writes a rent roll and T-12 in the shapes property-management exports usually take,
 plus expected.json: the right answers, computed straight from the data below (not by the parser),
@@ -110,7 +110,7 @@ def write_rent_roll(units: list[dict]) -> None:
     wb = Workbook()
     ws = wb.active
     ws.title = "Rent Roll"
-    ws.append(["Maple Court Apartments (sample data)"])
+    ws.append(["Larkspur Flats (sample data)"])
     ws.append([f"Rent Roll as of {AS_OF:%m/%d/%Y}"])
     ws.append([])
     ws.append(["Unit", "Unit Type", "Sq Ft", "Resident", "Status", "Market Rent", "Lease Rent", "Lease From", "Lease To"])
@@ -118,14 +118,14 @@ def write_rent_roll(units: list[dict]) -> None:
         ws.append([u["unit"], u["plan"], u["sqft"], u["tenant"], u["status"], u["market"], u["rent"], u["start"], u["end"]])
     ws.append([])
     ws.append(["Total", None, sum(u["sqft"] for u in units), None, None, sum(u["market"] for u in units), None])
-    wb.save(OUT / "maple-court-rent-roll.xlsx")
+    wb.save(OUT / "larkspur-flats-rent-roll.xlsx")
 
 
 def t12_rows(include_codes: bool = True) -> tuple[list[list], dict]:
     rows: list[list] = []
     pre = (lambda code: [code]) if include_codes else (lambda code: [])
     head = (["Account"] if include_codes else []) + ["Description"] + MONTHS + ["Total"]
-    rows.append(["Maple Court Apartments (sample data)"])
+    rows.append(["Larkspur Flats (sample data)"])
     rows.append(["Trailing 12 Month Income Statement"])
     rows.append([])
     rows.append(head)
@@ -202,9 +202,9 @@ def main() -> None:
     ws.title = "T12"
     for r in rows:
         ws.append(r)
-    wb.save(OUT / "maple-court-t12.xlsx")
+    wb.save(OUT / "larkspur-flats-t12.xlsx")
     csv_rows, _ = t12_rows(include_codes=False)
-    with open(OUT / "maple-court-t12.csv", "w", newline="") as f:
+    with open(OUT / "larkspur-flats-t12.csv", "w", newline="") as f:
         csv.writer(f).writerows(csv_rows)
 
     occ = [u for u in units if u["status"].startswith("Occupied")]
