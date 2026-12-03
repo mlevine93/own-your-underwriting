@@ -49,8 +49,11 @@ Or Docker:
 
 ```bash
 docker build -t oyu .
-docker run -p 8000:8000 oyu
+docker run --rm -p 127.0.0.1:8000:8000 oyu
+# open http://localhost:8000
 ```
+
+`127.0.0.1` keeps the app reachable only from your own computer, not from others on your network.
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
