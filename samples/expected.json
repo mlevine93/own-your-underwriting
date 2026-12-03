@@ -39,5 +39,13 @@
       "insurance": 38528.0
     },
     "line_items": 28
+  },
+  "reconciliation": {
+    "gpr_annual_diff": 0.0033333333333333335,
+    "gpr_last_month_diff": 0.05,
+    "vacancy_rent_roll_pct": 0.08177570093457943,
+    "vacancy_t12_pct": 0.06074766355140187,
+    "non_revenue_rent_roll_pct": 0.016939252336448597,
+    "non_revenue_t12_pct": 0.02161214953271028
   }
 }

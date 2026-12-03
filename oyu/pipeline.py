@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from openpyxl import Workbook
@@ -14,6 +14,7 @@ from . import __version__
 from .coa import CATEGORY_NAMES
 from .model import Flag, Metric
 from .readers import read_grid
+from .reconcile import Check, reconcile
 from .rentroll import RentRoll, parse_rent_roll
 from .t12 import T12, parse_t12
 
@@ -31,6 +32,7 @@ class Report:
     t12: T12 | None
     flags: list[Flag]
     metrics: list[tuple[str, Metric]]  # (section, metric)
+    checks: list[Check] = field(default_factory=list)  # rent roll vs T-12 reconciliation
 
     @property
     def errors(self) -> list[Flag]:
@@ -55,17 +57,16 @@ def process(
     if tt:
         flags += tt.result.flags
         metrics += [("T-12", m) for m in tt.result.metrics]
+    checks: list[Check] = []
     if rr and tt:
-        mkt = next((m.value for m in rr.result.metrics if m.name == "Market rent, all units (annual GPR)"), None)
-        gpr = sum(c["T-12"] for c in tt.categories if c["Category"] == "Gross potential rent")
-        if mkt and gpr:
-            diff = (gpr - mkt) / mkt
-            metrics.append(("Cross-check", Metric("T-12 GPR vs rent roll market rent x 12", diff, f"(T-12 GPR {gpr:,.0f} - rent roll {mkt:,.0f}) / rent roll")))
-            if abs(diff) > 0.05:
-                flags.append(Flag("warning", "t12", f"T-12 gross potential rent ({gpr:,.0f}) is {diff:+.1%} off the rent roll's market rent x 12 ({mkt:,.0f}). Normal if rents moved during the year; check if large."))
+        checks, rec_flags = reconcile(rr, tt)
+        flags += rec_flags
+        for c in checks:
+            if c.difference is not None:
+                metrics.append(("Cross-check", Metric(c.name + (" (pts)" if c.is_pct else " (difference)"), c.difference, c.basis)))
     order = {"error": 0, "warning": 1, "info": 2}
     flags.sort(key=lambda f: order.get(f.severity, 3))
-    return Report(rr, tt, flags, metrics)
+    return Report(rr, tt, flags, metrics, checks)
 
 
 def _header(ws, row: int, values: list[str]) -> None:
@@ -166,6 +167,22 @@ def to_workbook(report: Report) -> bytes:
                 for c in range(1, len(vals) + 1):
                     ws.cell(row=r, column=c).fill = SEV_FILL["warning"]
         _widths(ws, [34, 10, 30, 10] + [11] * 12 + [16, 13, 22, 26])
+
+    if report.checks:
+        ws = wb.create_sheet("Reconciliation")
+        _header(ws, 1, ["Check", "Rent roll", "T-12", "Difference", "Tolerance", "Result", "How it was computed"])
+        for r, c in enumerate(report.checks, start=2):
+            vals = [c.name, c.rent_roll, c.t12, c.difference, c.tolerance, c.result.upper(), c.basis]
+            for col, v in enumerate(vals, start=1):
+                cell = ws.cell(row=r, column=col, value=v)
+                if col in (2, 3):
+                    cell.number_format = PCT if c.is_pct else MONEY
+                if col == 4:
+                    cell.number_format = '+0.0%;-0.0%'
+            if c.result == "check":
+                for col in range(1, 8):
+                    ws.cell(row=r, column=col).fill = SEV_FILL["warning"]
+        _widths(ws, [58, 14, 14, 12, 16, 9, 100])
 
     ws = wb.create_sheet("Flags")
     _header(ws, 1, ["Severity", "File", "What to check", "Cell"])

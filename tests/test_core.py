@@ -204,7 +204,7 @@ def test_classification_edge_cases(label, section, expected):
 def test_workbook_has_every_tab_and_traces_numbers():
     report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
     wb = load_workbook(io.BytesIO(to_workbook(report)))
-    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Flags", "Sources"]
+    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Reconciliation", "Flags", "Sources"]
     src = wb["Sources"]
     assert src.max_row - 1 == len(report.metrics)
     assert all(src.cell(row=r, column=3).value for r in range(2, src.max_row + 1))
@@ -379,3 +379,48 @@ def test_t12_13_month_file_keeps_a_trailing_12_total():
     assert t.result.metric("Total income (T-12)") == 12000
     assert not any("isn't used" in f.message for f in t.result.flags)
     assert any("Total income ties" in f.message for f in t.result.flags)
+
+
+# ---------- rent roll vs T-12 reconciliation ----------
+
+def test_reconciliation_matches_sample():
+    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
+    e = EXPECTED["reconciliation"]
+    by = {c.name.split(":")[0]: c for c in report.checks}
+    assert len(report.checks) == 4
+    gpr = [c for c in report.checks if c.name.startswith("Gross potential rent")]
+    assert gpr[0].difference == pytest.approx(e["gpr_annual_diff"], abs=1e-9)
+    assert gpr[1].difference == pytest.approx(e["gpr_last_month_diff"], abs=1e-9)
+    assert by["Vacancy"].rent_roll == pytest.approx(e["vacancy_rent_roll_pct"], abs=1e-9)
+    assert by["Vacancy"].t12 == pytest.approx(e["vacancy_t12_pct"], abs=1e-9)
+    assert by["Non-revenue units"].rent_roll == pytest.approx(e["non_revenue_rent_roll_pct"], abs=1e-9)
+    assert by["Non-revenue units"].t12 == pytest.approx(e["non_revenue_t12_pct"], abs=1e-9)
+    assert all(c.result == "ok" for c in report.checks)
+    wb = load_workbook(io.BytesIO(to_workbook(report)))
+    assert "Reconciliation" in wb.sheetnames
+
+
+def test_reconciliation_flags_vacancy_gap():
+    # Rent roll: 4 units at 1,000, 2 vacant (50% of market rent). T-12 last month: vacancy loss 400 on GPR 4,000 (10%).
+    rr = grid([
+        ["Unit", "Status", "Market Rent", "Rent"],
+        ["1", "Occupied", 1000, 1000], ["2", "Occupied", 1000, 1000],
+        ["3", "Vacant", 1000, 0], ["4", "Vacant", 1000, 0],
+    ])
+    t = grid([
+        ["Account"] + M12,
+        ["Income"],
+        ["Gross Potential Rent"] + [4000] * 12,
+        ["Vacancy Loss"] + [-400] * 12,
+        ["Total Income"] + [3600] * 12,
+    ])
+    from oyu.reconcile import reconcile
+
+    checks, flags = reconcile(parse_rent_roll(rr, as_of=date(2026, 12, 31)), parse_t12(t))
+    vac = next(c for c in checks if c.name.startswith("Vacancy"))
+    assert vac.rent_roll == pytest.approx(0.5)
+    assert vac.t12 == pytest.approx(0.1)
+    assert vac.result == "check"
+    assert any("Vacancy loss" in f.message and f.severity == "warning" for f in flags)
+    gpr = [c for c in checks if c.name.startswith("Gross potential rent")]
+    assert all(c.result == "ok" for c in gpr)
