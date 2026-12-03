@@ -71,9 +71,15 @@ EXPECTED_CATEGORY = {
 }
 
 
+# Month-by-month factors (Dec 2025 .. Nov 2026). Deliberately not a repeating pattern, so the
+# last 3 months x 4 (T-3 annualized) differs from the T-12. A flat or repeating pattern would
+# let a bug that picks the wrong 3 months pass the tests.
+SEASON = [0.97, 0.96, 0.97, 0.98, 0.99, 1.00, 1.01, 1.02, 1.02, 1.03, 1.04, 1.05]
+
+
 def month_value(base: float, i: int) -> float:
-    """Small, deterministic month-to-month movement."""
-    return round(base * (1 + 0.01 * (i % 3)), 2)
+    """Deterministic seasonal month-to-month movement."""
+    return round(base * SEASON[i], 2)
 
 
 def build_units() -> list[dict]:
@@ -156,6 +162,8 @@ def t12_rows(include_codes: bool = True) -> tuple[list[list], dict]:
         "total_expenses": round(sum(exp_months), 2),
         "noi": round(sum(noi), 2),
         "noi_t3": round(sum(noi[-3:]) * 4, 2),
+        "income_t3": round(sum(income_months[-3:]) * 4, 2),
+        "expenses_t3": round(sum(exp_months[-3:]) * 4, 2),
         "below_line": round(below, 2),
         "categories": {k: round(v, 2) for k, v in cat_totals.items()},
         "line_items": len(INCOME) + len(EXPENSES) + len(BELOW),

@@ -111,6 +111,8 @@ def test_t12_matches_expected(name):
     assert r.metric("Total operating expenses (T-12)") == pytest.approx(e["total_expenses"], abs=0.01)
     assert r.metric("NOI (T-12)") == pytest.approx(e["noi"], abs=0.01)
     assert r.metric("NOI (T-3 annualized)") == pytest.approx(e["noi_t3"], abs=0.01)
+    assert r.metric("Total income (T-3 annualized)") == pytest.approx(e["income_t3"], abs=0.01)
+    assert r.metric("Total operating expenses (T-3 annualized)") == pytest.approx(e["expenses_t3"], abs=0.01)
     assert r.metric("Below-NOI items (T-12)") == pytest.approx(e["below_line"], abs=0.01)
     assert len(report.t12.items) == e["line_items"]
     assert not report.errors
@@ -223,3 +225,9 @@ def test_web_upload_returns_workbook():
     assert r.headers["content-type"].startswith("application/vnd.openxmlformats")
     bad = c.post("/process", files={"t12": ("notes.csv", b"hello,world\n1,2\n")})
     assert bad.status_code == 422
+
+
+def test_sample_t3_differs_from_t12():
+    """Guard the sample itself: if T-3 x 4 equals the T-12, the T-3 test can't catch a wrong-months bug."""
+    e = EXPECTED["t12"]
+    assert abs(e["noi_t3"] - e["noi"]) > 1000

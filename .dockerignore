@@ -1,0 +1,10 @@
+.git
+.github
+private
+samples
+tests
+scripts
+docs
+**/__pycache__
+*.xlsx
+*.csv
