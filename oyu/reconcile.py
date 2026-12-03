@@ -1,0 +1,107 @@
+"""Rent roll vs T-12 reconciliation.
+
+A rent roll is a snapshot on one day; a T-12 is twelve months of history. They should tell a
+consistent story. Each check compares a rent roll number with the matching T-12 number, states
+both sources, and flags when they're further apart than the tolerance. A failed check is a
+warning, not an error: rents move and units turn during a year, so a gap needs a human look,
+not an automatic fix.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .model import Flag
+from .rentroll import RentRoll
+from .t12 import T12
+
+# Tolerances (edit here). Percent checks are in percentage points of gross potential rent.
+GPR_TOLERANCE = 0.05  # 5% relative difference
+VACANCY_TOLERANCE_PTS = 0.05  # 5 percentage points
+NON_REVENUE_TOLERANCE_PTS = 0.03  # 3 percentage points
+
+
+@dataclass
+class Check:
+    name: str
+    rent_roll: float | None
+    t12: float | None
+    difference: float | None
+    tolerance: str
+    result: str  # "ok", "check", or "n/a"
+    basis: str
+    is_pct: bool = False
+
+
+def _last_month(t: T12, cats: set[str]) -> tuple[float, int]:
+    its = [i for i in t.items if i.category in cats]
+    return sum(i.months[-1] for i in its), len(its)
+
+
+def _annual(t: T12, cats: set[str]) -> tuple[float, int]:
+    its = [i for i in t.items if i.category in cats]
+    return sum(i.total for i in its), len(its)
+
+
+def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
+    checks: list[Check] = []
+    flags: list[Flag] = []
+    units = rr.units
+    mkt = [u.market_rent for u in units if u.market_rent is not None]
+    last = t.month_labels[-1]
+
+    def add(c: Check, message: str) -> None:
+        checks.append(c)
+        if c.result == "check":
+            flags.append(Flag("warning", "t12", message))
+
+    if not mkt:
+        checks.append(Check("Rent roll has market rents", None, None, None, "", "n/a", "No market rent column on the rent roll, so the reconciliation can't run."))
+        return checks, flags
+    mkt_month = sum(mkt)
+
+    # 1) GPR: T-12 annual and last month vs rent roll market rent
+    gpr_year, n_gpr = _annual(t, {"gpr"})
+    gpr_last, _ = _last_month(t, {"gpr"})
+    if n_gpr:
+        diff = (gpr_year - mkt_month * 12) / (mkt_month * 12)
+        add(Check("Gross potential rent: T-12 vs rent roll market rent x 12", mkt_month * 12, gpr_year, diff, f"within {GPR_TOLERANCE:.0%}",
+                  "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",
+                  f"Rent roll: sum of market rent over {len(mkt)} units x 12. T-12: sum of {n_gpr} GPR line(s), 12 months."),
+            f"T-12 gross potential rent ({gpr_year:,.0f}) is {diff:+.1%} off the rent roll's market rent x 12 ({mkt_month * 12:,.0f}). Normal if rents moved during the year; check if large.")
+        diff = (gpr_last - mkt_month) / mkt_month
+        add(Check(f"Gross potential rent: {last} vs rent roll market rent (monthly)", mkt_month, gpr_last, diff, f"within {GPR_TOLERANCE:.0%}",
+                  "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",
+                  f"Rent roll: sum of market rent over {len(mkt)} units. T-12: GPR line(s) in the last month ({last})."),
+            f"GPR in {last} ({gpr_last:,.0f}) is {diff:+.1%} off the rent roll's monthly market rent ({mkt_month:,.0f}). The latest month should be close to the rent roll; check the as-of dates match.")
+    else:
+        checks.append(Check("Gross potential rent", mkt_month * 12, None, None, "", "n/a", "No T-12 line mapped to gross potential rent."))
+        return checks, flags
+
+    # 2) Vacancy: rent roll vacant units' market rent vs T-12 vacancy loss in the last month, both as % of GPR
+    vac_mkt = sum(u.market_rent or 0 for u in units if u.status == "vacant")
+    vac_last, n_vac = _last_month(t, {"vacancy"})
+    rr_pct = vac_mkt / mkt_month
+    if n_vac and gpr_last:
+        t_pct = -vac_last / gpr_last
+        diff = t_pct - rr_pct
+        add(Check(f"Vacancy: {last} vacancy loss vs rent roll vacant units (% of GPR)", rr_pct, t_pct, diff, f"within {VACANCY_TOLERANCE_PTS * 100:.0f} pts",
+                  "ok" if round(abs(diff), 6) <= VACANCY_TOLERANCE_PTS else "check",
+                  f"Rent roll: market rent of {sum(u.status == 'vacant' for u in units)} vacant units / total market rent. T-12: vacancy loss in {last} / GPR in {last}.", is_pct=True),
+            f"Vacancy loss in {last} is {t_pct:.1%} of GPR, but vacant units on the rent roll are {rr_pct:.1%} of market rent ({diff * 100:+.1f} pts). Check move-ins/move-outs since month end, or vacancy booked elsewhere.")
+    else:
+        checks.append(Check("Vacancy (% of GPR)", rr_pct, None, None, "", "n/a", "No T-12 line mapped to vacancy loss.", is_pct=True))
+
+    # 3) Non-revenue units: rent roll model/down/admin units vs T-12 non-revenue line
+    nr_mkt = sum(u.market_rent or 0 for u in units if u.status == "non_revenue")
+    nr_last, n_nr = _last_month(t, {"non_revenue_units"})
+    rr_pct = nr_mkt / mkt_month
+    if n_nr or nr_mkt:
+        t_pct = -nr_last / gpr_last if gpr_last else None
+        diff = (t_pct - rr_pct) if t_pct is not None else None
+        ok = diff is not None and round(abs(diff), 6) <= NON_REVENUE_TOLERANCE_PTS
+        add(Check(f"Non-revenue units: {last} vs rent roll (% of GPR)", rr_pct, t_pct, diff, f"within {NON_REVENUE_TOLERANCE_PTS * 100:.0f} pts",
+                  "ok" if ok else "check",
+                  f"Rent roll: market rent of {sum(u.status == 'non_revenue' for u in units)} model/down/admin units / total market rent. T-12: non-revenue line(s) in {last} / GPR in {last}.", is_pct=True),
+            f"Non-revenue units are {rr_pct:.1%} of market rent on the rent roll but {t_pct or 0:.1%} of GPR in the T-12's {last}. Check whether model or down units are booked as vacancy instead.")
+    return checks, flags

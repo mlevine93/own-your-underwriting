@@ -171,6 +171,26 @@ def t12_rows(include_codes: bool = True) -> tuple[list[list], dict]:
     return rows, expected
 
 
+def recon_expected(units: list[dict]) -> dict:
+    """Rent roll vs T-12 checks, computed from the sample data (last T-12 month = index 11)."""
+    base = {name: b for _, name, b in INCOME}
+    mkt = sum(u["market"] for u in units)
+    gpr_year = sum(month_value(base["Gross Potential Rent"], i) for i in range(12))
+    gpr_last = month_value(base["Gross Potential Rent"], 11)
+    vac_rr = sum(u["market"] for u in units if u["status"] == "Vacant") / mkt
+    nr_rr = sum(u["market"] for u in units if u["status"] == "Model") / mkt
+    vac_t = -month_value(base["Vacancy Loss"], 11) / gpr_last
+    nr_t = -month_value(base["Model Unit"], 11) / gpr_last
+    return {
+        "gpr_annual_diff": (gpr_year - mkt * 12) / (mkt * 12),
+        "gpr_last_month_diff": (gpr_last - mkt) / mkt,
+        "vacancy_rent_roll_pct": vac_rr,
+        "vacancy_t12_pct": vac_t,
+        "non_revenue_rent_roll_pct": nr_rr,
+        "non_revenue_t12_pct": nr_t,
+    }
+
+
 def main() -> None:
     OUT.mkdir(exist_ok=True)
     units = build_units()
@@ -203,6 +223,7 @@ def main() -> None:
             "expired_mtm": sum(1 for u in occ if u["end"] and u["end"] < AS_OF),
         },
         "t12": t12_expected,
+        "reconciliation": recon_expected(units),
     }
     (OUT / "expected.json").write_text(json.dumps(expected, indent=2))
     print(f"Wrote samples to {OUT}")

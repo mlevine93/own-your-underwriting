@@ -7,6 +7,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from .coa import DEFAULT_MAPPING, load_mapping
 from .pipeline import process, to_workbook
 
 
@@ -16,13 +17,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx or .csv)")
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="Rent roll as-of date, YYYY-MM-DD (default: today)")
+    p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
+    p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
     a = p.parse_args(argv)
+    mapping = load_mapping(a.mapping.read_bytes(), a.mapping.name) if a.mapping else DEFAULT_MAPPING
+    if a.export_mapping:
+        a.export_mapping.write_text(mapping.to_csv())
+        print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
+        return 0
     if not a.rent_roll and not a.t12:
         p.error("give --rent-roll, --t12, or both")
     report = process(
         rent_roll=(a.rent_roll.read_bytes(), a.rent_roll.name) if a.rent_roll else None,
         t12=(a.t12.read_bytes(), a.t12.name) if a.t12 else None,
         as_of=a.as_of,
+        mapping=mapping,
     )
     a.out.write_bytes(to_workbook(report))
     for section, m in report.metrics:

@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, classify, normalize_label
+from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, DEFAULT_MAPPING, Mapping, normalize_label
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid
 
@@ -127,7 +127,8 @@ def _section_from_header(label: str) -> str | None:
     return None
 
 
-def parse_t12(grid: Grid, units: int | None = None) -> T12:
+def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = None) -> T12:
+    mapping = mapping or DEFAULT_MAPPING
     result = Result()
     flags = result.flags
     found = _find_header(grid)
@@ -207,7 +208,8 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
             if not implied_flagged:
                 flags.append(Flag("info", "t12", f"No section headers: lines above '{grid[grand_income_row][label_col].text}' are treated as income, lines below it as expenses.", grid[grand_income_row][label_col].ref))
                 implied_flagged = True
-        category, reason = classify(label, line_section)
+        account = row[account_col].text if account_col is not None and account_col < len(row) else ""
+        category, reason = mapping.classify(label, line_section, account)
         if line_section != section:
             reason += " (above the total income row)"
         if less_block and category in DEDUCTIONS and computed > 0:
@@ -219,10 +221,9 @@ def parse_t12(grid: Grid, units: int | None = None) -> T12:
         if category is None:
             flags.append(Flag("error", "t12", f"'{label}' couldn't be mapped ({reason}); excluded from NOI until mapped.", row[label_col].ref))
         elif category.startswith("unmapped"):
-            flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it in coa.py.", row[label_col].ref))
+            flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it on the review screen or in a mapping file (oyu --export-mapping).", row[label_col].ref))
 
-        account = row[account_col].text if account_col is not None and account_col < len(row) else ""
-        items.append(LineItem(label, account, section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
+        items.append(LineItem(label, account, line_section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
 
     if not items:
         raise ValueError("Found the month header but no line items under it.")

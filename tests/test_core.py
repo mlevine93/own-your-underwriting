@@ -204,7 +204,7 @@ def test_classification_edge_cases(label, section, expected):
 def test_workbook_has_every_tab_and_traces_numbers():
     report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
     wb = load_workbook(io.BytesIO(to_workbook(report)))
-    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Flags", "Sources"]
+    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "T-12 by Category", "T-12 (mapped)", "Reconciliation", "Flags", "Sources"]
     src = wb["Sources"]
     assert src.max_row - 1 == len(report.metrics)
     assert all(src.cell(row=r, column=3).value for r in range(2, src.max_row + 1))
@@ -379,3 +379,169 @@ def test_t12_13_month_file_keeps_a_trailing_12_total():
     assert t.result.metric("Total income (T-12)") == 12000
     assert not any("isn't used" in f.message for f in t.result.flags)
     assert any("Total income ties" in f.message for f in t.result.flags)
+
+
+# ---------- rent roll vs T-12 reconciliation ----------
+
+def test_reconciliation_matches_sample():
+    report = process(rent_roll=load("maple-court-rent-roll.xlsx"), t12=load("maple-court-t12.xlsx"), as_of=AS_OF)
+    e = EXPECTED["reconciliation"]
+    by = {c.name.split(":")[0]: c for c in report.checks}
+    assert len(report.checks) == 4
+    gpr = [c for c in report.checks if c.name.startswith("Gross potential rent")]
+    assert gpr[0].difference == pytest.approx(e["gpr_annual_diff"], abs=1e-9)
+    assert gpr[1].difference == pytest.approx(e["gpr_last_month_diff"], abs=1e-9)
+    assert by["Vacancy"].rent_roll == pytest.approx(e["vacancy_rent_roll_pct"], abs=1e-9)
+    assert by["Vacancy"].t12 == pytest.approx(e["vacancy_t12_pct"], abs=1e-9)
+    assert by["Non-revenue units"].rent_roll == pytest.approx(e["non_revenue_rent_roll_pct"], abs=1e-9)
+    assert by["Non-revenue units"].t12 == pytest.approx(e["non_revenue_t12_pct"], abs=1e-9)
+    assert all(c.result == "ok" for c in report.checks)
+    wb = load_workbook(io.BytesIO(to_workbook(report)))
+    assert "Reconciliation" in wb.sheetnames
+
+
+def test_reconciliation_flags_vacancy_gap():
+    # Rent roll: 4 units at 1,000, 2 vacant (50% of market rent). T-12 last month: vacancy loss 400 on GPR 4,000 (10%).
+    rr = grid([
+        ["Unit", "Status", "Market Rent", "Rent"],
+        ["1", "Occupied", 1000, 1000], ["2", "Occupied", 1000, 1000],
+        ["3", "Vacant", 1000, 0], ["4", "Vacant", 1000, 0],
+    ])
+    t = grid([
+        ["Account"] + M12,
+        ["Income"],
+        ["Gross Potential Rent"] + [4000] * 12,
+        ["Vacancy Loss"] + [-400] * 12,
+        ["Total Income"] + [3600] * 12,
+    ])
+    from oyu.reconcile import reconcile
+
+    checks, flags = reconcile(parse_rent_roll(rr, as_of=date(2026, 12, 31)), parse_t12(t))
+    vac = next(c for c in checks if c.name.startswith("Vacancy"))
+    assert vac.rent_roll == pytest.approx(0.5)
+    assert vac.t12 == pytest.approx(0.1)
+    assert vac.result == "check"
+    assert any("Vacancy loss" in f.message and f.severity == "warning" for f in flags)
+    gpr = [c for c in checks if c.name.startswith("Gross potential rent")]
+    assert all(c.result == "ok" for c in gpr)
+
+
+# ---------- editable chart of accounts ----------
+
+def test_default_mapping_round_trips_through_csv():
+    from oyu.coa import DEFAULT_MAPPING, load_mapping
+
+    m = load_mapping(DEFAULT_MAPPING.to_csv())
+    assert m.income_rules == [(k, [p for p in pats]) for k, pats in DEFAULT_MAPPING.income_rules]
+    assert m.expense_rules == DEFAULT_MAPPING.expense_rules
+    assert m.below_line == DEFAULT_MAPPING.below_line
+    # Same results on the sample as the built-in rules
+    a = process(t12=load("maple-court-t12.xlsx"))
+    b = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    assert [i.category for i in a.t12.items] == [i.category for i in b.t12.items]
+
+
+def test_mapping_file_line_and_account_overrides():
+    from oyu.coa import load_mapping
+
+    m = load_mapping("type,match,category\nline,Pest Control,repairs\naccount,5000,general_admin\n", "test.csv")
+    report = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    cats = {i.label: (i.category, i.reason) for i in report.t12.items}
+    assert cats["Pest Control"][0] == "repairs" and "test.csv" in cats["Pest Control"][1]
+    assert cats["Payroll"][0] == "general_admin" and "account 5000" in cats["Payroll"][1]
+    assert cats["Landscaping"][0] == "contract_services"  # built-in keywords still apply
+    # NOI doesn't change: both moves are expense to expense
+    assert report.t12.result.metric("NOI (T-12)") == pytest.approx(EXPECTED["t12"]["noi"], abs=0.01)
+
+
+def test_mapping_file_keywords_replace_built_ins():
+    from oyu.coa import load_mapping
+
+    m = load_mapping("type,match,category\nkeyword,rent,gpr\nkeyword,payroll,payroll\nbelow_line,capital,below_line\n")
+    assert m.income_rules == [("gpr", ["rent"])]
+    assert m.classify("Landscaping", "expense")[0] == "unmapped_expense"
+    assert m.classify("Payroll Taxes", "expense")[0] == "payroll"
+    assert m.classify("Capital Expenditures", "expense")[0] == "below_line"
+
+
+@pytest.mark.parametrize("text,msg", [
+    ("a,b,c\n", "first row"),
+    ("type,match,category\nfoo,x,gpr\n", "row 2: type"),
+    ("type,match,category\nline,x,rent\n", "unknown category 'rent'"),
+    ("type,match,category\nline,,gpr\n", "blank"),
+])
+def test_bad_mapping_file_says_which_row(text, msg):
+    from oyu.coa import load_mapping
+
+    with pytest.raises(ValueError, match=msg):
+        load_mapping(text)
+
+
+def test_cli_exports_and_uses_mapping(tmp_path):
+    from oyu.cli import main
+
+    out = tmp_path / "mapping.csv"
+    assert main(["--export-mapping", str(out)]) == 0
+    text = out.read_text()
+    assert text.startswith("type,match,category") and "keyword,payroll,payroll" in text
+    out.write_text("type,match,category\nline,Pest Control,repairs\n" + text.split("\n", 1)[1])
+    wb_path = tmp_path / "u.xlsx"
+    assert main(["--t12", str(SAMPLES / "maple-court-t12.xlsx"), "--mapping", str(out), "--out", str(wb_path)]) == 0
+    mapped = load_workbook(wb_path)["T-12 (mapped)"]
+    row = next(r for r in mapped.iter_rows(values_only=True) if r[0] == "Pest Control")
+    assert row[2] == "Repairs & maintenance"
+
+
+# ---------- web review step ----------
+
+def _odd_t12_csv() -> bytes:
+    months = ",".join(M12)
+    rows = [f"Account,{months},Total", "Income",
+            "Gross Potential Rent," + ",".join(["1000"] * 12) + ",12000",
+            "Kiosk Revenue," + ",".join(["10"] * 12) + ",120",
+            "Total Income," + ",".join(["1010"] * 12) + ",12120",
+            "Expenses",
+            "Payroll," + ",".join(["300"] * 12) + ",3600",
+            "Total Operating Expenses," + ",".join(["300"] * 12) + ",3600"]
+    return ("\n".join(rows) + "\n").encode()
+
+
+def test_web_review_remap_and_export():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    c = TestClient(app)
+    files = {"t12": ("t12.csv", _odd_t12_csv(), "text/csv")}
+    r = c.post("/api/review", files=files)
+    assert r.status_code == 200
+    d = r.json()
+    kiosk = next(line for line in d["lines"] if line["label"] == "Kiosk Revenue")
+    assert kiosk["needs_review"] and kiosk["category"] == "unmapped_income"
+    assert not next(line for line in d["lines"] if line["label"] == "Payroll")["needs_review"]
+    assert any(f["severity"] == "warning" and "Kiosk Revenue" in f["message"] for f in d["flags"])
+
+    ov = {"overrides": '{"Kiosk Revenue": "other_income"}'}
+    d2 = c.post("/api/review", files=files, data=ov).json()
+    kiosk2 = next(line for line in d2["lines"] if line["label"] == "Kiosk Revenue")
+    assert kiosk2["category"] == "other_income" and not kiosk2["needs_review"]
+    assert not any("Kiosk Revenue" in f["message"] for f in d2["flags"])
+
+    wb = load_workbook(io.BytesIO(c.post("/process", files=files, data=ov).content))
+    row = next(r for r in wb["T-12 (mapped)"].iter_rows(values_only=True) if r[0] == "Kiosk Revenue")
+    assert row[2] == "Other income"
+
+    csv_text = c.post("/api/mapping", data=ov).text
+    assert csv_text.startswith("type,match,category") and "line,kiosk revenue,other_income" in csv_text
+    # The downloaded mapping file maps the line on the next upload, with no overrides
+    d3 = c.post("/api/review", files={**files, "mapping": ("m.csv", csv_text.encode(), "text/csv")}).json()
+    assert next(line for line in d3["lines"] if line["label"] == "Kiosk Revenue")["category"] == "other_income"
+
+
+def test_web_review_rejects_bad_override():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    r = TestClient(app).post("/api/review", files={"t12": ("t12.csv", _odd_t12_csv(), "text/csv")}, data={"overrides": '{"Payroll": "nonsense"}'})
+    assert r.status_code == 422 and "Unknown category" in r.json()["detail"]

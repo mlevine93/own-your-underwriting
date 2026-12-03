@@ -8,16 +8,17 @@ Free and open source. Run it yourself, or use the hosted version (coming soon).
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel or CSV, the way Yardi, RealPage, Entrata and AppFolio export them). It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
 | Summary | Units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers |
 | Unit Mix | Units, occupancy, size and rents by floorplan |
-| Rent Roll (clean) | Every unit in one standard layout, with its source row |
+| Rent Roll (clean) | Every unit in one standard layout, with its source row (and each lease charge, for charge-row rent rolls) |
 | Lease Expirations | Occupied leases expiring by month, plus month-to-month |
 | T-12 by Category | The T-12 rolled up to one standard chart of accounts |
 | T-12 (mapped) | Every line item, the category it went to, and why |
+| Reconciliation | Rent roll vs T-12: GPR vs market rent, vacancy loss vs vacant units, non-revenue units |
 | Flags | Everything a human should look at before trusting the numbers |
 | Sources | How every summary number was computed and from which cells |
 
@@ -53,9 +54,18 @@ docker run -p 8000:8000 oyu
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
-## Change how line items are categorized
+## Review and re-map
 
-The chart of accounts and every mapping rule live in [`oyu/coa.py`](oyu/coa.py). It's plain lists of keywords. Edit them to match your own chart of accounts.
+In the web app, press **Review** instead of downloading straight away. You'll see every flag and every T-12 line the tool wasn't sure about, each with a category picker. Press **Recheck** to see the new tie-outs, then download the workbook. **Download my mapping file** saves your choices so the next upload maps those lines the same way.
+
+## Use your own chart of accounts
+
+```bash
+oyu --export-mapping my-mapping.csv     # the built-in rules, as a CSV you can edit in Excel
+oyu --t12 t12.xlsx --mapping my-mapping.csv --out underwriting.xlsx
+```
+
+A mapping file has three columns: `type,match,category`. `line` rows map one line item by name, `account` rows map an account code, and `keyword` / `below_line` rows are matching rules checked top to bottom. If your file has keyword rows, they replace the built-in ones. The built-in rules live in [`oyu/coa.py`](oyu/coa.py).
 
 ## What's not in v1
 
@@ -68,7 +78,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The expected numbers in the tests are computed straight from the sample data in `scripts/make_samples.py`, never from the parser itself.
+The expected numbers in the tests are computed straight from the sample data in `scripts/make_samples.py` and `scripts/make_pms_samples.py`, never from the parser itself. `python scripts/coverage.py` scores the parser on the synthetic export shapes.
 
 ## License
 
