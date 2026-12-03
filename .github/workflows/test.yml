@@ -24,7 +24,7 @@ jobs:
         run: |
           python scripts/make_samples.py
           python scripts/make_pms_samples.py
-          git diff --exit-code -- samples/expected.json samples/maple-court-t12.csv tests/fixtures/pms/expected.json tests/fixtures/pms/*.csv
+          git diff --exit-code -- samples/expected.json samples/larkspur-flats-t12.csv tests/fixtures/pms/expected.json tests/fixtures/pms/*.csv
       - name: Coverage on synthetic property-management exports
         run: python scripts/coverage.py
 

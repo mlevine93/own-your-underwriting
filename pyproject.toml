@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "own-your-underwriting"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source rent roll and T-12 standardization for multifamily underwriting. Every number traced to its source cell."
 readme = "README.md"
 license = { text = "AGPL-3.0-only" }
