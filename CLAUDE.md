@@ -16,10 +16,11 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 
 - `oyu/readers.py` Excel/CSV into a grid of `Cell(value, ref)`
 - `oyu/rentroll.py` rent roll parsing, unit mix, loss-to-lease, expirations
-- `oyu/coa.py` chart of accounts + keyword rules (edit here to change mapping)
+- `oyu/coa.py` chart of accounts, keyword rules, and `Mapping` / `load_mapping()` for user mapping CSVs (`type,match,category`)
 - `oyu/t12.py` T-12 parsing, sections, subtotals, tie-outs, T-3 annualized
+- `oyu/reconcile.py` rent roll vs T-12 checks (tolerances at the top); gaps are warnings, never auto-fixes
 - `oyu/pipeline.py` `process()` + `to_workbook()`
-- `oyu/cli.py` `oyu` command; `oyu/web.py` FastAPI one-page app
+- `oyu/cli.py` `oyu` command (`--mapping`, `--export-mapping`); `oyu/web.py` FastAPI app: `/` page with a review step, `/api/review` (JSON), `/process` (xlsx), `/api/mapping` (CSV). Stateless: the browser re-sends files each step
 - `scripts/make_samples.py` builds `samples/` and `samples/expected.json`
 - `scripts/make_pms_samples.py` builds `tests/fixtures/pms/`: synthetic files shaped like Yardi, RealPage, Entrata, AppFolio and ResMan exports (approximations, not copies), plus their `expected.json`
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)

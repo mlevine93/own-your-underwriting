@@ -7,6 +7,7 @@
 - CLI, one-page web app, Docker
 
 ## v0.2: real-file hardening (private beta)
+- Done on synthetic files (Dec 2026): export-shape handling, multi-line charges, rent roll vs T-12 reconciliation, review screen, mapping files
 - Run 10+ real (permissioned) rent rolls and T-12s from beta users; add a test fixture for every format that breaks (synthetic copy, never the real file)
 - Yardi, RealPage, Entrata and AppFolio export presets
 - Multi-line charge rent rolls (one unit, several charge rows)
