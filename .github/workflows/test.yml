@@ -38,3 +38,8 @@ jobs:
           docker run -d --rm -p 8000:8000 --name oyu oyu
           for i in $(seq 1 30); do curl -sf localhost:8000/health && exit 0; sleep 1; done
           docker logs oyu; exit 1
+      - name: Hosted app starts in the same image and answers /health
+        run: |
+          docker run -d --rm -p 8001:8000 --name oyu-hosted -e OYU_APP=oyu.hosted.app:app -e OYU_DATABASE_URL=sqlite:////tmp/oyu.db oyu
+          for i in $(seq 1 30); do curl -sf localhost:8001/health | grep -q '"hosted":true' && exit 0; sleep 1; done
+          docker logs oyu-hosted; exit 1

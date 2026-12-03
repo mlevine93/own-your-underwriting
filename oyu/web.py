@@ -40,7 +40,7 @@ tr.review{background:#fef3c7} .sev-error{color:#b91c1c;font-weight:600} .sev-war
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .kpi{border:1px solid #eee;border-radius:10px;padding:10px}
 .kpi b{display:block;font-size:18px}
 </style></head><body>
-<h1>Own Your Underwriting</h1>
+{topbar}<h1>Own Your Underwriting</h1>
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
@@ -49,7 +49,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label>T-12 <small>.xlsx or .csv, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv"></label>
 <label>Rent roll as-of date <small>optional, for lease expirations</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
-<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
+{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
@@ -66,14 +66,16 @@ and a Sources tab that traces every number to its cell.</p>
 <footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
-let overrides = {}, lastData = null;
+let overrides = {}, lastData = null, runTicket = '';
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
-function form() { const d = new FormData(f); d.append('overrides', JSON.stringify(overrides)); return d; }
+function form() { const d = new FormData(f); d.append('overrides', JSON.stringify(overrides)); if (runTicket) d.append('run_ticket', runTicket); return d; }
 async function call(url) {
   statusEl.textContent = 'Working...';
   const r = await fetch(url, {method: 'POST', body: form()});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
+  const t = r.headers.get('X-OYU-Run'); if (t) runTicket = t;
+  const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
   statusEl.textContent = ''; return r;
 }
 function render(d) {
@@ -121,9 +123,14 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 </body></html>"""
 
 
+def render_page(topbar: str = "", extra_form: str = "") -> str:
+    """The tool page. The hosted app adds a top bar (account, usage) and extra form fields."""
+    return PAGE.replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
+
+
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
-    return PAGE.replace("{version}", __version__)
+    return render_page()
 
 
 @app.get("/health")
@@ -142,22 +149,36 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
     return data, f.filename
 
 
+def build_mapping(mf: tuple[bytes, str] | None, overrides: str | None, saved_lines: dict[str, str] | None = None) -> Mapping:
+    """Mapping in use: uploaded file (or built-in rules), then saved team lines, then on-screen overrides.
+    Raises ValueError / JSONDecodeError for anything it can't read."""
+    m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
+    if saved_lines:
+        m = m.with_lines(saved_lines)
+    if overrides:
+        ov = json.loads(overrides)
+        if not isinstance(ov, dict):
+            raise ValueError("overrides must be an object of line item -> category")
+        m = m.with_lines({str(k): str(v) for k, v in ov.items()})
+    return m
+
+
+def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None) -> tuple[Report, Mapping]:
+    """Build the mapping and run the pipeline on uploads already read into memory."""
+    try:
+        m = build_mapping(mf, overrides, saved_lines)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m)
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, str(e)) from e
+    return report, m
+
+
 async def _inputs(rent_roll, t12, as_of, mapping, overrides) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
     mf = await _read(mapping)
-    try:
-        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
-        if overrides:
-            ov = json.loads(overrides)
-            if not isinstance(ov, dict):
-                raise ValueError("overrides must be an object of line item -> category")
-            m = m.with_lines({str(k): str(v) for k, v in ov.items()})
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m)
-    except (ValueError, json.JSONDecodeError) as e:
-        raise HTTPException(422, str(e)) from e
-    return report, m
+    return run(rr, tt, mf, as_of, overrides)
 
 
 @app.post("/process")
@@ -181,15 +202,8 @@ async def process_upload(
     )
 
 
-@app.post("/api/review")
-async def review(
-    rent_roll: UploadFile | None = File(None),
-    t12: UploadFile | None = File(None),
-    as_of: str | None = Form(None),
-    mapping: UploadFile | None = File(None),
-    overrides: str | None = Form(None),
-):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+def review_payload(report: Report) -> dict:
+    """What the review screen needs: summary, flags, T-12 lines and the category list."""
     wanted = ("Total units", "Physical occupancy", "Market rent, all units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)")
     summary = []
     for _, m in report.metrics:
@@ -206,12 +220,24 @@ async def review(
                 "total": it.total, "row_ref": it.row_ref,
                 "needs_review": it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged or (bool(it.total_ref) and it.total_ref in flagged),
             })
-    return JSONResponse({
+    return {
         "summary": summary,
         "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": f.message, "ref": f.ref} for f in report.flags if f.severity != "info"],
         "lines": lines,
         "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
-    })
+    }
+
+
+@app.post("/api/review")
+async def review(
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+):
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    return JSONResponse(review_payload(report))
 
 
 @app.post("/api/mapping")
@@ -225,9 +251,7 @@ async def mapping_file(
     """The mapping in use (uploaded file or built-in rules) plus on-screen overrides, as a CSV."""
     mf = await _read(mapping)
     try:
-        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
-        if overrides:
-            m = m.with_lines({str(k): str(v) for k, v in json.loads(overrides).items()})
+        m = build_mapping(mf, overrides)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})
