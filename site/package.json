@@ -1,0 +1,13 @@
+{
+  "name": "own-your-underwriting-site",
+  "private": true,
+  "type": "module",
+  "description": "Landing page and waitlist for ownyourunderwriting.com",
+  "scripts": {
+    "test": "node --test",
+    "export-waitlist": "node scripts/export-waitlist.mjs"
+  },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}

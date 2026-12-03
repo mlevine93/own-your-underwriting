@@ -9,3 +9,7 @@ underwriting.xlsx
 # Never commit real deal files. Put them here; this folder is ignored.
 private/
 *.pdf
+
+# landing page
+node_modules/
+waitlist.csv
