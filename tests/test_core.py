@@ -424,3 +424,69 @@ def test_reconciliation_flags_vacancy_gap():
     assert any("Vacancy loss" in f.message and f.severity == "warning" for f in flags)
     gpr = [c for c in checks if c.name.startswith("Gross potential rent")]
     assert all(c.result == "ok" for c in gpr)
+
+
+# ---------- editable chart of accounts ----------
+
+def test_default_mapping_round_trips_through_csv():
+    from oyu.coa import DEFAULT_MAPPING, load_mapping
+
+    m = load_mapping(DEFAULT_MAPPING.to_csv())
+    assert m.income_rules == [(k, [p for p in pats]) for k, pats in DEFAULT_MAPPING.income_rules]
+    assert m.expense_rules == DEFAULT_MAPPING.expense_rules
+    assert m.below_line == DEFAULT_MAPPING.below_line
+    # Same results on the sample as the built-in rules
+    a = process(t12=load("maple-court-t12.xlsx"))
+    b = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    assert [i.category for i in a.t12.items] == [i.category for i in b.t12.items]
+
+
+def test_mapping_file_line_and_account_overrides():
+    from oyu.coa import load_mapping
+
+    m = load_mapping("type,match,category\nline,Pest Control,repairs\naccount,5000,general_admin\n", "test.csv")
+    report = process(t12=load("maple-court-t12.xlsx"), mapping=m)
+    cats = {i.label: (i.category, i.reason) for i in report.t12.items}
+    assert cats["Pest Control"][0] == "repairs" and "test.csv" in cats["Pest Control"][1]
+    assert cats["Payroll"][0] == "general_admin" and "account 5000" in cats["Payroll"][1]
+    assert cats["Landscaping"][0] == "contract_services"  # built-in keywords still apply
+    # NOI doesn't change: both moves are expense to expense
+    assert report.t12.result.metric("NOI (T-12)") == pytest.approx(EXPECTED["t12"]["noi"], abs=0.01)
+
+
+def test_mapping_file_keywords_replace_built_ins():
+    from oyu.coa import load_mapping
+
+    m = load_mapping("type,match,category\nkeyword,rent,gpr\nkeyword,payroll,payroll\nbelow_line,capital,below_line\n")
+    assert m.income_rules == [("gpr", ["rent"])]
+    assert m.classify("Landscaping", "expense")[0] == "unmapped_expense"
+    assert m.classify("Payroll Taxes", "expense")[0] == "payroll"
+    assert m.classify("Capital Expenditures", "expense")[0] == "below_line"
+
+
+@pytest.mark.parametrize("text,msg", [
+    ("a,b,c\n", "first row"),
+    ("type,match,category\nfoo,x,gpr\n", "row 2: type"),
+    ("type,match,category\nline,x,rent\n", "unknown category 'rent'"),
+    ("type,match,category\nline,,gpr\n", "blank"),
+])
+def test_bad_mapping_file_says_which_row(text, msg):
+    from oyu.coa import load_mapping
+
+    with pytest.raises(ValueError, match=msg):
+        load_mapping(text)
+
+
+def test_cli_exports_and_uses_mapping(tmp_path):
+    from oyu.cli import main
+
+    out = tmp_path / "mapping.csv"
+    assert main(["--export-mapping", str(out)]) == 0
+    text = out.read_text()
+    assert text.startswith("type,match,category") and "keyword,payroll,payroll" in text
+    out.write_text("type,match,category\nline,Pest Control,repairs\n" + text.split("\n", 1)[1])
+    wb_path = tmp_path / "u.xlsx"
+    assert main(["--t12", str(SAMPLES / "maple-court-t12.xlsx"), "--mapping", str(out), "--out", str(wb_path)]) == 0
+    mapped = load_workbook(wb_path)["T-12 (mapped)"]
+    row = next(r for r in mapped.iter_rows(values_only=True) if r[0] == "Pest Control")
+    assert row[2] == "Repairs & maintenance"

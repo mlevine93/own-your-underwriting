@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from . import __version__
-from .coa import CATEGORY_NAMES
+from .coa import CATEGORY_NAMES, Mapping
 from .model import Flag, Metric
 from .readers import read_grid
 from .reconcile import Check, reconcile
@@ -43,12 +43,13 @@ def process(
     rent_roll: tuple[bytes, str] | None = None,
     t12: tuple[bytes, str] | None = None,
     as_of: date | None = None,
+    mapping: Mapping | None = None,
 ) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
     rr = parse_rent_roll(read_grid(*rent_roll), as_of=as_of) if rent_roll else None
     units = len(rr.units) if rr else None
-    tt = parse_t12(read_grid(*t12), units=units) if t12 else None
+    tt = parse_t12(read_grid(*t12), units=units, mapping=mapping) if t12 else None
     flags: list[Flag] = []
     metrics: list[tuple[str, Metric]] = []
     if rr:
