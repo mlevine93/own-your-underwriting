@@ -1,20 +1,24 @@
-"""A one-page web app: upload a rent roll and/or T-12, get the workbook back.
+"""A one-page web app: upload a rent roll and/or T-12, review the mapping, get the workbook back.
 
-Files are read in memory and never written to disk or a database.
+Files are read in memory and never written to disk or a database. The server keeps no state
+between requests: the browser holds the files and sends them again with each step, along with
+any line items the user re-mapped.
 Run: uvicorn oyu.web:app --reload
 """
 
 from __future__ import annotations
 
 import html
+import json
 import os
 from datetime import date
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from . import __version__
-from .pipeline import process, to_workbook
+from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
+from .pipeline import Report, process, to_workbook
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 app = FastAPI(title="Own Your Underwriting", version=__version__)
@@ -22,23 +26,98 @@ app = FastAPI(title="Own Your Underwriting", version=__version__)
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>
 <style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#111}
-h1{font-size:28px;margin:0 0 6px} p.lead{color:#555;margin:0 0 24px}
+body{font:16px/1.5 system-ui,sans-serif;max-width:980px;margin:40px auto;padding:0 20px;color:#111}
+h1{font-size:28px;margin:0 0 6px} h2{font-size:20px;margin:28px 0 8px} p.lead{color:#555;margin:0 0 24px}
 form{border:1px solid #ddd;border-radius:12px;padding:20px;display:grid;gap:14px}
-label{font-weight:600;display:grid;gap:6px} input[type=file],input[type=date]{font:inherit}
+label{font-weight:600;display:grid;gap:6px} input[type=file],input[type=date],select{font:inherit}
 button{font:inherit;font-weight:600;background:#111;color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
-small{color:#666;font-weight:400} footer{margin-top:28px;color:#777;font-size:14px}
+button.secondary{background:#fff;color:#111;border:1px solid #111}
+small,.muted{color:#666;font-weight:400} footer{margin-top:28px;color:#777;font-size:14px}
+table{border-collapse:collapse;width:100%;font-size:14px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
+th{background:#f6f6f6} td.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.review{background:#fef3c7} .sev-error{color:#b91c1c;font-weight:600} .sev-warning{color:#92400e;font-weight:600}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0} #status{margin:10px 0;color:#555} .hidden{display:none}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .kpi{border:1px solid #eee;border-radius:10px;padding:10px}
+.kpi b{display:block;font-size:18px}
 </style></head><body>
 <h1>Own Your Underwriting</h1>
-<p class="lead">Upload a rent roll and a T-12. Get back one clean workbook: unit mix, occupancy, loss-to-lease,
-a T-12 mapped to a standard chart of accounts, NOI, and a Sources tab that traces every number to its cell.</p>
-<form action="/process" method="post" enctype="multipart/form-data">
-<label>Rent roll <small>.xlsx or .csv, one row per unit</small><input type="file" name="rent_roll" accept=".xlsx,.csv"></label>
-<label>T-12 <small>.xlsx or .csv, line items with 12 month columns</small><input type="file" name="t12" accept=".xlsx,.csv"></label>
+<p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
+unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
+and a Sources tab that traces every number to its cell.</p>
+<form id="f" action="/process" method="post" enctype="multipart/form-data">
+<label>Rent roll <small>.xlsx or .csv</small><input type="file" name="rent_roll" accept=".xlsx,.csv"></label>
+<label>T-12 <small>.xlsx or .csv, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv"></label>
 <label>Rent roll as-of date <small>optional, for lease expirations</small><input type="date" name="as_of"></label>
-<button type="submit">Build my workbook</button>
+<label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
+<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
+<div id="status"></div>
+<div id="out" class="hidden">
+<h2>Summary</h2><div class="kpis" id="kpis"></div>
+<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><table id="flags"></table>
+<div id="t12-block">
+<h2>T-12 line items</h2>
+<p class="muted">Highlighted lines weren't mapped with confidence. Pick a category, press Recheck to see the new tie-outs, then download.</p>
+<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
+<table id="lines"></table>
+</div>
+<div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button></div>
+</div>
 <footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
+<script>
+const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
+let overrides = {}, lastData = null;
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
+function form() { const d = new FormData(f); d.append('overrides', JSON.stringify(overrides)); return d; }
+async function call(url) {
+  statusEl.textContent = 'Working...';
+  const r = await fetch(url, {method: 'POST', body: form()});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
+  statusEl.textContent = ''; return r;
+}
+function render(d) {
+  lastData = d; out.classList.remove('hidden');
+  const k = document.getElementById('kpis'); k.replaceChildren();
+  d.summary.forEach(s => { const b = el('div', null, 'kpi'); b.append(el('span', s.name, 'muted'), el('b', s.text)); k.append(b); });
+  const ft = document.getElementById('flags'); ft.replaceChildren();
+  const fh = el('tr'); ['Severity', 'File', 'What to check', 'Cell'].forEach(h => fh.append(el('th', h))); ft.append(fh);
+  d.flags.forEach(x => { const tr = el('tr'); tr.append(el('td', x.severity, 'sev-' + x.severity), el('td', x.file), el('td', x.message), el('td', x.ref)); ft.append(tr); });
+  if (!d.flags.length) { const tr = el('tr'); tr.append(el('td', 'No errors or warnings.')); ft.append(tr); }
+  document.getElementById('t12-block').classList.toggle('hidden', !d.lines.length);
+  drawLines();
+}
+function drawLines() {
+  const d = lastData, all = document.getElementById('show-all').checked, t = document.getElementById('lines'); t.replaceChildren();
+  const h = el('tr'); ['Line item', 'Section', 'T-12', 'Category', 'Why', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
+  const rows = d.lines.filter(l => all || l.needs_review || overrides[l.label] !== undefined);
+  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.')); t.append(tr); }
+  rows.forEach(l => {
+    const tr = el('tr', null, l.needs_review ? 'review' : '');
+    const sel = document.createElement('select');
+    const none = el('option', '-- not mapped --'); none.value = ''; sel.append(none);
+    let group = null, og = null;
+    d.categories.forEach(c => { if (c.group !== group) { group = c.group; og = document.createElement('optgroup'); og.label = group; sel.append(og); }
+      const o = el('option', c.name); o.value = c.key; og.append(o); });
+    sel.value = overrides[l.label] ?? l.category ?? '';
+    sel.onchange = () => { if (sel.value) overrides[l.label] = sel.value; else delete overrides[l.label]; };
+    const c4 = el('td'); c4.append(sel);
+    tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, el('td', l.reason), el('td', l.row_ref)); t.append(tr);
+  });
+}
+async function download(url, name) {
+  const r = await call(url); const b = await r.blob(); const a = document.createElement('a');
+  a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href);
+}
+f.addEventListener('submit', async e => {
+  if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; await download('/process', 'underwriting.xlsx'); return; }
+  e.preventDefault(); overrides = {}; render(await (await call('/api/review')).json());
+});
+document.getElementById('show-all').onchange = drawLines;
+document.getElementById('recheck').onclick = async () => render(await (await call('/api/review')).json());
+document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
+document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
+</script>
 </body></html>"""
 
 
@@ -63,20 +142,92 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
     return data, f.filename
 
 
+async def _inputs(rent_roll, t12, as_of, mapping, overrides) -> tuple[Report, Mapping]:
+    """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
+    rr = await _read(rent_roll)
+    tt = await _read(t12)
+    mf = await _read(mapping)
+    try:
+        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
+        if overrides:
+            ov = json.loads(overrides)
+            if not isinstance(ov, dict):
+                raise ValueError("overrides must be an object of line item -> category")
+            m = m.with_lines({str(k): str(v) for k, v in ov.items()})
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m)
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, str(e)) from e
+    return report, m
+
+
 @app.post("/process")
 async def process_upload(
     rent_roll: UploadFile | None = File(None),
     t12: UploadFile | None = File(None),
     as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
 ):
-    rr = await _read(rent_roll)
-    tt = await _read(t12)
     try:
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None)
-    except ValueError as e:
-        return HTMLResponse(f"<p style='font:16px system-ui;max-width:720px;margin:40px auto'><b>Couldn't read that file.</b> {html.escape(str(e))} <a href='/'>Try again</a></p>", status_code=422)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    except HTTPException as e:
+        if e.status_code != 422:
+            raise
+        return HTMLResponse(f"<p style='font:16px system-ui;max-width:720px;margin:40px auto'><b>Couldn't read that file.</b> {html.escape(str(e.detail))} <a href='/'>Try again</a></p>", status_code=422)
     return Response(
         content=to_workbook(report),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="underwriting.xlsx"'},
     )
+
+
+@app.post("/api/review")
+async def review(
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+):
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    wanted = ("Total units", "Physical occupancy", "Market rent, all units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)")
+    summary = []
+    for _, m in report.metrics:
+        if m.name in wanted and m.value is not None:
+            pct = "occupancy" in m.name.lower()
+            summary.append({"name": m.name, "value": m.value, "text": f"{m.value:.1%}" if pct else f"{m.value:,.0f}"})
+    summary.append({"name": "Flags", "value": None, "text": f"{len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings"})
+    flagged = {f.ref for f in report.flags if f.severity in ("error", "warning") and f.ref}
+    lines = []
+    if report.t12:
+        for it in report.t12.items:
+            lines.append({
+                "label": it.label, "section": it.section or "", "category": it.category, "reason": it.reason,
+                "total": it.total, "row_ref": it.row_ref,
+                "needs_review": it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged or (bool(it.total_ref) and it.total_ref in flagged),
+            })
+    return JSONResponse({
+        "summary": summary,
+        "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": f.message, "ref": f.ref} for f in report.flags if f.severity != "info"],
+        "lines": lines,
+        "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
+    })
+
+
+@app.post("/api/mapping")
+async def mapping_file(
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+):
+    """The mapping in use (uploaded file or built-in rules) plus on-screen overrides, as a CSV."""
+    mf = await _read(mapping)
+    try:
+        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
+        if overrides:
+            m = m.with_lines({str(k): str(v) for k, v in json.loads(overrides).items()})
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, str(e)) from e
+    return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})

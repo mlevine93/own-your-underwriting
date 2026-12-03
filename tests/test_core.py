@@ -490,3 +490,58 @@ def test_cli_exports_and_uses_mapping(tmp_path):
     mapped = load_workbook(wb_path)["T-12 (mapped)"]
     row = next(r for r in mapped.iter_rows(values_only=True) if r[0] == "Pest Control")
     assert row[2] == "Repairs & maintenance"
+
+
+# ---------- web review step ----------
+
+def _odd_t12_csv() -> bytes:
+    months = ",".join(M12)
+    rows = [f"Account,{months},Total", "Income",
+            "Gross Potential Rent," + ",".join(["1000"] * 12) + ",12000",
+            "Kiosk Revenue," + ",".join(["10"] * 12) + ",120",
+            "Total Income," + ",".join(["1010"] * 12) + ",12120",
+            "Expenses",
+            "Payroll," + ",".join(["300"] * 12) + ",3600",
+            "Total Operating Expenses," + ",".join(["300"] * 12) + ",3600"]
+    return ("\n".join(rows) + "\n").encode()
+
+
+def test_web_review_remap_and_export():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    c = TestClient(app)
+    files = {"t12": ("t12.csv", _odd_t12_csv(), "text/csv")}
+    r = c.post("/api/review", files=files)
+    assert r.status_code == 200
+    d = r.json()
+    kiosk = next(line for line in d["lines"] if line["label"] == "Kiosk Revenue")
+    assert kiosk["needs_review"] and kiosk["category"] == "unmapped_income"
+    assert not next(line for line in d["lines"] if line["label"] == "Payroll")["needs_review"]
+    assert any(f["severity"] == "warning" and "Kiosk Revenue" in f["message"] for f in d["flags"])
+
+    ov = {"overrides": '{"Kiosk Revenue": "other_income"}'}
+    d2 = c.post("/api/review", files=files, data=ov).json()
+    kiosk2 = next(line for line in d2["lines"] if line["label"] == "Kiosk Revenue")
+    assert kiosk2["category"] == "other_income" and not kiosk2["needs_review"]
+    assert not any("Kiosk Revenue" in f["message"] for f in d2["flags"])
+
+    wb = load_workbook(io.BytesIO(c.post("/process", files=files, data=ov).content))
+    row = next(r for r in wb["T-12 (mapped)"].iter_rows(values_only=True) if r[0] == "Kiosk Revenue")
+    assert row[2] == "Other income"
+
+    csv_text = c.post("/api/mapping", data=ov).text
+    assert csv_text.startswith("type,match,category") and "line,kiosk revenue,other_income" in csv_text
+    # The downloaded mapping file maps the line on the next upload, with no overrides
+    d3 = c.post("/api/review", files={**files, "mapping": ("m.csv", csv_text.encode(), "text/csv")}).json()
+    assert next(line for line in d3["lines"] if line["label"] == "Kiosk Revenue")["category"] == "other_income"
+
+
+def test_web_review_rejects_bad_override():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    r = TestClient(app).post("/api/review", files={"t12": ("t12.csv", _odd_t12_csv(), "text/csv")}, data={"overrides": '{"Payroll": "nonsense"}'})
+    assert r.status_code == 422 and "Unknown category" in r.json()["detail"]

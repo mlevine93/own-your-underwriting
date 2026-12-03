@@ -223,7 +223,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         elif category.startswith("unmapped"):
             flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it on the review screen or in a mapping file (oyu --export-mapping).", row[label_col].ref))
 
-        items.append(LineItem(label, account, section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
+        items.append(LineItem(label, account, line_section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
 
     if not items:
         raise ValueError("Found the month header but no line items under it.")
