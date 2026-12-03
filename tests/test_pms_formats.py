@@ -22,9 +22,7 @@ EXPECTED = json.loads((FIX / "expected.json").read_text())
 AS_OF = date.fromisoformat(EXPECTED["as_of"])
 
 KNOWN_GAPS = {
-    "yardi-rent-roll.xlsx": "two-row header, one row per charge, future-resident section repeats a unit",
-    "appfolio-rent-roll.xlsx": "property group row read as a unit; 'Notice-Unrented' counted as vacant",
-    "resman-rent-roll.xlsx": "merged 'Rent' header over Market/Lease: market rent read as in-place rent",
+    "yardi-rent-roll.xlsx": "one row per charge, future-resident section repeats a unit, no status column",
     "entrata-t12.csv": "no section headers: 'Utility Reimbursement' and 'Model/Admin Units' are ambiguous",
     "appfolio-t12.xlsx": "24 months with a 24-month Total column: every line flagged",
     "resman-t12.xlsx": "losses printed as positive numbers under a 'Less:' heading",

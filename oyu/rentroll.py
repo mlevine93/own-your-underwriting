@@ -91,31 +91,83 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
     return found
 
 
-def _find_header(grid: Grid) -> tuple[int, dict[str, int]] | None:
-    best: tuple[int, dict[str, int]] | None = None
+def _combine_header_rows(top: list[Cell], bottom: list[Cell]) -> list[Cell] | None:
+    """Join a two-row header into one row of labels ("Market" over "Rent" -> "Market Rent").
+
+    A group label in the top row (e.g. a merged "Rent" cell over "Market" and "Lease") carries
+    right across blank top cells, as long as the bottom row has a label there. Returns None
+    when the bottom row doesn't look like the second line of a header (it holds a number or
+    a date, or has fewer than two labels)."""
+    labels = [c for c in bottom if not c.is_empty]
+    if len(labels) < 2 or any(not isinstance(c.value, str) for c in labels):
+        return None
+    width = max(len(top), len(bottom))
+    out: list[Cell] = []
+    carry = ""
+    for i in range(width):
+        t = top[i] if i < len(top) else None
+        b = bottom[i] if i < len(bottom) else None
+        t_text = t.text if t is not None and isinstance(t.value, str) else ""
+        b_text = b.text if b is not None and isinstance(b.value, str) else ""
+        if t_text:
+            carry = t_text
+        elif not b_text:
+            carry = ""
+        top_part = t_text or (carry if b_text else "")
+        text = f"{top_part} {b_text}".strip()
+        ref = (t or b).ref if (t or b) is not None else ""
+        out.append(Cell(text or None, ref))
+    return out
+
+
+def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | None:
+    """Return (header row index, rows the header takes, column map, header cells)."""
+    best: tuple[int, int, dict[str, int], list[Cell]] | None = None
     for r, row in enumerate(grid[:40]):
-        cols = _match_columns(row)
-        if "unit" not in cols:
-            continue
-        if best is None or len(cols) > len(best[1]):
-            best = (r, cols)
-    if best and len(best[1]) >= 3:
+        candidates = [(1, row)]
+        if r + 1 < len(grid):
+            combined = _combine_header_rows(row, grid[r + 1])
+            if combined is not None:
+                candidates.append((2, combined))
+        for height, cells in candidates:
+            cols = _match_columns(cells)
+            if "unit" not in cols:
+                continue
+            if best is None or len(cols) > len(best[2]):
+                best = (r, height, cols, cells)
+    if best and len(best[2]) >= 3:
         return best
     return None
 
 
 def _status(raw: str) -> str:
+    """Read a status. In compound statuses the first word decides: 'Notice-Unrented' is an occupied
+    unit on notice (not yet re-leased), 'Vacant-Rented' is a vacant unit that's pre-leased."""
     s = _norm(raw)
     if not s:
         return "unknown"
     words = s.split(" ")
     if any(w in s for w in NON_REVENUE_WORDS if " " in w) or any(w in words for w in NON_REVENUE_WORDS):
         return "non_revenue"
-    if any(w in words for w in VACANT_WORDS) or s.startswith("vacant"):
+    for w in words:
+        if w in VACANT_WORDS:
+            return "vacant"
+        if w in OCCUPIED_WORDS:
+            return "occupied"
+    if s.startswith("vacant"):
         return "vacant"
-    if any(w in words for w in OCCUPIED_WORDS) or s.startswith("occupied"):
+    if s.startswith("occupied"):
         return "occupied"
     return "unknown"
+
+
+def _is_heading_row(row: list[Cell], cols: dict[str, int], unit_cell: Cell) -> bool:
+    """A group or section heading (e.g. '-> Property Name', 'Current/Notice/Vacant Residents'):
+    text of several words in the unit column and nothing in any other mapped column."""
+    if not isinstance(unit_cell.value, str) or len(_norm(unit_cell.text).split(" ")) < 3:
+        return False
+    others = [_get(row, cols, f) for f in cols if f != "unit"]
+    return all(c is None or c.is_empty for c in others)
 
 
 def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
@@ -135,9 +187,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             "Couldn't find the rent roll header row. Expected a row with a Unit column plus at least two of: "
             "floorplan, sq ft, market rent, rent, status, lease dates."
         )
-    h_idx, cols = found
-    header_row = grid[h_idx]
+    h_idx, h_rows, cols, header_row = found
     columns = {f: header_row[i].text for f, i in cols.items()}
+    if h_rows == 2:
+        flags.append(Flag("info", "rent_roll", f"Header spans two rows (rows {h_idx + 1} and {h_idx + 2}); read as: {', '.join(c.text for c in header_row if c.text)}.", grid[h_idx][0].ref if grid[h_idx] else ""))
     for f in ("market_rent", "rent", "status", "sqft", "lease_end"):
         if f not in cols:
             flags.append(Flag("warning", "rent_roll", f"No '{f.replace('_', ' ')}' column found; related metrics are skipped or inferred."))
@@ -145,7 +198,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     units: list[Unit] = []
     seen: dict[str, str] = {}
     file_totals: dict[str, tuple[float, str]] = {}
-    for row in grid[h_idx + 1 :]:
+    for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
         if any(t.startswith(TOTAL_WORDS) for t in texts):
@@ -156,6 +209,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if unit_cell is None or unit_cell.is_empty:
             continue
         uid = unit_cell.text
+        if _is_heading_row(row, cols, unit_cell):
+            flags.append(Flag("info", "rent_roll", f"Skipped a heading row, not a unit: '{uid}'.", unit_cell.ref))
+            continue
         if uid in seen:
             flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Multi-line charge formats aren't supported in v1; check the file.", unit_cell.ref))
             continue
@@ -314,4 +370,4 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             expirations.append({"Period": "No lease end date", "Leases": no_date})
             flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
 
-    return RentRoll(units, columns, header_row[0].ref if header_row else "", result, unit_mix, expirations)
+    return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations)

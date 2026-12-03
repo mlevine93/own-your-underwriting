@@ -231,3 +231,47 @@ def test_sample_t3_differs_from_t12():
     """Guard the sample itself: if T-3 x 4 equals the T-12, the T-3 test can't catch a wrong-months bug."""
     e = EXPECTED["t12"]
     assert abs(e["noi_t3"] - e["noi"]) > 1000
+
+
+# ---------- rent roll shapes (Dec 2026 fixes) ----------
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Notice-Unrented", "occupied"), ("Notice-Rented", "occupied"), ("Occupied-NTV", "occupied"),
+    ("Occupied - Notice", "occupied"), ("Vacant-Rented", "vacant"), ("Vacant-Unrented", "vacant"),
+    ("Vacant - Pre-leased", "vacant"), ("Vacant-Leased", "vacant"), ("Unrented", "vacant"),
+    ("Admin/Down", "non_revenue"), ("Model", "non_revenue"), ("Current", "occupied"), ("Pending", "unknown"),
+])
+def test_compound_statuses_first_word_decides(raw, expected):
+    from oyu.rentroll import _status
+
+    assert _status(raw) == expected
+
+
+def test_two_row_merged_header_reads_market_and_lease_rent():
+    # "Rent" is a merged group cell over Market and Lease; "Lease" over Start and End.
+    g = grid([
+        ["Unit", "SqFt", "Status", "Rent", None, "Lease", None],
+        [None, None, None, "Market", "Lease", "Start", "End"],
+        ["101", 700, "Occupied", 1500, 1450, "01/01/2026", "12/31/2026"],
+        ["102", 700, "Vacant", 1500, 0, None, None],
+    ])
+    rr = parse_rent_roll(g, as_of=date(2026, 11, 30))
+    assert rr.result.metric("Market rent, all units (monthly)") == 3000
+    assert rr.result.metric("In-place rent, occupied units (monthly)") == 1450
+    assert rr.result.metric("Total units") == 2
+    assert rr.units[0].lease_end == date(2026, 12, 31)
+    assert any("two rows" in f.message for f in rr.result.flags)
+
+
+def test_group_heading_row_is_not_a_unit():
+    g = grid([
+        ["Unit", "Status", "Market Rent", "Rent"],
+        ["-> Example Property - 1 Example Way", None, None, None],
+        ["101", "Current", 1500, 1450],
+        ["102", "Notice-Unrented", 1500, 1500],
+    ])
+    rr = parse_rent_roll(g, as_of=date(2026, 11, 30))
+    assert rr.result.metric("Total units") == 2
+    assert rr.result.metric("Occupied units") == 2
+    assert rr.result.metric("In-place rent, occupied units (monthly)") == 2950
+    assert any("heading row" in f.message for f in rr.result.flags)
