@@ -1,10 +1,49 @@
 # Own Your Underwriting
 
-**Drop in a rent roll and a T-12. Get back clean, standardized multifamily underwriting, with every number traced to the cell it came from.**
+[![tests](https://github.com/mlevine93/own-your-underwriting/actions/workflows/test.yml/badge.svg)](https://github.com/mlevine93/own-your-underwriting/actions/workflows/test.yml)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-<!-- TODO before launch: a 10-second GIF here showing upload -> workbook. -->
+Free, open-source rent roll and T-12 cleanup for multifamily underwriting: every number traced to the cell it came from.
+
+**Drop in a rent roll and a T-12. Get back one clean, standardized workbook. Anything it can't read with confidence is flagged, never guessed.**
+
+![Review screen on the Larkspur Flats sample deal: two T-12 lines no rule recognizes are flagged, mapped by hand, and the flags clear on Recheck. NOI stays 487,916.](docs/media/demo.gif)
+
+*The sample deal, with two T-12 lines renamed so no rule knows them. Both get flagged instead of guessed. Pick a category, press Recheck, the flags clear and NOI still ties at 487,916.*
+
+- **No AI reads your numbers.** Plain, readable rules, so the same file gives the same answer every time.
+- **Your files are never stored.** Processed in memory and thrown away.
+- **Runs on your own computer.** The deal file never has to leave your machine.
+- **Accuracy numbers in the open,** misses included: [docs/ACCURACY.md](docs/ACCURACY.md).
 
 Free and open source. Run it yourself, or use the hosted version (coming soon; how it works: [docs/HOSTED.md](docs/HOSTED.md)).
+
+## Try it in two minutes
+
+You need Python 3.11 or newer and git.
+
+```bash
+git clone https://github.com/mlevine93/own-your-underwriting.git
+cd own-your-underwriting
+pip install .
+oyu --rent-roll samples/larkspur-flats-rent-roll.xlsx --t12 samples/larkspur-flats-t12.xlsx --as-of 2026-11-30 --out underwriting.xlsx
+```
+
+That runs the made-up 48-unit sample deal and writes `underwriting.xlsx`. You should see NOI (T-12) of 487,916 and "0 errors, 0 warnings". Swap in your own files when you're ready. More ways to run it (web app, Docker) are [below](#run-it).
+
+## Accuracy so far
+
+Scored by `python scripts/coverage.py` on 10 synthetic files shaped like Yardi, RealPage, Entrata, AppFolio and ResMan exports. CI re-runs it on every change.
+
+| | First run | Today |
+| --- | --- | --- |
+| T-12 lines mapped to the right category, no flag | 114 of 145 (78.6%) | 145 of 145 |
+| Rent roll headline numbers right | 23 of 35 | 35 of 35 |
+| Wrong numbers with no flag (silent errors) | 2 rent rolls | 0 |
+| Real property files tested | 0 | 0 so far |
+
+The honest catch: the same person built the test files and wrote the fixes, so a perfect score proves the fixes work on these versions of the shapes, not on your exports. Real beta files will be scored the same way and added to [docs/ACCURACY.md](docs/ACCURACY.md), good or bad. We haven't run any other tool on these files, so we don't claim to be more accurate than any of them.
 
 ## What it does
 
@@ -33,15 +72,15 @@ Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: 
 ## Run it
 
 ```bash
-pip install -e .
+pip install .
 oyu --rent-roll rent-roll.xlsx --t12 t12.xlsx --as-of 2026-11-30 --out underwriting.xlsx
 ```
 
-Or the web app:
+Or the web app (with a review screen to fix flagged lines before you download):
 
 ```bash
-pip install -e .
-uvicorn oyu.web:app --reload
+pip install .
+uvicorn oyu.web:app
 # open http://localhost:8000
 ```
 
@@ -70,6 +109,10 @@ oyu --t12 t12.xlsx --mapping my-mapping.csv --out underwriting.xlsx
 
 A mapping file has three columns: `type,match,category`. `line` rows map one line item by name, `account` rows map an account code, and `keyword` / `below_line` rows are matching rules checked top to bottom. If your file has keyword rows, they replace the built-in ones. The built-in rules live in [`oyu/coa.py`](oyu/coa.py).
 
+## How it compares
+
+There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRoll; others) and a few other free repos. A side-by-side with sources, including where they're ahead of us today: [docs/COMPARISON.md](docs/COMPARISON.md).
+
 ## What's not in v1
 
 PDFs and scanned statements, offering memos, AI extraction, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -82,6 +125,10 @@ pytest
 ```
 
 The expected numbers in the tests are computed straight from the sample data in `scripts/make_samples.py` and `scripts/make_pms_samples.py`, never from the parser itself. `python scripts/coverage.py` scores the parser on the synthetic export shapes.
+
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
