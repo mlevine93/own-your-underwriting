@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open-source alternative to Radix Underwriting (redIQ) | Own Your Underwriting</title>
+<meta name="description" content="Own Your Underwriting vs Radix Underwriting (formerly redIQ) and CleanRoll: rent roll and T-12 cleanup that runs on your own computer, keeps no files and uses no AI. Facts from each company's own site, with sources.">
+<!-- PREVIEW ONLY: remove at launch, same as index.html. -->
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="./"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
+    <nav aria-label="Site">
+      <a href="./#how">How it works</a>
+      <a href="./#accuracy">Accuracy</a>
+      <a href="./#pricing">Pricing</a>
+      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<!-- Source: docs/COMPARISON.md. Every competitor fact was checked against the linked page on Dec 4, 2026. Update both together; re-check before launch and every quarter. -->
+<section class="hero wrap narrow">
+  <p class="eyebrow">Comparison</p>
+  <h1>An open-source alternative to Radix Underwriting (formerly redIQ)</h1>
+  <p class="lede">Radix is the established platform for multifamily rent rolls and T&#8209;12s. Own Your Underwriting does the cleanup part differently: it runs on your own computer, keeps no files, and no AI reads your numbers. Here's an honest side-by-side, using only what each company says on its own site.</p>
+  <p class="actions">
+    <a class="btn" href="https://github.com/mlevine93/own-your-underwriting">Get it on GitHub</a>
+    <a class="plain" href="./#waitlist">Join the hosted waitlist</a>
+  </p>
+</section>
+
+<section class="wrap narrow" aria-labelledby="pick-h">
+  <h2 id="pick-h">Which one fits</h2>
+  <ul>
+    <li><strong>Radix Underwriting</strong> if you need PDFs, direct property-management-system feeds and a vendor with big-name customers.<sup><a href="#s3">3</a></sup></li>
+    <li><strong>CleanRoll</strong> if you want a web app with nothing to install that checks totals and links numbers to their source, and you're fine with files being kept on their servers.<sup><a href="#s1">1</a>, <a href="#s2">2</a></sup></li>
+    <li><strong>Own Your Underwriting</strong> if the deal file can't leave your computer, you don't want AI reading your numbers, or you want to read and change the rules yourself. Free to self-host.</li>
+  </ul>
+</section>
+
+<section class="wrap" aria-labelledby="cmp-h">
+  <h2 id="cmp-h">Side by side</h2>
+  <div class="table-scroll">
+    <table class="compare cmp">
+      <thead>
+        <tr><th scope="col"></th><th scope="col">Own Your Underwriting</th><th scope="col">CleanRoll</th><th scope="col">Radix Underwriting (formerly redIQ)</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Runs on your own computer</th><td>Yes</td><td>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#s1">1</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Keeps your uploaded files</th><td>No, never stored</td><td>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#s1">1</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">AI reads your documents</th><td>No. Plain rules</td><td>Yes, Anthropic's API; says it never trains on your files<sup><a href="#s1">1</a></sup></td><td>"Claude, ChatGPT and Copilot can underwrite multifamily deals"<sup><a href="#s3">3</a></sup></td></tr>
+        <tr><th scope="row">Checks that totals tie out</th><td>Yes, plus rent roll vs T-12</td><td>Yes, a "Does it foot?" report<sup><a href="#s2">2</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Shows where each number came from</th><td>Yes, the cell</td><td>Yes, click-to-verify<sup><a href="#s2">2</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Reads PDFs</th><td>Not yet</td><td>Not stated on pricing page</td><td>Yes, Excel and PDF from Yardi, Entrata, ResMan, AMSI and others<sup><a href="#s3">3</a></sup></td></tr>
+        <tr><th scope="row">Source code you can read and change</th><td>Yes, AGPLv3</td><td>Not stated</td><td>Not stated</td></tr>
+        <tr><th scope="row">Price</th><td>Free to self-host; hosted plans proposed, not final</td><td>$0 trial (3 docs), $19 per doc, $49 or $99 a month<sup><a href="#s2">2</a></sup></td><td>Not listed; demo only<sup><a href="#s3">3</a></sup></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="plainbox better">
+    <h3>Where they're ahead of us today</h3>
+    <ul>
+      <li>Radix reads PDFs and files from Yardi, Entrata, ResMan and AMSI, and names customers including Nuveen, Alliance Residential, Berkadia and Avenue5.<sup><a href="#s3">3</a></sup> When it bought redIQ, it said redIQ was used on about 30% of multifamily transactions and processed over 500,000 rent rolls in 2023 (their numbers).<sup><a href="#s4">4</a></sup> We've tested zero real property files so far.</li>
+      <li>CleanRoll checks the math and links each number to its source, like we do, and runs in the browser with nothing to install.<sup><a href="#s1">1</a>, <a href="#s2">2</a></sup></li>
+      <li>We're not the only free option on GitHub. <a href="https://github.com/kimkun0504/tieout">tieout</a>, <a href="https://github.com/deverseli800/rent-roll-parser">rent-roll-parser</a> and <a href="https://github.com/paintbrushv/plat-multifamily-underwriting">plat-multifamily-underwriting</a> also parse rent rolls.</li>
+    </ul>
+    <p>We haven't run any of these tools on the same files as ours, so we don't claim to be more accurate than any of them. Our own numbers, misses included, are on the <a href="./#accuracy">home page</a>.</p>
+  </div>
+  <ol class="sources">
+    <li id="s1"><a href="https://cleanroll.ai/security">cleanroll.ai/security</a>, checked Dec 4, 2026</li>
+    <li id="s2"><a href="https://cleanroll.ai/pricing">cleanroll.ai/pricing</a>, checked Dec 4, 2026</li>
+    <li id="s3"><a href="https://radix.com/radix-underwriting/">radix.com/radix-underwriting</a>, checked Dec 4, 2026</li>
+    <li id="s4"><a href="https://www.businesswire.com/news/home/20240826311153/en/Radix-Acquires-redIQ-Underwriting-Platform">Business Wire, Aug 26, 2024</a></li>
+  </ol>
+  <p class="aside">Radix, redIQ and CleanRoll belong to their owners. Own Your Underwriting isn't affiliated with any of them. Spot something out of date? <a href="https://github.com/mlevine93/own-your-underwriting/issues">Open an issue</a> and it gets fixed.</p>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <p class="by">Made by Mack Levine.</p>
+    <p>
+      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
+      <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/COMPARISON.md">This comparison on GitHub</a>
+      <a href="https://mackloganlevine.com">mackloganlevine.com</a>
+    </p>
+  </div>
+</footer>
+</body>
+</html>
