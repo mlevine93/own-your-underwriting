@@ -7,6 +7,10 @@
 <meta name="description" content="Turn a multifamily rent roll and T-12 into one clean workbook. No AI reads your numbers, your files are never stored, and it runs on your own computer. Every number traced to its cell.">
 <!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
 <meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#f6f5f1">
 <link rel="stylesheet" href="styles.css">
 <script src="waitlist.js" defer></script>
 </head>
@@ -48,7 +52,7 @@
   </ul>
   <p class="note">Free and open source. Run it on your own computer today, or <a href="#waitlist">get on the list for the hosted version</a>.</p>
   <figure class="shot hero-shot">
-    <img src="shots/review-flag.webp" width="1200" height="909" alt="Review screen for a 48-unit sample deal: summary numbers, one warning for a T-12 line called Kiosk Revenue that matched no rule, and that line highlighted with its source cell">
+    <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="909" alt="Review screen for a 48-unit sample deal: summary numbers, one warning for a T-12 line called Kiosk Revenue that matched no rule, and that line highlighted with its source cell"></a>
     <figcaption>The review screen. One T-12 line didn't match any rule, so it's flagged with the cell it came from. NOI still ties to the file.</figcaption>
   </figure>
   <!-- Screenshots: oyu v0.2.0 web app, run on samples/larkspur-flats-* (PR #2) on Dec 3, 2026. -->
@@ -101,11 +105,11 @@
 
   <div class="shots">
     <figure class="shot">
-      <a href="shots/traced.webp"><img src="shots/traced.webp" width="1200" height="817" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
+      <a href="shots/traced.webp"><img src="shots/traced.webp" srcset="shots/traced-640.webp 640w, shots/traced-960.webp 960w, shots/traced.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="817" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
       <figcaption>Every T-12 line: the category it went to, why, and the cell it came from</figcaption>
     </figure>
     <figure class="shot">
-      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" width="1200" height="904" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors, 0 warnings"></a>
+      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" srcset="shots/review-fixed-640.webp 640w, shots/review-fixed-960.webp 960w, shots/review-fixed.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="904" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors, 0 warnings"></a>
       <figcaption>After picking "Other income" and pressing Recheck: 0 warnings</figcaption>
     </figure>
   </div>
@@ -153,11 +157,11 @@ uvicorn oyu.web:app
         <tr><th scope="col"></th><th scope="col">Run it yourself</th><th scope="col">Hosted (coming)</th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">Where your files go</th><td>Nowhere. They never leave your computer.</td><td>Through our server while they're processed, then dropped. Never written to disk, the database or logs.</td></tr>
-        <tr><th scope="row">Setup</th><td>Python 3.11+ or Docker, a few commands</td><td>Sign up in a browser</td></tr>
-        <tr><th scope="row">Cost</th><td>Free</td><td>Free tier, then a monthly plan (see Pricing)</td></tr>
-        <tr><th scope="row">Saved mappings</th><td>A mapping file you keep</td><td>Saved to your team, used on every upload</td></tr>
-        <tr><th scope="row">Status</th><td>Available now (private beta)</td><td>Waitlist</td></tr>
+        <tr><th scope="row">Where your files go</th><td data-label="Run it yourself"><span>Nowhere. They never leave your computer.</span></td><td data-label="Hosted (coming)"><span>Through our server while they're processed, then dropped. Never written to disk, the database or logs.</span></td></tr>
+        <tr><th scope="row">Setup</th><td data-label="Run it yourself"><span>Python 3.11+ or Docker, a few commands</span></td><td data-label="Hosted (coming)"><span>Sign up in a browser</span></td></tr>
+        <tr><th scope="row">Cost</th><td data-label="Run it yourself"><span>Free</span></td><td data-label="Hosted (coming)"><span>Free tier, then a monthly plan (see Pricing)</span></td></tr>
+        <tr><th scope="row">Saved mappings</th><td data-label="Run it yourself"><span>A mapping file you keep</span></td><td data-label="Hosted (coming)"><span>Saved to your team, used on every upload</span></td></tr>
+        <tr><th scope="row">Status</th><td data-label="Run it yourself"><span>Available now (private beta)</span></td><td data-label="Hosted (coming)"><span>Waitlist</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -174,11 +178,11 @@ uvicorn oyu.web:app
         <tr><th scope="col">10 test files, 5 export shapes</th><th scope="col">First run</th><th scope="col">Today</th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">T-12 lines mapped right, no flag</th><td>114 of 145 (78.6%)</td><td>145 of 145</td></tr>
-        <tr><th scope="row">Rent roll headline numbers right</th><td>23 of 35</td><td>35 of 35</td></tr>
-        <tr><th scope="row">T-12s with income, opex and NOI right</th><td>3 of 5</td><td>5 of 5</td></tr>
-        <tr><th scope="row">Wrong numbers with no flag</th><td>2 rent rolls</td><td>0</td></tr>
-        <tr><th scope="row">Real property files tested</th><td>0</td><td>0 (the beta is next)</td></tr>
+        <tr><th scope="row">T&#8209;12 lines mapped right, no flag</th><td data-label="First run"><span>114 of 145 (78.6%)</span></td><td data-label="Today"><span>145 of 145</span></td></tr>
+        <tr><th scope="row">Rent roll headline numbers right</th><td data-label="First run"><span>23 of 35</span></td><td data-label="Today"><span>35 of 35</span></td></tr>
+        <tr><th scope="row">T&#8209;12s with income, opex and NOI right</th><td data-label="First run"><span>3 of 5</span></td><td data-label="Today"><span>5 of 5</span></td></tr>
+        <tr><th scope="row">Wrong numbers with no flag</th><td data-label="First run"><span>2 rent rolls</span></td><td data-label="Today"><span>0</span></td></tr>
+        <tr><th scope="row">Real property files tested</th><td data-label="First run"><span>0</span></td><td data-label="Today"><span>0 (the beta is next)</span></td></tr>
       </tbody>
     </table>
   </div>
@@ -195,13 +199,13 @@ uvicorn oyu.web:app
         <tr><th scope="col"></th><th scope="col">Own Your Underwriting</th><th scope="col">CleanRoll</th><th scope="col">Radix Underwriting (formerly redIQ)</th></tr>
       </thead>
       <tbody>
-        <tr><th scope="row">Can run on your own computer</th><td>Yes</td><td>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#src-1">1</a></sup></td><td>Not stated</td></tr>
-        <tr><th scope="row">Keeps your uploaded files</th><td>No, never stored</td><td>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#src-1">1</a></sup></td><td>Not stated</td></tr>
-        <tr><th scope="row">Uses AI on your documents</th><td>No</td><td>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></td><td>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></td></tr>
-        <tr><th scope="row">Checks that totals tie out</th><td>Yes, plus rent roll vs T-12</td><td>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></td><td>Not stated</td></tr>
-        <tr><th scope="row">Shows the source of each number</th><td>Yes, the cell</td><td>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></td><td>Not stated</td></tr>
-        <tr><th scope="row">Reads PDFs</th><td>Not yet</td><td>Not stated on pricing page</td><td>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></td></tr>
-        <tr><th scope="row">Price</th><td>Free to self-host; hosted plans proposed</td><td>$0 trial (3 docs), $19 per doc, $49 or $99 a month<sup><a href="#src-2">2</a></sup></td><td>Not listed; demo only<sup><a href="#src-3">3</a></sup></td></tr>
+        <tr><th scope="row">Can run on your own computer</th><td data-label="Own Your Underwriting"><span>Yes</span></td><td data-label="CleanRoll"><span>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
+        <tr><th scope="row">Keeps your uploaded files</th><td data-label="Own Your Underwriting"><span>No, never stored</span></td><td data-label="CleanRoll"><span>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
+        <tr><th scope="row">Uses AI on your documents</th><td data-label="Own Your Underwriting"><span>No</span></td><td data-label="CleanRoll"><span>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></span></td></tr>
+        <tr><th scope="row">Checks that totals tie out</th><td data-label="Own Your Underwriting"><span>Yes, plus rent roll vs T&#8209;12</span></td><td data-label="CleanRoll"><span>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
+        <tr><th scope="row">Shows the source of each number</th><td data-label="Own Your Underwriting"><span>Yes, the cell</span></td><td data-label="CleanRoll"><span>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
+        <tr><th scope="row">Reads PDFs</th><td data-label="Own Your Underwriting"><span>Not yet</span></td><td data-label="CleanRoll"><span>Not stated on pricing page</span></td><td data-label="Radix"><span>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></span></td></tr>
+        <tr><th scope="row">Price</th><td data-label="Own Your Underwriting"><span>Free to self-host; hosted plans proposed</span></td><td data-label="CleanRoll"><span>$0 trial (3 docs), $19 per doc, $49 or $99 a month<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not listed; demo only<sup><a href="#src-3">3</a></sup></span></td></tr>
       </tbody>
     </table>
   </div>

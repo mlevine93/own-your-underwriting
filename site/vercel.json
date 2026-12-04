@@ -8,6 +8,12 @@
         { "key": "Referrer-Policy", "value": "same-origin" },
         { "key": "X-Content-Type-Options", "value": "nosniff" }
       ]
+    },
+    {
+      "source": "/(shots/.*|favicon\\.svg|favicon\\.ico|apple-touch-icon\\.png)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800" }
+      ]
     }
   ]
 }

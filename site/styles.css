@@ -148,3 +148,39 @@ details p { padding: 0 20px 18px; margin: 0; color: var(--ink-2); }
 .better h3 { margin-top: 0; }
 .sources { margin-top: 16px; color: var(--ink-2); font-size: 14px; }
 @media (max-width: 720px) { .proof { grid-template-columns: 1fr; } }
+
+/* Phone pass (Dec 4, 2026): 44px tap targets, one-row nav, stacked tables, tighter type. */
+.mark { min-height: 44px; }
+.top nav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
+.foot p a { display: inline-flex; align-items: center; min-height: 44px; }
+.foot p.by a { display: inline; }
+sup a { display: inline-block; padding: 0 3px; }
+.shot > a { display: block; }
+@media (max-width: 720px) {
+  h1 { font-size: clamp(32px, 9.4vw, 44px); }
+  .top-row { padding-top: 6px; padding-bottom: 0; gap: 0; }
+  /* One row of section links that scrolls sideways, instead of three wrapped rows. */
+  .top nav { flex-wrap: nowrap; overflow-x: auto; gap: 0 18px; width: calc(100% + 44px); margin: 0 -22px; padding: 0 22px;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .top nav::-webkit-scrollbar { display: none; }
+  .top nav a { flex: none; white-space: nowrap; }
+  .lede { margin-top: 16px; }
+  .proof { margin-top: 24px; }
+  .note { text-align: center; }
+  details summary { padding: 14px 18px; font-size: 17px; }
+}
+/* Tables become one card per row on phones: the row name on top, then each column as "label: value". */
+@media (max-width: 640px) {
+  .table-scroll { overflow: visible; }
+  .compare, .compare tbody, .compare tr, .compare th, .compare td { display: block; width: 100%; }
+  .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .compare tr { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .compare tr:last-child { border-bottom: 0; }
+  .compare tbody th, .cmp tbody th { width: 100%; padding: 0 0 6px; border: 0; font-size: 16px; }
+  .compare td { display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 12px; padding: 6px 0; border: 0; }
+  .compare td::before { content: attr(data-label); font-weight: 650; color: var(--ink); font-size: 14px; line-height: 1.5; padding-top: 2px; }
+  .cmp td:nth-child(2) { font-weight: 600; }
+}
+.skip { min-height: 44px; display: inline-flex; align-items: center; }
+.cmp sup a, .better sup a, sup a { font-size: 13px; }
