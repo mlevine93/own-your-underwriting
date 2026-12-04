@@ -135,3 +135,16 @@ details p { padding: 0 20px 18px; margin: 0; color: var(--ink-2); }
   .btn { width: 100%; text-align: center; }
   .top nav { gap: 2px 16px; }
 }
+
+/* Privacy proof points under the hero, accuracy and comparison sections (Dec 4, 2026). */
+.proof { list-style: none; padding: 0; margin: 28px auto 20px; text-align: left; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; max-width: 860px; }
+.proof li { padding-left: 26px; position: relative; color: var(--ink-2); font-size: 16px; }
+.proof li::before { content: ""; position: absolute; left: 0; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent, var(--ink)); }
+.proof strong { color: var(--ink); }
+.cmp tbody th { width: 22%; }
+.cmp td:nth-child(2) { color: var(--ink); font-weight: 600; }
+.cmp sup a, .better sup a { text-decoration: none; font-size: 12px; margin-left: 2px; }
+.better { margin-top: 20px; }
+.better h3 { margin-top: 0; }
+.sources { margin-top: 16px; color: var(--ink-2); font-size: 14px; }
+@media (max-width: 720px) { .proof { grid-template-columns: 1fr; } }

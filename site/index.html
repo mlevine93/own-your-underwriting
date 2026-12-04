@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Own Your Underwriting: rent roll and T-12 cleanup you can trace</title>
-<meta name="description" content="Free, open-source tool that turns a multifamily rent roll and T-12 into one clean, standardized workbook, with every number traced to the cell it came from.">
+<title>Own Your Underwriting: rent roll and T-12 cleanup that never keeps your files</title>
+<meta name="description" content="Turn a multifamily rent roll and T-12 into one clean workbook. No AI reads your numbers, your files are never stored, and it runs on your own computer. Every number traced to its cell.">
 <!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="styles.css">
@@ -18,6 +18,8 @@
     <a class="mark" href="#main"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
     <nav aria-label="Page sections">
       <a href="#how">How it works</a>
+      <a href="#accuracy">Accuracy</a>
+      <a href="#compare">Compare</a>
       <a href="#options">Self-host or hosted</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">Questions</a>
@@ -31,13 +33,19 @@
 
 <section class="hero wrap">
   <p class="eyebrow">Version 0.2, private beta</p>
-  <h1>Underwriting you can trace.</h1>
-  <!-- Source: README.md opening line and "The accuracy rules". -->
-  <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. Anything it can't read with confidence is flagged, never guessed.</p>
+  <h1>Clean up the rent roll and T&#8209;12. Keep the file to yourself.</h1>
+  <!-- Source: README.md opening line and "The accuracy rules"; pyproject.toml (no AI libraries); docs/HOSTED.md "What's stored". -->
+  <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. No AI reads your numbers, and your files are never stored. Anything it can't read with confidence is flagged, never guessed.</p>
   <p class="actions">
     <a class="btn" href="#waitlist">Join the waitlist</a>
     <a class="plain" href="https://github.com/mlevine93/own-your-underwriting">See the code on GitHub</a>
   </p>
+  <ul class="proof" aria-label="What makes it different">
+    <li><strong>No AI reads your numbers.</strong> Plain rules, so the same file gives the same answer every time.</li>
+    <li><strong>Your files are never stored.</strong> Not on disk, not in a database, not in logs.</li>
+    <li><strong>Runs on your own computer.</strong> The deal file never has to leave your machine.</li>
+    <li><strong>Accuracy numbers in the open.</strong> Including where it failed. <a href="#accuracy">See them</a>.</li>
+  </ul>
   <p class="note">Free and open source. Run it on your own computer today, or <a href="#waitlist">get on the list for the hosted version</a>.</p>
   <figure class="shot hero-shot">
     <img src="shots/review-flag.webp" width="1200" height="909" alt="Review screen for a 48-unit sample deal: summary numbers, one warning for a T-12 line called Kiosk Revenue that matched no rule, and that line highlighted with its source cell">
@@ -154,6 +162,63 @@ uvicorn oyu.web:app
     </table>
   </div>
   <p class="aside">If your firm won't let a deal file touch an outside server, self-host. That's why it's the first option, not the fallback.</p>
+</section>
+
+<section class="wrap narrow" id="accuracy" aria-labelledby="acc-h">
+  <h2 id="acc-h">Accuracy, in the open</h2>
+  <!-- Source: scripts/coverage.py run on commit a2377ea (before) and on main (after), Dec 3-4, 2026; docs/ACCURACY.md. -->
+  <p>Every claim about accuracy should come with the test behind it. Here's ours, including the misses.</p>
+  <div class="table-scroll">
+    <table class="compare">
+      <thead>
+        <tr><th scope="col">10 test files, 5 export shapes</th><th scope="col">First run</th><th scope="col">Today</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">T-12 lines mapped right, no flag</th><td>114 of 145 (78.6%)</td><td>145 of 145</td></tr>
+        <tr><th scope="row">Rent roll headline numbers right</th><td>23 of 35</td><td>35 of 35</td></tr>
+        <tr><th scope="row">T-12s with income, opex and NOI right</th><td>3 of 5</td><td>5 of 5</td></tr>
+        <tr><th scope="row">Wrong numbers with no flag</th><td>2 rent rolls</td><td>0</td></tr>
+        <tr><th scope="row">Real property files tested</th><td>0</td><td>0 (the beta is next)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="aside">The honest catch: I built these test files to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, and I wrote the fixes. A perfect score proves the fixes work on my versions, not on yours. Real files from the beta will be scored the same way, and the numbers go here whether they're good or bad. Re-run it yourself with <code>python scripts/coverage.py</code>, or read the <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/ACCURACY.md">full scorecard</a>.</p>
+</section>
+
+<section class="wrap" id="compare" aria-labelledby="cmp-h">
+  <h2 id="cmp-h">How it compares</h2>
+  <p class="price-lede">There are good tools for this already. Here's where we differ, using only what each company says on its own site.</p>
+  <!-- Every competitor fact below was checked against the linked page on Dec 4, 2026. Re-check before launch and every quarter. -->
+  <div class="table-scroll">
+    <table class="compare cmp">
+      <thead>
+        <tr><th scope="col"></th><th scope="col">Own Your Underwriting</th><th scope="col">CleanRoll</th><th scope="col">Radix Underwriting (formerly redIQ)</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Can run on your own computer</th><td>Yes</td><td>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#src-1">1</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Keeps your uploaded files</th><td>No, never stored</td><td>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#src-1">1</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Uses AI on your documents</th><td>No</td><td>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></td><td>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></td></tr>
+        <tr><th scope="row">Checks that totals tie out</th><td>Yes, plus rent roll vs T-12</td><td>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Shows the source of each number</th><td>Yes, the cell</td><td>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></td><td>Not stated</td></tr>
+        <tr><th scope="row">Reads PDFs</th><td>Not yet</td><td>Not stated on pricing page</td><td>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></td></tr>
+        <tr><th scope="row">Price</th><td>Free to self-host; hosted plans proposed</td><td>$0 trial (3 docs), $19 per doc, $49 or $99 a month<sup><a href="#src-2">2</a></sup></td><td>Not listed; demo only<sup><a href="#src-3">3</a></sup></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="plainbox better">
+    <h3>Where they're ahead of us today</h3>
+    <ul>
+      <li>Radix reads PDFs, reads files from Yardi, Entrata, ResMan and AMSI, and lists customers like Nuveen and Berkadia. We have zero real files so far.<sup><a href="#src-3">3</a></sup></li>
+      <li>CleanRoll checks the math and links each number to its source, like we do, and runs as a web app with nothing to install.<sup><a href="#src-1">1</a></sup></li>
+      <li>We're not the only free option on GitHub either. <a href="https://github.com/kimkun0504/tieout">tieout</a>, <a href="https://github.com/deverseli800/rent-roll-parser">rent-roll-parser</a> and <a href="https://github.com/paintbrushv/plat-multifamily-underwriting">plat-multifamily-underwriting</a> also parse rent rolls. Worth a look.</li>
+    </ul>
+    <p>We haven't tested any of these on the same files as ours, so we don't claim to be more accurate than any of them.</p>
+  </div>
+  <ol class="sources">
+    <li id="src-1"><a href="https://cleanroll.ai/security">cleanroll.ai/security</a>, checked Dec 4, 2026</li>
+    <li id="src-2"><a href="https://cleanroll.ai/pricing">cleanroll.ai/pricing</a>, checked Dec 4, 2026</li>
+    <li id="src-3"><a href="https://radix.com/radix-underwriting/">radix.com/radix-underwriting</a>, checked Dec 4, 2026</li>
+  </ol>
 </section>
 
 <section class="wrap" id="pricing" aria-labelledby="price-h">
