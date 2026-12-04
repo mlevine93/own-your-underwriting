@@ -8,9 +8,9 @@ A static page plus one serverless function for the waitlist. Deployed on Vercel 
 - `scripts/export-waitlist.mjs`: download the list as CSV (`BLOB_READ_WRITE_TOKEN=... npm run export-waitlist > waitlist.csv`). Don't commit the CSV.
 - `npm test` runs the waitlist validation tests.
 
-## Preview mode (until Gate 4)
+## Preview mode (ended at launch)
 
-The page is hidden from search engines three ways. Remove all three at launch:
+Before launch the page was hidden from search engines three ways. All three were removed in the launch-day PR:
 
 1. `<meta name="robots" content="noindex, nofollow">` in `index.html`
 2. the `X-Robots-Tag` header in `vercel.json`
