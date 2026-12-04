@@ -6,7 +6,7 @@
 
 Free, open-source rent roll and T-12 cleanup for multifamily underwriting: every number traced to the cell it came from.
 
-**Drop in a rent roll and a T-12. Get back clean, standardized multifamily underwriting, with every number traced to the cell it came from.**
+**Drop in a rent roll and a T-12. Get back one clean, standardized workbook. Anything it can't read with confidence is flagged, never guessed.**
 
 ![Review screen on the Larkspur Flats sample deal: two T-12 lines no rule recognizes are flagged, mapped by hand, and the flags clear on Recheck. NOI stays 487,916.](docs/media/demo.gif)
 
