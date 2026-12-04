@@ -4,6 +4,8 @@
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
+Free, open-source rent roll and T-12 cleanup for multifamily underwriting: every number traced to the cell it came from.
+
 **Drop in a rent roll and a T-12. Get back clean, standardized multifamily underwriting, with every number traced to the cell it came from.**
 
 ![Review screen on the Larkspur Flats sample deal: two T-12 lines no rule recognizes are flagged, mapped by hand, and the flags clear on Recheck. NOI stays 487,916.](docs/media/demo.gif)
