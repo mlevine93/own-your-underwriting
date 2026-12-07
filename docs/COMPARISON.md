@@ -2,7 +2,7 @@
 
 An open-source, self-hostable alternative for cleaning up multifamily rent rolls and T-12s. This page compares it with the tools people already use, using only what each company says on its own site. Every competitor fact has a link and the date it was checked. If something here is wrong or out of date, open an issue and it gets fixed.
 
-Last checked: Dec 4, 2026. Re-check before launch and every quarter.
+Last checked: Dec 6, 2026. Re-check before launch and every quarter.
 
 ## Short version
 
@@ -21,7 +21,7 @@ Last checked: Dec 4, 2026. Re-check before launch and every quarter.
 | Shows where each number came from | Yes, the cell | Yes, click-to-verify [2] | Not stated [3] |
 | Reads PDFs | Not yet | Not stated on pricing page [2] | Yes: "Excel and PDF files from Yardi, Entrata, ResMan, AMSI and other property management systems" [3] |
 | Source code you can read and change | Yes, AGPLv3 | Not stated on their site | Not stated on their site |
-| Price | Free to self-host. Hosted plans proposed, not final | $0 trial (3 docs), $19 per doc, $49 or $99 a month [2] | Not listed; "Get a Demo" [3] |
+| Price | Free to self-host. Hosted plans proposed, not final | $0 trial (3 docs), $9 for your first paid doc then $19 per doc, or $49 or $99 a month [2] | Not listed; "Get a Demo" [3] |
 
 ## Where they're ahead of us today
 
@@ -31,7 +31,7 @@ Last checked: Dec 4, 2026. Re-check before launch and every quarter.
 
 ## Other tools worth knowing
 
-Paid, with public prices (checked Dec 4, 2026):
+Paid, with public prices (checked Dec 6, 2026):
 
 - [QuickData](https://quickdata.ai): Excel add-in, $99 a month after 10 free documents.
 - [DealDuo](https://modelthedeal.com/dealduo/): $100 a month for 50 files, $10 per extra file.
@@ -49,9 +49,9 @@ We haven't run any of these tools on the same files as ours, so we don't claim t
 
 ## Sources
 
-1. [cleanroll.ai/security](https://cleanroll.ai/security), checked Dec 4, 2026
-2. [cleanroll.ai/pricing](https://cleanroll.ai/pricing), checked Dec 4, 2026
-3. [radix.com/radix-underwriting](https://radix.com/radix-underwriting/), checked Dec 4, 2026
+1. [cleanroll.ai/security](https://cleanroll.ai/security), checked Dec 6, 2026
+2. [cleanroll.ai/pricing](https://cleanroll.ai/pricing), checked Dec 6, 2026
+3. [radix.com/radix-underwriting](https://radix.com/radix-underwriting/), checked Dec 6, 2026
 4. [Business Wire, "Radix Acquires redIQ Underwriting Platform," Aug 26, 2024](https://www.businesswire.com/news/home/20240826311153/en/Radix-Acquires-redIQ-Underwriting-Platform)
 
 Radix, redIQ, CleanRoll and other product names belong to their owners. This project isn't affiliated with any of them.
