@@ -37,9 +37,47 @@ def grid(rows: list[list]) -> list[list[Cell]]:
 @pytest.mark.parametrize("raw,expected", [
     ("1,234.50", 1234.5), ("$(1,200)", -1200.0), ("(45)", -45.0), ("-45", -45.0), (12, 12.0),
     ("5%", 0.05), ("$ 2,000", 2000.0), ("abc", None), ("", None), ("1.2.3", None), (True, None),
+    ("1,455.00-", -1455.0), ("\u22121,455.00", -1455.0), ("1\u00a0030\u00a0624.00", 1030624.0),
+    ("1\u202f030\u202f624", 1030624.0), ("-", None), ("1,455.00 CR", None), ("12-31-2026", None),
 ])
 def test_parse_number(raw, expected):
     assert parse_number(raw) == expected
+
+
+def _restyle_t12_csv(fmt) -> bytes:
+    """Rewrite every number in the sample T-12 CSV with fmt(value) to mimic other export styles."""
+    import csv
+    import re
+
+    src = (SAMPLES / "larkspur-flats-t12.csv").read_text()
+    out = io.StringIO()
+    w = csv.writer(out)
+    for row in csv.reader(io.StringIO(src)):
+        w.writerow(row[:1] + [fmt(float(c)) if re.fullmatch(r"-?\d+(\.\d+)?", c) else c for c in row[1:]])
+    return out.getvalue().encode("utf-8")
+
+
+@pytest.mark.parametrize("style", [
+    lambda v: f"{abs(v):,.2f}" + ("-" if v < 0 else ""),  # trailing minus
+    lambda v: ("\u2212" if v < 0 else "") + f"{abs(v):,.2f}",  # Unicode minus sign
+    lambda v: ("-" if v < 0 else "") + f"{abs(v):,.2f}".replace(",", "\u00a0"),  # no-break space thousands
+])
+def test_t12_export_number_styles_still_tie(style):
+    report = process(t12=(_restyle_t12_csv(style), "t12.csv"))
+    r = report.t12.result
+    assert r.metric("NOI (T-12)") == pytest.approx(EXPECTED["t12"]["noi"])
+    assert r.metric("Total income (T-12)") == pytest.approx(EXPECTED["t12"]["total_income"])
+    assert not [f for f in report.flags if f.severity == "error"]
+
+
+def test_t12_unreadable_numbers_are_flagged_not_dropped():
+    # "CR"/"DR" signs depend on the account, so the parser must not guess them: it flags each line.
+    style = lambda v: f"{abs(v):,.2f}" + (" CR" if v < 0 else "")  # noqa: E731
+    report = process(t12=(_restyle_t12_csv(style), "t12.csv"))
+    unreadable = [f for f in report.flags if f.severity == "error" and "couldn't be read as numbers" in f.message]
+    assert unreadable
+    assert any("Loss to Lease" in f.message and "1,455.00 CR" in f.message for f in unreadable)
+    assert all(f.ref for f in unreadable)
 
 
 # ---------- rent roll ----------

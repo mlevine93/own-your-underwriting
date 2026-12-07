@@ -171,6 +171,13 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             continue
         nums = [row[i] for i in month_cols if i < len(row) and row[i].number is not None]
         n = normalize_label(label)
+        value_cols = month_cols + ([total_col] if total_col is not None else [])
+        unreadable = [
+            row[i] for i in value_cols
+            if i < len(row) and isinstance(row[i].value, str) and re.search(r"\d", row[i].value) and not _is_month(row[i])
+        ]
+        if unreadable:
+            flags.append(Flag("error", "t12", f"'{label}': {len(unreadable)} value(s) couldn't be read as numbers (e.g. '{unreadable[0].text}'); they count as 0, so check this line.", unreadable[0].ref))
         if not nums and (total_col is None or total_col >= len(row) or row[total_col].number is None):
             s = _section_from_header(label)
             if s:

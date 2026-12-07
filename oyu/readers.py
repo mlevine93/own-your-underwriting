@@ -43,21 +43,25 @@ class Cell:
 
 Grid = list[list[Cell]]
 
-_NUM_RE = re.compile(r"^\(?-?[\d,]*\.?\d+\)?%?$")
+_NUM_RE = re.compile(r"^\(?-?[\d,]*\.?\d+\)?-?%?$")
+# Spaces some exports use as thousands separators (no-break, narrow no-break, thin).
+_SPACES = str.maketrans("", "", " \u00a0\u202f\u2009")
 
 
 def parse_number(raw: Any) -> float | None:
-    """Turn '1,234.50', '$(1,200)', '-45' or 12 into a float. Returns None for anything else."""
+    """Turn '1,234.50', '$(1,200)', '-45', '45-' or 12 into a float. Returns None for anything else.
+
+    'CR' / 'DR' suffixes are left unread on purpose: their sign depends on the account."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, (int, float)):
         return float(raw)
     if not isinstance(raw, str):
         return None
-    t = raw.strip().replace("$", "").replace(" ", "")
+    t = raw.strip().replace("$", "").replace("\u2212", "-").translate(_SPACES)
     if not t or not _NUM_RE.match(t):
         return None
-    negative = (t.startswith("(") and t.endswith(")")) or t.startswith("-")
+    negative = (t.startswith("(") and t.endswith(")")) or t.startswith("-") or (t.endswith("-") and len(t) > 1)
     cleaned = re.sub(r"[^\d.]", "", t)
     if not cleaned or cleaned == "." or cleaned.count(".") > 1:
         return None
