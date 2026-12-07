@@ -1,0 +1,35 @@
+{
+  "files": [
+    "juniper-cover-page.xlsx",
+    "juniper-subtotals.xlsx",
+    "juniper-future-residents.csv"
+  ],
+  "total_units": 16,
+  "occupied": 10,
+  "vacant": 3,
+  "non_revenue": 3,
+  "market_rent_monthly": 25405.0,
+  "inplace_rent_occupied": 15245.0,
+  "loss_to_lease_monthly": 405.0,
+  "total_sqft": 12830,
+  "month_to_month": 3,
+  "future_rows": 3,
+  "units": [
+    "1101",
+    "1102",
+    "1103",
+    "1104",
+    "1201",
+    "1202",
+    "1203",
+    "1204",
+    "2101",
+    "2102",
+    "2103",
+    "2201",
+    "2202",
+    "2203",
+    "2204",
+    "2205"
+  ]
+}

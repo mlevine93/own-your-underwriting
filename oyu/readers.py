@@ -5,6 +5,8 @@ Nothing here guesses. A cell is either a number, a date, text, or empty.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import csv
 import io
 import re
@@ -105,34 +107,22 @@ def _normalize(raw: Any) -> Any:
     return str(raw)
 
 
-def read_grid(data: bytes, filename: str, sheet: str | None = None) -> Grid:
-    """Read the named sheet of an .xlsx (or the first one that holds a table, skipping a cover page), or a .csv, into a Grid."""
+def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
+    """Each sheet of an .xlsx in workbook order, or the one table in a .csv. Sheets are read one at a time,
+    so a caller that stops early never loads the rest."""
     name = Path(filename).name
     suffix = Path(filename).suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
-        sheets = [wb[sheet]] if sheet else wb.worksheets
-        first: Grid | None = None
-        for ws in sheets:
-            grid: Grid = []
-            for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                grid.append(
-                    [
-                        Cell(_normalize(v), f"{ws.title}!{get_column_letter(c_idx)}{r_idx}")
-                        for c_idx, v in enumerate(row, start=1)
-                    ]
-                )
-            if first is None:
-                first = grid
-            # Skip a cover or notes page: use the first sheet with at least 2 table-like rows (3+ filled cells each).
-            if sheet or sum(sum(not c.is_empty for c in r) >= 3 for r in grid) >= 2:
-                wb.close()
-                return grid
-        wb.close()
-        return first or []
+        try:
+            for ws in wb.worksheets:
+                yield _sheet_grid(ws)
+        finally:
+            wb.close()
+        return
     if suffix == ".csv":
         text = data.decode("utf-8-sig", errors="replace")
-        grid = []
+        grid: Grid = []
         for r_idx, row in enumerate(csv.reader(io.StringIO(text)), start=1):
             grid.append(
                 [
@@ -140,10 +130,40 @@ def read_grid(data: bytes, filename: str, sheet: str | None = None) -> Grid:
                     for c_idx, v in enumerate(row, start=1)
                 ]
             )
-        return grid
+        yield grid
+        return
     raise ValueError(f"Unsupported file type: {suffix or name}. Use .xlsx or .csv.")
+
+
+def _sheet_grid(ws) -> Grid:
+    return [
+        [Cell(_normalize(v), f"{ws.title}!{get_column_letter(c_idx)}{r_idx}") for c_idx, v in enumerate(row, start=1)]
+        for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1)
+    ]
+
+
+def read_grid(data: bytes, filename: str, sheet: str | None = None) -> Grid:
+    """Read the named sheet of an .xlsx (or the first one that holds a table, skipping a cover page), or a .csv, into a Grid.
+    The rent roll reader goes further and picks the sheet where it finds a rent roll header (see rentroll.pick_sheet)."""
+    if sheet and Path(filename).suffix.lower() in (".xlsx", ".xlsm"):
+        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        grid = _sheet_grid(wb[sheet])
+        wb.close()
+        return grid
+    first: Grid | None = None
+    for grid in read_sheets(data, filename):
+        first = grid if first is None else first
+        # A cover or notes page has few rows with 3+ filled cells; a table has more.
+        if sum(sum(not c.is_empty for c in r) >= 3 for r in grid) >= 3:
+            return grid
+    return first or []
 
 
 def read_path(path: str | Path, sheet: str | None = None) -> Grid:
     p = Path(path)
     return read_grid(p.read_bytes(), p.name, sheet)
+
+
+def read_path_sheets(path: str | Path) -> Iterator[Grid]:
+    p = Path(path)
+    return read_sheets(p.read_bytes(), p.name)

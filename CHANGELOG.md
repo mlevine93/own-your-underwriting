@@ -7,8 +7,10 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 ### Read messy exports
 - Rent rolls and T-12s from Excel or CSV, in common property-management export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, future-resident sections, compound statuses like Notice-Unrented, 13 or 24 month columns, losses printed as positives under "Less:", and T-12s with no section headers.
 - Anything it can't read with confidence goes on the Flags tab instead of being guessed.
-- Skips a cover or notes sheet and reads the first sheet that holds a table. Subtotal rows named after the floorplan ("Oak Subtotal") aren't counted as units. Future and applicant rows listed under an occupied unit aren't counted twice. An "MTM" lease end counts as month-to-month instead of "no lease end date".
-- Seven more synthetic rent rolls with answers written from a spec (`tests/fixtures/openrentroll/`), brought over from the OpenRentRoll prototype.
+- Picks the sheet that holds the rent roll, so a cover or report-info sheet in front is skipped. Subtotal rows named after a floorplan or building ("A2 Subtotal", "Building 1 Total") aren't counted as units. Future-resident and applicant rows listed under a unit aren't counted twice. "MTM", "M-T-M", "Mo-to-Mo" and "Month-to-Month" lease ends count as month-to-month.
+- More status words: Offline, Rehab, Renovation and Staff are non-revenue; Make Ready, Empty and Unoccupied are vacant; one-letter codes (C, O, V, M, D, E) are read when they are the whole status.
+- Rent roll tie-out now checks unit count, occupied, vacant, market rent and in-place rent against every total the file prints: a recap block above the header and the total row. Counts must match exactly, money within $1. Two printed totals that disagree with each other get a warning.
+- Juniper Court test files for these shapes (`scripts/make_edge_samples.py`, `tests/fixtures/edge/`).
 
 ### One clean workbook
 - Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.
