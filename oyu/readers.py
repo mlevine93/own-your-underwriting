@@ -106,22 +106,30 @@ def _normalize(raw: Any) -> Any:
 
 
 def read_grid(data: bytes, filename: str, sheet: str | None = None) -> Grid:
-    """Read the first (or named) sheet of an .xlsx, or a .csv, into a Grid."""
+    """Read the named sheet of an .xlsx (or the first one that holds a table, skipping a cover page), or a .csv, into a Grid."""
     name = Path(filename).name
     suffix = Path(filename).suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
-        ws = wb[sheet] if sheet else wb.worksheets[0]
-        grid: Grid = []
-        for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-            grid.append(
-                [
-                    Cell(_normalize(v), f"{ws.title}!{get_column_letter(c_idx)}{r_idx}")
-                    for c_idx, v in enumerate(row, start=1)
-                ]
-            )
+        sheets = [wb[sheet]] if sheet else wb.worksheets
+        first: Grid | None = None
+        for ws in sheets:
+            grid: Grid = []
+            for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+                grid.append(
+                    [
+                        Cell(_normalize(v), f"{ws.title}!{get_column_letter(c_idx)}{r_idx}")
+                        for c_idx, v in enumerate(row, start=1)
+                    ]
+                )
+            if first is None:
+                first = grid
+            # Skip a cover or notes page: use the first sheet with at least 2 table-like rows (3+ filled cells each).
+            if sheet or sum(sum(not c.is_empty for c in r) >= 3 for r in grid) >= 2:
+                wb.close()
+                return grid
         wb.close()
-        return grid
+        return first or []
     if suffix == ".csv":
         text = data.decode("utf-8-sig", errors="replace")
         grid = []

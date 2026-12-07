@@ -1,0 +1,286 @@
+{
+  "fixture": "appfolio-charge-columns.xlsx",
+  "sheet_name": "Rent Roll",
+  "printed_totals": {
+    "unit_count": 6,
+    "occupied": 4,
+    "vacant": 1,
+    "market_rent": 9975,
+    "in_place_rent": 6650
+  },
+  "units": [
+    {
+      "unit_number": "201A",
+      "floorplan": "1x1",
+      "beds": 1,
+      "baths": 1,
+      "sqft": 690,
+      "status": "occupied",
+      "market_rent": 1500,
+      "in_place_rent": 1450,
+      "lease_start": "2025-03-01",
+      "lease_end": "2026-02-28",
+      "move_in": "2025-03-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 8
+    },
+    {
+      "unit_number": "201B",
+      "floorplan": "1x1",
+      "beds": 1,
+      "baths": 1,
+      "sqft": 700,
+      "status": "occupied",
+      "market_rent": 1500,
+      "in_place_rent": 1500,
+      "lease_start": "2025-06-01",
+      "lease_end": "2026-05-31",
+      "move_in": "2025-06-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 9
+    },
+    {
+      "unit_number": "202A",
+      "floorplan": "2x2",
+      "beds": 2,
+      "baths": 2,
+      "sqft": 910,
+      "status": "vacant",
+      "market_rent": 1725,
+      "in_place_rent": 0,
+      "lease_start": null,
+      "lease_end": null,
+      "move_in": null,
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 10
+    },
+    {
+      "unit_number": "202B",
+      "floorplan": "2x2",
+      "beds": 2,
+      "baths": 2,
+      "sqft": 925,
+      "status": "occupied",
+      "market_rent": 1750,
+      "in_place_rent": 1600,
+      "lease_start": "2024-09-15",
+      "lease_end": "2026-09-14",
+      "move_in": "2024-09-15",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 11
+    },
+    {
+      "unit_number": "301",
+      "floorplan": "Studio",
+      "beds": 0,
+      "baths": 1,
+      "sqft": 500,
+      "status": "model",
+      "market_rent": 1300,
+      "in_place_rent": 0,
+      "lease_start": null,
+      "lease_end": null,
+      "move_in": null,
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 12
+    },
+    {
+      "unit_number": "401",
+      "floorplan": "3x2",
+      "beds": 3,
+      "baths": 2,
+      "sqft": 1200,
+      "status": "occupied",
+      "market_rent": 2200,
+      "in_place_rent": 2100,
+      "lease_start": "2025-01-01",
+      "lease_end": "2026-12-31",
+      "move_in": "2025-01-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 13
+    }
+  ],
+  "unit_charges": [
+    {
+      "charge_code": "RENT",
+      "description": "Rent",
+      "amount": 1450,
+      "is_rent": true,
+      "unit_number": "201A",
+      "source_row": 8
+    },
+    {
+      "charge_code": "PET_RENT",
+      "description": "Pet Rent",
+      "amount": 35,
+      "is_rent": false,
+      "unit_number": "201A",
+      "source_row": 8
+    },
+    {
+      "charge_code": "TRASH",
+      "description": "Trash",
+      "amount": 15,
+      "is_rent": false,
+      "unit_number": "201A",
+      "source_row": 8
+    },
+    {
+      "charge_code": "RUBS",
+      "description": "RUBS",
+      "amount": 40,
+      "is_rent": false,
+      "unit_number": "201A",
+      "source_row": 8
+    },
+    {
+      "charge_code": "RENT",
+      "description": "Rent",
+      "amount": 1500,
+      "is_rent": true,
+      "unit_number": "201B",
+      "source_row": 9
+    },
+    {
+      "charge_code": "TRASH",
+      "description": "Trash",
+      "amount": 15,
+      "is_rent": false,
+      "unit_number": "201B",
+      "source_row": 9
+    },
+    {
+      "charge_code": "RUBS",
+      "description": "RUBS",
+      "amount": 40,
+      "is_rent": false,
+      "unit_number": "201B",
+      "source_row": 9
+    },
+    {
+      "charge_code": "RENT",
+      "description": "Rent",
+      "amount": 1600,
+      "is_rent": true,
+      "unit_number": "202B",
+      "source_row": 11
+    },
+    {
+      "charge_code": "TRASH",
+      "description": "Trash",
+      "amount": 15,
+      "is_rent": false,
+      "unit_number": "202B",
+      "source_row": 11
+    },
+    {
+      "charge_code": "RUBS",
+      "description": "RUBS",
+      "amount": 45,
+      "is_rent": false,
+      "unit_number": "202B",
+      "source_row": 11
+    },
+    {
+      "charge_code": "RENT",
+      "description": "Rent",
+      "amount": 2100,
+      "is_rent": true,
+      "unit_number": "401",
+      "source_row": 13
+    },
+    {
+      "charge_code": "PET_RENT",
+      "description": "Pet Rent",
+      "amount": 50,
+      "is_rent": false,
+      "unit_number": "401",
+      "source_row": 13
+    },
+    {
+      "charge_code": "TRASH",
+      "description": "Trash",
+      "amount": 15,
+      "is_rent": false,
+      "unit_number": "401",
+      "source_row": 13
+    },
+    {
+      "charge_code": "RUBS",
+      "description": "RUBS",
+      "amount": 60,
+      "is_rent": false,
+      "unit_number": "401",
+      "source_row": 13
+    }
+  ],
+  "future_leases": [],
+  "summary": {
+    "unit_count": 6,
+    "occupied": 4,
+    "vacant": 1,
+    "model": 1,
+    "down": 0,
+    "employee": 0,
+    "physical_occupancy": 0.6667,
+    "loss_to_lease": 300,
+    "loss_to_lease_market": 6950,
+    "loss_to_lease_in_place": 6650,
+    "total_market_rent": 9975,
+    "total_in_place_rent": 6650,
+    "floorplan_mix": [
+      {
+        "floorplan": "1x1",
+        "count": 2,
+        "avg_sqft": 695,
+        "avg_market_rent": 1500,
+        "avg_in_place_rent": 1475
+      },
+      {
+        "floorplan": "2x2",
+        "count": 2,
+        "avg_sqft": 917.5,
+        "avg_market_rent": 1737.5,
+        "avg_in_place_rent": 800
+      },
+      {
+        "floorplan": "Studio",
+        "count": 1,
+        "avg_sqft": 500,
+        "avg_market_rent": 1300,
+        "avg_in_place_rent": 0
+      },
+      {
+        "floorplan": "3x2",
+        "count": 1,
+        "avg_sqft": 1200,
+        "avg_market_rent": 2200,
+        "avg_in_place_rent": 2100
+      }
+    ],
+    "lease_expirations": [
+      {
+        "month": "2026-02",
+        "count": 1
+      },
+      {
+        "month": "2026-05",
+        "count": 1
+      },
+      {
+        "month": "2026-09",
+        "count": 1
+      },
+      {
+        "month": "2026-12",
+        "count": 1
+      }
+    ]
+  }
+}

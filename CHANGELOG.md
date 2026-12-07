@@ -7,6 +7,8 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 ### Read messy exports
 - Rent rolls and T-12s from Excel or CSV, in common property-management export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, future-resident sections, compound statuses like Notice-Unrented, 13 or 24 month columns, losses printed as positives under "Less:", and T-12s with no section headers.
 - Anything it can't read with confidence goes on the Flags tab instead of being guessed.
+- Skips a cover or notes sheet and reads the first sheet that holds a table. Subtotal rows named after the floorplan ("Oak Subtotal") aren't counted as units. Future and applicant rows listed under an occupied unit aren't counted twice. An "MTM" lease end counts as month-to-month instead of "no lease end date".
+- Seven more synthetic rent rolls with answers written from a spec (`tests/fixtures/openrentroll/`), brought over from the OpenRentRoll prototype.
 
 ### One clean workbook
 - Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.
