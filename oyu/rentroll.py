@@ -6,6 +6,8 @@ can't read with confidence becomes a Flag instead of a guess.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -37,11 +39,28 @@ FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "te
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 FUTURE_WORDS = ("future", "applicant", "pending move in")
-MTM_WORDS = ("mtm", "month to month", "m t m")
+MTM_WORDS = ("mtm", "month to month", "m t m", "mo to mo", "m m")
 
 OCCUPIED_WORDS = ("occupied", "occ", "current", "notice", "ntv", "eviction", "leased", "o")
-VACANT_WORDS = ("vacant", "vac", "v", "unrented", "available")
-NON_REVENUE_WORDS = ("model", "down", "admin", "office", "employee", "non revenue", "non-revenue")
+VACANT_WORDS = ("vacant", "vac", "v", "unrented", "available", "empty", "unoccupied")
+NON_REVENUE_WORDS = ("model", "down", "admin", "office", "employee", "staff", "non revenue", "non-revenue",
+                     "offline", "rehab", "renovation")
+# A unit being turned for the next resident is a vacant revenue unit, not a down unit.
+VACANT_PHRASES = ("make ready", "not ready")
+# One-letter status codes, read only when the whole status is that letter.
+STATUS_CODES = {"o": "occupied", "c": "occupied", "v": "vacant", "m": "non_revenue", "d": "non_revenue", "e": "non_revenue"}
+# A recap cell with its number inline ("Total Units: 48", "Market Rent: $3,000"); never a header label.
+RECAP_CELL = re.compile(r":\s*\$?\s*\d")
+PROPERTY_TOTAL_LABELS = ("total", "totals", "grand total", "property total", "report total")
+# Printed totals the parser compares its own sums against (labels as normalized by _norm).
+PRINTED_LABELS = {
+    "units": ("units", "total units", "unit count", "number of units", "# of units", "total unit count"),
+    "occupied": ("occupied", "occupied units", "total occupied"),
+    "vacant": ("vacant", "vacant units", "total vacant"),
+    "market_rent": ("market rent", "total market rent", "total market", "total asking rent", "asking rent"),
+    "rent": ("total rent", "total actual rent", "total in place rent", "total lease rent", "total scheduled rent",
+             "total contract rent", "actual rent", "scheduled rent", "contract rent", "in place rent"),
+}
 TOTAL_WORDS = ("total", "summary", "average", "grand total", "subtotal")
 
 
@@ -110,10 +129,12 @@ def _combine_header_rows(top: list[Cell], bottom: list[Cell]) -> list[Cell] | No
     A group label in the top row (e.g. a merged "Rent" cell over "Market" and "Lease") carries
     right across blank top cells, as long as the bottom row has a label there. Returns None
     when the bottom row doesn't look like the second line of a header (it holds a number or
-    a date, or has fewer than two labels)."""
+    a date, or has fewer than two labels), or the top row holds a number."""
     labels = [c for c in bottom if not c.is_empty]
-    if len(labels) < 2 or any(not isinstance(c.value, str) for c in labels):
+    if len(labels) < 2 or any(not isinstance(c.value, str) or re.search(r":\s*[$\d]", c.text) for c in labels):
         return None
+    if any(not c.is_empty and (not isinstance(c.value, str) or re.search(r"(:\s*[$\d]|\s\$?\d[\d,.]*%?$)", c.text.strip())) for c in top):
+        return None  # a recap row ("Total Units 48") right above the header is not the header's first line
     width = max(len(top), len(bottom))
     out: list[Cell] = []
     carry = ""
@@ -137,6 +158,8 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
     """Return (header row index, rows the header takes, column map, header cells)."""
     best: tuple[int, int, dict[str, int], list[Cell]] | None = None
     for r, row in enumerate(grid[:40]):
+        if any(isinstance(c.value, str) and RECAP_CELL.search(c.text) for c in row):
+            continue  # "Unit Count: 2 | Market Rent: $3,000" is a recap, not a header
         candidates = [(1, row)]
         if r + 1 < len(grid):
             combined = _combine_header_rows(row, grid[r + 1])
@@ -159,7 +182,11 @@ def _status(raw: str) -> str:
     s = _norm(raw)
     if not s:
         return "unknown"
+    if s in STATUS_CODES:
+        return STATUS_CODES[s]
     words = s.split(" ")
+    if any(p in s for p in VACANT_PHRASES) and not any(w in OCCUPIED_WORDS for w in words):
+        return "vacant"
     if any(w in s for w in NON_REVENUE_WORDS if " " in w) or any(w in words for w in NON_REVENUE_WORDS):
         return "non_revenue"
     for w in words:
@@ -199,6 +226,91 @@ def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
     return row[i]
 
 
+def _printed_totals_above(rows: list[list[Cell]]) -> dict[str, list[tuple[float, str, str]]]:
+    """Read a recap block above the header ("Total Units 48", "Occupied Units: 45"). Only numbers already printed
+    are read here; nothing is added up."""
+    found: dict[str, list[tuple[float, str, str]]] = {}
+    for row in rows:
+        for i, cell in enumerate(row):
+            if not isinstance(cell.value, str):
+                continue
+            raw = cell.text.strip()
+            m = re.match(r"^(.*?[^\d\s$:])[\s:]+\$?\s*(\d[\d,]*(?:\.\d+)?)\s*$", raw)
+            label = _norm(m.group(1) if m else raw)
+            field_ = next((f for f, names in PRINTED_LABELS.items() if label in names), None)
+            if field_ is None:
+                continue
+            if m:
+                value, ref = float(m.group(2).replace(",", "")), cell.ref
+            else:
+                if field_ in ("occupied", "vacant") and "unit" not in label:
+                    continue  # a bare "Occupied" or "Vacant" next to a number is often a percent
+                nxt = next((c for c in row[i + 1 :] if not c.is_empty), None)
+                if nxt is None or nxt.number is None or "%" in nxt.text:
+                    continue
+                value, ref = nxt.number, nxt.ref
+            if field_ in ("units", "occupied", "vacant") and (value < 0 or value != int(value)):
+                continue  # a percent or an average, not a count
+            found.setdefault(field_, []).append((value, ref, "recap above the header"))
+    return found
+
+
+def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit], occ: list[Unit], vac: list[Unit], flags: list[Flag]) -> None:
+    """Compare the parser's own sums with every total the file prints. Counts must match exactly; money within $1."""
+    ours = {
+        "units": (len(units), "unit count"),
+        "occupied": (len(occ), "occupied units"),
+        "vacant": (len(vac), "vacant units"),
+        "market_rent": (sum(u.market_rent for u in units if u.market_rent is not None), "total market rent"),
+        "rent": (sum(u.rent for u in units if u.rent is not None), "total in-place rent"),
+    }
+    have = {"market_rent": any(u.market_rent is not None for u in units), "rent": any(u.rent is not None for u in units)}
+    for f, entries in printed.items():
+        if not have.get(f, True):
+            continue  # nothing in the unit rows to compare with
+        value, label = ours[f]
+        money = f in ("market_rent", "rent")
+        tol = 1.0 if money else 0.0
+        fmt = (lambda v: f"{v:,.2f}") if money else (lambda v: f"{v:,.0f}")
+        first_v, first_ref, _ = entries[0]
+        for v, ref, where in entries[1:]:
+            if abs(v - first_v) > tol:
+                flags.append(Flag("warning", "rent_roll", f"The file prints two different {label} figures: {fmt(first_v)} ({first_ref}) and {fmt(v)} ({where}, {ref}).", ref))
+        for v, ref, where in entries:
+            if abs(v - value) > tol:
+                flags.append(Flag("error", "rent_roll", f"File's {label} {fmt(v)} ({where}) doesn't match the unit rows: {fmt(value)}.", ref))
+            else:
+                flags.append(Flag("info", "rent_roll", f"{label[0].upper() + label[1:]} ties to the file's {where} ({fmt(v)}).", ref))
+
+
+def _unit_rows_under(grid: Grid, found: tuple) -> int:
+    h_idx, h_rows, cols, _ = found
+    n = 0
+    for row in grid[h_idx + h_rows :]:
+        c = _get(row, cols, "unit")
+        st = _get(row, cols, "status")
+        future = st is not None and any(w in _norm(st.text) for w in FUTURE_WORDS) and _status(st.text) == "unknown"
+        if c is not None and not c.is_empty and not future and not _norm(c.text).startswith(TOTAL_WORDS) and not _norm(c.text).endswith("total"):
+            n += 1
+    return n
+
+
+def pick_sheet(grids: Iterable[Grid]) -> Grid:
+    """The first sheet with a rent roll header and at least two unit rows under it, so a cover, notes or
+    property-summary sheet in front is skipped. Falls back to the first sheet with a header, then the first sheet."""
+    first: Grid | None = None
+    with_header: Grid | None = None
+    for grid in grids:
+        first = grid if first is None else first
+        found = _find_header(grid)
+        if not found:
+            continue
+        with_header = grid if with_header is None else with_header
+        if _unit_rows_under(grid, found) >= 2:
+            return grid
+    return with_header or first or []
+
+
 def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     as_of = as_of or date.today()
     result = Result()
@@ -224,7 +336,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         flags.append(Flag("info", "rent_roll", "One row per lease charge: in-place rent is the sum of rent charges (codes: " + ", ".join(sorted(RENT_CHARGE_CODES)) + "); other charges are kept separately.", header_row[cols["charge_amount"]].ref))
     units: list[Unit] = []
     seen: dict[str, str] = {}
-    file_totals: dict[str, tuple[float, str]] = {}
+    printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
@@ -237,12 +349,15 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         # Subtotal rows named after a floorplan or building ("Oak Subtotal", "Building A Total").
         subtotal = any(_norm(t).endswith("subtotal") for t in texts) or bool(
             unit_cell is not None and isinstance(unit_cell.value, str) and _norm(unit_cell.text).endswith(" total")
-            and not _norm(unit_cell.text).startswith(("total", "grand total"))
+            and not _norm(unit_cell.text).startswith(("total", "grand total", "property total", "report total"))
         )
-        if any(t.startswith(TOTAL_WORDS) for t in texts) or subtotal:
-            mr = _get(row, cols, "market_rent")
-            if mr is not None and mr.number is not None and not subtotal:
-                file_totals["market_rent"] = (mr.number, mr.ref)
+        if any(t.startswith(TOTAL_WORDS) or _norm(t) in PROPERTY_TOTAL_LABELS for t in texts) or subtotal:
+            # Only a total row holds property totals; an average or summary row does not.
+            if not subtotal and any(_norm(t) in PROPERTY_TOTAL_LABELS for t in texts):
+                for f in ("market_rent", "rent"):
+                    c = _get(row, cols, f)
+                    if c is not None and c.number is not None:
+                        printed.setdefault(f, []).append((c.number, c.ref, "total row"))
             continue
         if unit_cell is None or unit_cell.is_empty:
             st = _get(row, cols, "status")
@@ -381,12 +496,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         m.append(Metric("Market rent, all units (monthly)", total_mkt, f"Sum of '{columns.get('market_rent')}' over {len(mk)} units"))
         m.append(Metric("Market rent, all units (annual GPR)", total_mkt * 12, "Monthly market rent x 12"))
         m.append(Metric("Average market rent", total_mkt / len(mk), "Monthly market rent / units with a market rent"))
-        if "market_rent" in file_totals:
-            ft, ref = file_totals["market_rent"]
-            if abs(ft - total_mkt) > 1.0:
-                flags.append(Flag("error", "rent_roll", f"File's total market rent {ft:,.2f} doesn't match the sum of unit rows {total_mkt:,.2f}.", ref))
-            else:
-                flags.append(Flag("info", "rent_roll", f"Total market rent ties to the file's own total row ({ft:,.2f}).", ref))
+
+    _tie_out(printed, units, occ, vac, flags)
 
     paid = [u for u in occ if u.rent]
     if paid:

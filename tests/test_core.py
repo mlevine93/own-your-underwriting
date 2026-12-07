@@ -104,7 +104,7 @@ def test_rent_roll_matches_expected():
 
 def test_rent_roll_header_found_below_title_rows_and_total_row_ties():
     report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), as_of=AS_OF)
-    assert any("ties to the file's own total" in f.message for f in report.flags)
+    assert any(f.message.startswith("Total market rent ties to the file's total row") for f in report.flags)
 
 
 def test_duplicate_unit_is_an_error_not_a_merge():

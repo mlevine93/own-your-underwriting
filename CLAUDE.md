@@ -25,6 +25,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `oyu/hosted/` the hosted version (v0.3): `app.py` (FastAPI: sign-up, email log-in links, limits, account page), `db.py` (all storage; never files, names or dollars), `billing.py` (Stripe, test mode only), `config.py` (env settings, plan limits, refuses live Stripe keys), `admin.py` (`oyu-admin`). See docs/HOSTED.md
 - `scripts/make_samples.py` builds `samples/` and `samples/expected.json`
 - `scripts/make_pms_samples.py` builds `tests/fixtures/pms/`: synthetic files shaped like Yardi, RealPage, Entrata, AppFolio and ResMan exports (approximations, not copies), plus their `expected.json`
+- `scripts/make_edge_samples.py` builds `tests/fixtures/edge/`: the Juniper Court rent roll in three shapes that used to fool the parser (cover sheet, subtotal rows with a recap block, future residents and MTM leases), plus `expected.json`; tested in `tests/test_edge_shapes.py`
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
 

@@ -13,9 +13,9 @@ from openpyxl.utils import get_column_letter
 from . import __version__
 from .coa import CATEGORY_NAMES, Mapping
 from .model import Flag, Metric
-from .readers import read_grid
+from .readers import read_grid, read_sheets
 from .reconcile import Check, reconcile
-from .rentroll import RentRoll, parse_rent_roll
+from .rentroll import RentRoll, parse_rent_roll, pick_sheet
 from .t12 import T12, parse_t12
 
 HEADER_FILL = PatternFill("solid", fgColor="1F2937")
@@ -47,7 +47,7 @@ def process(
 ) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
-    rr = parse_rent_roll(read_grid(*rent_roll), as_of=as_of) if rent_roll else None
+    rr = parse_rent_roll(pick_sheet(read_sheets(*rent_roll)), as_of=as_of) if rent_roll else None
     units = len(rr.units) if rr else None
     tt = parse_t12(read_grid(*t12), units=units, mapping=mapping) if t12 else None
     flags: list[Flag] = []
