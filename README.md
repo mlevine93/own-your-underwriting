@@ -51,7 +51,7 @@ Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: 
 
 | Tab | What's in it |
 | --- | --- |
-| Summary | Units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers |
+| Summary | Units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers; subsidized/affordable units and market-rate-only rents when the rent roll has them |
 | Unit Mix | Units, occupancy, size and rents by floorplan |
 | Rent Roll (clean) | Every unit in one standard layout, with its source row (and each lease charge, for charge-row rent rolls) |
 | Lease Expirations | Occupied leases expiring by month, plus month-to-month |

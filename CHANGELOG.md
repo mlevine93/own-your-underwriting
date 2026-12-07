@@ -11,6 +11,7 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - More status words: Offline, Rehab, Renovation and Staff are non-revenue; Make Ready, Empty and Unoccupied are vacant; one-letter codes (C, O, V, M, D, E) are read when they are the whole status.
 - Rent roll tie-out now checks unit count, occupied, vacant, market rent and in-place rent against every total the file prints: a recap block above the header and the total row. Counts must match exactly, money within $1. Two printed totals that disagree with each other get a warning.
 - Juniper Court test files for these shapes (`scripts/make_edge_samples.py`, `tests/fixtures/edge/`).
+- Subsidized and affordable units (Section 8, vouchers, HCV, HAP, LIHTC, AMI set-asides, project-based and similar) are flagged from a subsidy/program column, the status text, or HAP charge codes. Plain word rules, no AI. The Summary adds subsidized unit count and rents, plus in-place rent and loss-to-lease for market-rate units only, so program rents aren't read as market rents. HAP charges count as rent. A program label it doesn't recognize gets a warning instead of a guess. Alder Commons test files (`scripts/make_subsidy_samples.py`, `tests/fixtures/subsidy/`).
 
 ### One clean workbook
 - Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.

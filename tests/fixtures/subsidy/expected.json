@@ -1,0 +1,51 @@
+{
+  "files": [
+    "alder-subsidy-column.xlsx",
+    "alder-status-words.csv",
+    "alder-hap-charges.xlsx"
+  ],
+  "total_units": 12,
+  "occupied": 10,
+  "vacant": 2,
+  "market_rent_monthly": 18925.0,
+  "inplace_rent_occupied": 15010.0,
+  "loss_to_lease_monthly": 770.0,
+  "subsidized_units": [
+    "102",
+    "104",
+    "106",
+    "202",
+    "203"
+  ],
+  "subsidized_market_rent": 7665.0,
+  "subsidized_inplace_rent": 7115.0,
+  "market_rate_inplace_rent": 7895.0,
+  "market_rate_loss_to_lease": 220.0,
+  "market_rate_loss_to_lease_pct": 0.027110289587184228,
+  "hap_units": [
+    "102",
+    "106",
+    "202"
+  ],
+  "hap_file_market_rate_inplace_rent": 10515.0,
+  "hap_file_subsidized_inplace_rent": 4495.0,
+  "hap_amounts": {
+    "102": 940.0,
+    "106": 1055.0,
+    "202": 1275.0
+  },
+  "units": [
+    "101",
+    "102",
+    "103",
+    "104",
+    "105",
+    "106",
+    "201",
+    "202",
+    "203",
+    "204",
+    "205",
+    "206"
+  ]
+}

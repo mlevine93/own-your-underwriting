@@ -118,24 +118,28 @@ def to_workbook(report: Report) -> bytes:
         for r, row in enumerate(rr.unit_mix, start=2):
             for c, k in enumerate(cols, start=1):
                 cell = ws.cell(row=r, column=c, value=row[k])
-                cell.number_format = PCT if k == "Occupancy" else ("#,##0" if k in ("Units", "Occupied", "Avg sq ft") else MONEY)
+                cell.number_format = PCT if k == "Occupancy" else ("#,##0" if k in ("Units", "Occupied", "Avg sq ft", "Subsidized units") else MONEY)
         _widths(ws, [18, 8, 10, 11, 11, 16, 26])
 
         ws = wb.create_sheet("Rent Roll (clean)")
         charges = any(u.charges for u in rr.units)
+        subsidy = any(u.subsidized for u in rr.units)
         _header(ws, 1, ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Status", "Status in file", "Lease start", "Lease end", "Source row"]
-                + (["Other charges", "Charge detail (code: amount @ cell)"] if charges else []))
+                + (["Other charges", "Charge detail (code: amount @ cell)"] if charges else [])
+                + (["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []))
         for r, u in enumerate(rr.units, start=2):
             vals = [u.unit, u.floorplan, u.sqft, u.market_rent, u.rent, u.status, u.raw_status, u.lease_start, u.lease_end, u.row_ref]
             if charges:
                 vals += [u.other_charges, "; ".join(f"{c}: {a:,.2f} @ {ref}" for c, a, ref in u.charges)]
+            if subsidy:
+                vals += [u.subsidy or None, u.subsidy_ref or None]
             for c, v in enumerate(vals, start=1):
                 cell = ws.cell(row=r, column=c, value=v)
                 if c in (4, 5, 11):
                     cell.number_format = MONEY2
                 if c in (8, 9) and v:
                     cell.number_format = "yyyy-mm-dd"
-        _widths(ws, [10, 14, 8, 13, 13, 12, 16, 12, 12, 22] + ([13, 60] if charges else []))
+        _widths(ws, [10, 14, 8, 13, 13, 12, 16, 12, 12, 22] + ([13, 60] if charges else []) + ([34, 14] if subsidy else []))
 
         if rr.expirations:
             ws = wb.create_sheet("Lease Expirations")

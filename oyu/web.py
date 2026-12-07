@@ -204,7 +204,7 @@ async def process_upload(
 
 def review_payload(report: Report) -> dict:
     """What the review screen needs: summary, flags, T-12 lines and the category list."""
-    wanted = ("Total units", "Physical occupancy", "Market rent, all units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)")
+    wanted = ("Total units", "Physical occupancy", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)")
     summary = []
     for _, m in report.metrics:
         if m.name in wanted and m.value is not None:

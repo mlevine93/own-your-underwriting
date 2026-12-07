@@ -33,11 +33,30 @@ FIELDS: dict[str, list[str]] = {
     # Multi-line charge rent rolls: one row per lease charge (rent, pet, parking...).
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
+    # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
+    # is never read as a rent or floorplan column when it's here.
+    "subsidy": [
+        "subsidy", "subsidy type", "subsidy program", "subsidized", "program", "housing program", "affordable",
+        "affordability", "affordable program", "set aside", "set-aside", "ami", "ami %", "ami level", "% ami",
+        "income limit", "income level", "rent type", "voucher", "voucher type", "hap", "hap amount",
+        "subsidy amount", "lihtc", "section 8", "restriction", "rent restriction",
+    ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "subsidy", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
+# Subsidy / affordable programs, matched as whole words or phrases in a subsidy column, a status, or a charge code.
+# Plain rules, no guessing: a label that matches none of these and none of MARKET_RATE_WORDS gets a warning flag.
+SUBSIDY_WORDS = (
+    "section 8", "sec 8", "sec8", "s8", "hcv", "housing choice", "voucher", "vouchers", "hap", "lihtc", "tax credit",
+    "affordable", "ami", "bmr", "below market", "income restricted", "rent restricted", "restricted", "subsidized",
+    "subsidised", "subsidy", "pbv", "pbra", "project based", "hud", "public housing", "vash", "inclusionary", "set aside",
+)
+MARKET_RATE_WORDS = ("market", "market rate", "mkt", "conventional", "unrestricted", "none", "no", "n a", "na", "standard", "0")
+# Charge codes for rent paid by a housing program (HAP). They are rent, so they count toward in-place rent.
+SUBSIDY_CHARGE_CODES = {"hap", "hap rent", "hap payment", "subsidy", "subsidy rent", "hcv", "s8", "sec8", "sec 8",
+                        "section 8", "voucher", "hud", "hud rent", "hud subsidy", "housing assistance"}
 FUTURE_WORDS = ("future", "applicant", "pending move in")
 MTM_WORDS = ("mtm", "month to month", "m t m", "mo to mo", "m m")
 
@@ -68,6 +87,32 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9#&/ -]", " ", text.lower()).replace("-", " ").replace("/", " ")).strip()
 
 
+def _subsidy_word(text: str) -> str | None:
+    """The first subsidy word or phrase in the text, matched as whole words ("Section 8" yes, "Hapgood" no)."""
+    padded = f" {_norm(text)} "
+    return next((w for w in SUBSIDY_WORDS if f" {w} " in padded), None)
+
+
+def _read_subsidy_cell(cell: Cell) -> str:
+    """'subsidized', 'market', 'blank' or 'unknown' for one cell of a subsidy column.
+    A positive number (a HAP amount, an AMI percent) means subsidized; zero or blank means not."""
+    if cell.is_empty:
+        return "blank"
+    if not isinstance(cell.value, str):
+        n = cell.number
+        if n is None:
+            return "unknown"
+        return "subsidized" if n > 0 else "market"
+    if _subsidy_word(cell.text):
+        return "subsidized"
+    t = _norm(cell.text)
+    if not t or t in MARKET_RATE_WORDS:
+        return "market" if t else "blank"
+    if re.fullmatch(r"\d+(\.\d+)?", t) or re.fullmatch(r"\$?[\d,]+(\.\d+)?%?", cell.text.strip()):
+        return "subsidized" if float(re.sub(r"[^\d.]", "", cell.text) or 0) > 0 else "market"  # "60%" in an AMI column
+    return "unknown"
+
+
 @dataclass
 class Unit:
     unit: str
@@ -84,10 +129,16 @@ class Unit:
     refs: dict[str, str] = field(default_factory=dict)  # field -> cell ref
     month_to_month: bool = False  # lease end cell says MTM / month-to-month
     charges: list[tuple[str, float, str]] = field(default_factory=list)  # (code, amount, cell ref), multi-line formats
+    subsidy: str = ""  # affordable / subsidy program as the file shows it ("" = market rate or not stated)
+    subsidy_ref: str = ""  # cell the subsidy was read from
+
+    @property
+    def subsidized(self) -> bool:
+        return bool(self.subsidy)
 
     @property
     def other_charges(self) -> float:
-        return sum(a for c, a, _ in self.charges if _norm(c) not in RENT_CHARGE_CODES)
+        return sum(a for c, a, _ in self.charges if _norm(c) not in RENT_CHARGE_CODES and _norm(c) not in SUBSIDY_CHARGE_CODES)
 
 
 @dataclass
@@ -216,7 +267,7 @@ def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
 
 def _row_rent_charge(row: list[Cell], cols: dict[str, int]) -> bool:
     code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
-    return bool(code_cell is not None and _norm(code_cell.text) in RENT_CHARGE_CODES and amt_cell is not None and (amt_cell.number or 0) > 0)
+    return bool(code_cell is not None and _norm(code_cell.text) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES and amt_cell is not None and (amt_cell.number or 0) > 0)
 
 
 def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
@@ -309,6 +360,34 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
         if _unit_rows_under(grid, found) >= 2:
             return grid
     return with_header or first or []
+
+
+def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags: list[Flag]) -> None:
+    """Subsidized and market-rate units side by side, so program rents are never read as market rents.
+    Adds nothing when no unit is subsidized."""
+    sub = [u for u in units if u.subsidized]
+    if not sub:
+        return
+    where = sorted({u.subsidy.split(":")[0] for u in sub})
+    m.append(Metric("Subsidized / affordable units", len(sub), f"Units marked by a subsidy word ({', '.join(where)}): {', '.join(u.unit for u in sub)}"))
+    sub_mkt = [u for u in sub if u.market_rent is not None]
+    if sub_mkt:
+        m.append(Metric("Market rent, subsidized units (monthly)", sum(u.market_rent for u in sub_mkt), f"Sum of market rent over {len(sub_mkt)} subsidized units"))
+    sub_paid = [u for u in occ if u.subsidized and u.rent]
+    if sub_paid:
+        m.append(Metric("In-place rent, subsidized units (monthly)", sum(u.rent for u in sub_paid), f"Sum of in-place rent over {len(sub_paid)} occupied subsidized units"))
+    mr_paid = [u for u in occ if not u.subsidized and u.rent]
+    if mr_paid:
+        m.append(Metric("In-place rent, market-rate units (monthly)", sum(u.rent for u in mr_paid), f"Sum of in-place rent over {len(mr_paid)} occupied units with no subsidy marked"))
+        both = [u for u in mr_paid if u.market_rent]
+        if both:
+            ltl = sum(u.market_rent - u.rent for u in both)
+            mk = sum(u.market_rent for u in both)
+            m.append(Metric("Loss-to-lease, market-rate units only (monthly)", ltl, f"Market minus in-place rent over {len(both)} occupied units with no subsidy marked"))
+            m.append(Metric("Loss-to-lease %, market-rate units only", ltl / mk if mk else None, "Market-rate loss-to-lease / market rent of those same units"))
+    flags.append(Flag("warning", "rent_roll", f"{len(sub)} subsidized or affordable unit(s): {', '.join(f'{u.unit} ({u.subsidy})' for u in sub)}. "
+                      "Their rents are set by a program, not the market, and the loss-to-lease above includes them; see the market-rate-only figures. "
+                      "Confirm the program, its rent limits and when restrictions end.", sub[0].subsidy_ref))
 
 
 def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
@@ -434,6 +513,15 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             month_to_month=bool(le_cell and lease_end is None and _norm(le_cell.text) in MTM_WORDS),
         )
         units.append(u)
+        sub_cell = _get(row, cols, "subsidy")
+        if sub_cell is not None:
+            kind = _read_subsidy_cell(sub_cell)
+            if kind == "subsidized":
+                u.subsidy, u.subsidy_ref = f"{columns['subsidy']}: {sub_cell.text}", sub_cell.ref
+            elif kind == "unknown":
+                flags.append(Flag("warning", "rent_roll", f"Unit {uid}: '{sub_cell.text}' in the {columns['subsidy']} column isn't a program or market-rate word we know; not counted as subsidized. Check it.", sub_cell.ref))
+        if not u.subsidy and st_cell is not None and _subsidy_word(raw_status):
+            u.subsidy, u.subsidy_ref = f"Status: {raw_status}", st_cell.ref
         if multi_charge:
             code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
             if code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
@@ -445,14 +533,22 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: market rent missing.", mkt_ref or unit_cell.ref))
         if status == "occupied" and "rent" in cols and not rent:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: occupied but in-place rent is blank or zero.", rent_ref or unit_cell.ref))
-        if status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
+        if status == "occupied" and mkt and rent and u.subsidized and (rent > 2 * mkt or rent < 0.5 * mkt):
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: subsidized ({u.subsidy}); in-place rent {rent:,.0f} is far from market {mkt:,.0f}. The rent column may show only the resident's share; check the subsidy (HAP) portion.", rent_ref))
+        elif status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f}; check for a typo.", rent_ref))
 
     if skipped_future:
         flags.append(Flag("info", "rent_roll", f"{skipped_future} future resident / applicant row(s) not counted as units."))
     if multi_charge:
+        hap_units = []
         for u in units:
-            rent_charges = [a for c, a, _ in u.charges if _norm(c) in RENT_CHARGE_CODES]
+            sub_charges = [(c, ref) for c, _, ref in u.charges if _norm(c) in SUBSIDY_CHARGE_CODES]
+            if sub_charges:
+                hap_units.append(u.unit)
+                if not u.subsidy:
+                    u.subsidy, u.subsidy_ref = f"Charge code: {sub_charges[0][0]}", sub_charges[0][1]
+            rent_charges = [a for c, a, _ in u.charges if _norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES]
             u.rent = sum(rent_charges) if rent_charges else None
             if u.charges:
                 u.refs["rent"] = u.charges[0][2]
@@ -460,7 +556,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
                 flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: market rent missing.", u.row_ref))
             if u.status == "occupied" and not u.rent:
                 flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
-        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges} - RENT_CHARGE_CODES)
+        if hap_units:
+            flags.append(Flag("info", "rent_roll", f"Housing-program charges (HAP / subsidy codes) counted as rent, added to the resident's rent charge, on {len(hap_units)} unit(s): {', '.join(hap_units)}."))
+        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges} - RENT_CHARGE_CODES - SUBSIDY_CHARGE_CODES)
         if other_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
     if "status" not in cols:
@@ -513,6 +611,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if mk:
             m.append(Metric("Economic occupancy (rent roll)", total_rent / sum(u.market_rent for u in mk), "In-place rent of occupied units / market rent of all units"))
 
+    _subsidy_metrics(units, occ, m, flags)
+
     # Unit mix
     groups: dict[str, list[Unit]] = defaultdict(list)
     for u in units:
@@ -532,6 +632,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             "Avg market rent": sum(mr) / len(mr) if mr else None,
             "Avg in-place rent (occupied)": sum(ip) / len(ip) if ip else None,
         })
+        if any(u.subsidized for u in units):
+            unit_mix[-1]["Subsidized units"] = sum(u.subsidized for u in us)
 
     # Lease expirations, next 12 months from as_of
     expirations = []
