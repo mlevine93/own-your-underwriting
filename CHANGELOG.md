@@ -12,6 +12,8 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Rent roll tie-out now checks unit count, occupied, vacant, market rent and in-place rent against every total the file prints: a recap block above the header and the total row. Counts must match exactly, money within $1. Two printed totals that disagree with each other get a warning.
 - Juniper Court test files for these shapes (`scripts/make_edge_samples.py`, `tests/fixtures/edge/`).
 - Subsidized and affordable units (Section 8, vouchers, HCV, HAP, LIHTC, AMI set-asides, project-based and similar) are flagged from a subsidy/program column, the status text, or HAP charge codes. Plain word rules, no AI. The Summary adds subsidized unit count and rents, plus in-place rent and loss-to-lease for market-rate units only, so program rents aren't read as market rents. HAP charges count as rent. A program label it doesn't recognize gets a warning instead of a guess. Alder Commons test files (`scripts/make_subsidy_samples.py`, `tests/fixtures/subsidy/`).
+- A report title sitting right on top of the header row ("Rent Roll") is no longer glued onto every column name. Before, on a one-row-per-charge rent roll this could hide the charge layout and read every unit as vacant with no rent, with no error. A blank row above the header is no longer read as a second header line.
+- Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
 ### One clean workbook
 - Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.
