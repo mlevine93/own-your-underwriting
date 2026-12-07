@@ -80,6 +80,7 @@ PRINTED_LABELS = {
     "rent": ("total rent", "total actual rent", "total in place rent", "total lease rent", "total scheduled rent",
              "total contract rent", "actual rent", "scheduled rent", "contract rent", "in place rent"),
 }
+NUMBER_LABELS = {"sqft": "sq ft", "market_rent": "market rent", "rent": "in-place rent"}
 TOTAL_WORDS = ("total", "summary", "average", "grand total", "subtotal")
 
 
@@ -182,6 +183,12 @@ def _combine_header_rows(top: list[Cell], bottom: list[Cell]) -> list[Cell] | No
     when the bottom row doesn't look like the second line of a header (it holds a number or
     a date, or has fewer than two labels), or the top row holds a number."""
     labels = [c for c in bottom if not c.is_empty]
+    top_labels = [i for i, c in enumerate(top) if not c.is_empty]
+    if not top_labels:
+        return None  # a blank row above the header is not the header's first line
+    first_bottom = next((i for i, c in enumerate(bottom) if not c.is_empty), 0)
+    if len(top_labels) == 1 and top_labels[0] <= first_bottom and len(labels) >= 3:
+        return None  # one cell at the far left over a full header row is a report title ("Rent Roll"), not a group label
     if len(labels) < 2 or any(not isinstance(c.value, str) or re.search(r":\s*[$\d]", c.text) for c in labels):
         return None
     if any(not c.is_empty and (not isinstance(c.value, str) or re.search(r"(:\s*[$\d]|\s\$?\d[\d,.]*%?$)", c.text.strip())) for c in top):
@@ -259,6 +266,11 @@ def _is_heading_row(row: list[Cell], cols: dict[str, int], unit_cell: Cell) -> b
         return False
     others = [_get(row, cols, f) for f in cols if f != "unit"]
     return all(c is None or c.is_empty for c in others)
+
+
+def _unreadable(cell: Cell) -> bool:
+    """Text with a digit in a number column ("1,2OO", "9S0"): the number can't be read and would silently drop out."""
+    return isinstance(cell.value, str) and bool(re.search(r"\d", cell.value))
 
 
 def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
@@ -419,6 +431,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
+    unreadable_refs: set[str] = set()
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -444,6 +457,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
                 after_future_row = True  # an applicant line under the unit: its charges aren't the unit's
                 continue
             code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if multi_charge and units and not in_future and not after_future_row and amt_cell is not None and _unreadable(amt_cell):
+                flags.append(Flag("error", "rent_roll", f"Unit {units[-1].unit}: charge amount '{amt_cell.text}' couldn't be read as a number; it's left out of every total, so check this cell.", amt_cell.ref))
             if multi_charge and units and not in_future and not after_future_row and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
@@ -463,7 +478,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             continue
         after_future_row = False
         if uid in seen:
-            flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Multi-line charge formats aren't supported in v1; check the file.", unit_cell.ref))
+            flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Only the first row is counted; check the file.", unit_cell.ref))
             continue
         seen[uid] = unit_cell.ref
 
@@ -471,6 +486,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             c = _get(row, cols, f)
             if c is None:
                 return None, ""
+            if _unreadable(c):
+                flags.append(Flag("error", "rent_roll", f"Unit {uid}: {NUMBER_LABELS.get(f, f)} '{c.text}' couldn't be read as a number; it's left out of every total, so check this cell.", c.ref))
+                unreadable_refs.add(c.ref)
             return c.number, c.ref
 
         sqft, sqft_ref = num("sqft")
@@ -524,14 +542,16 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             u.subsidy, u.subsidy_ref = f"Status: {raw_status}", st_cell.ref
         if multi_charge:
             code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if amt_cell is not None and _unreadable(amt_cell):
+                flags.append(Flag("error", "rent_roll", f"Unit {uid}: charge amount '{amt_cell.text}' couldn't be read as a number; it's left out of every total, so check this cell.", amt_cell.ref))
             if code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
                 _add_charge(u, code_cell, amt_cell)
 
         if multi_charge:
             continue  # rent and rent checks are finished after all charge rows are read
-        if "market_rent" in cols and mkt is None:
+        if "market_rent" in cols and mkt is None and mkt_ref not in unreadable_refs:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: market rent missing.", mkt_ref or unit_cell.ref))
-        if status == "occupied" and "rent" in cols and not rent:
+        if status == "occupied" and "rent" in cols and not rent and rent_ref not in unreadable_refs:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: occupied but in-place rent is blank or zero.", rent_ref or unit_cell.ref))
         if status == "occupied" and mkt and rent and u.subsidized and (rent > 2 * mkt or rent < 0.5 * mkt):
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: subsidized ({u.subsidy}); in-place rent {rent:,.0f} is far from market {mkt:,.0f}. The rent column may show only the resident's share; check the subsidy (HAP) portion.", rent_ref))

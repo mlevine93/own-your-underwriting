@@ -81,8 +81,7 @@ def subsidy_column() -> None:
     wb = Workbook()
     ws = wb.active
     ws.title = "Rent Roll"
-    ws.append([PROPERTY])
-    ws.append([])
+    ws.append([PROPERTY])  # title sits right on top of the header, no blank row
     ws.append(["Unit", "Floorplan", "Sq Ft", "Status", "Subsidy", "Market Rent", "Lease Rent", "Lease Start", "Lease End"])
     for i, u in enumerate(UNITS):
         program = u[6] or ("Market" if i % 2 else None)  # market-rate units say "Market" or leave it blank
@@ -106,8 +105,7 @@ def hap_charges() -> None:
     ws = wb.active
     ws.title = "Rent Roll"
     ws.append([PROPERTY])
-    ws.append(["Rent Roll with Lease Charges"])
-    ws.append([])
+    ws.append(["Rent Roll with Lease Charges"])  # title sits right on top of the header, no blank row
     ws.append(["Unit", "Unit Type", "Sq Ft", "Resident", "Market Rent", "Charge Code", "Amount", "Lease From", "Lease To"])
     for i, u in enumerate(UNITS):
         if u[4] == "vacant":

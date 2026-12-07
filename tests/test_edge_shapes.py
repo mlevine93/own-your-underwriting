@@ -372,3 +372,56 @@ def test_recap_market_rent_without_a_market_column_is_not_compared():
         ["102", "Occupied", 1500, 700],
     ])
     assert not [f for f in parse_rent_roll(g, as_of=AS_OF).result.flags if f.severity == "error"]
+
+
+def test_title_row_right_on_top_of_a_charge_row_header_is_not_merged_in():
+    # Before the fix, "Rent Roll with Lease Charges" was glued onto every header, so every column held
+    # the word "Rent", the charge format was missed, and both units silently read as vacant with no rent.
+    rr = parse_rent_roll(_grid([
+        ["Rent Roll with Lease Charges"],
+        ["Unit", "Resident", "Market Rent", "Charge Code", "Amount"],
+        ["1", "Resident A", 1000, "rent", 950],
+        [None, None, None, "pet", 25],
+        ["2", "VACANT", 1000, None, None],
+    ]))
+    assert rr.columns == {"unit": "Unit", "tenant": "Resident", "market_rent": "Market Rent", "charge_code": "Charge Code", "charge_amount": "Amount"}
+    assert [(u.status, u.rent) for u in rr.units] == [("occupied", 950), ("vacant", None)]
+    assert rr.units[0].other_charges == 25
+    assert not any("two rows" in f.message for f in rr.result.flags)
+
+
+def test_blank_row_above_header_is_not_a_second_header_line():
+    rr = parse_rent_roll(_grid([
+        ["Juniper Court (synthetic)"],
+        [None],
+        ["Unit", "Status", "Market Rent", "Rent"],
+        ["1", "Occupied", 1000, 950],
+        ["2", "Vacant", 1000, None],
+    ]))
+    assert not any("two rows" in f.message for f in rr.result.flags)
+    assert rr.result.metric("In-place rent, occupied units (monthly)") == 950
+
+
+def test_unreadable_numbers_on_the_rent_roll_are_errors_not_blanks():
+    rr = parse_rent_roll(_grid([
+        ["Unit", "Sq Ft", "Status", "Market Rent", "Rent"],
+        ["1", "7S0", "Occupied", "1,2OO", 950],
+        ["2", 700, "Occupied", 1000, "9S0"],
+        ["3", 700, "Vacant", 1000, None],
+    ]))
+    errs = {f.ref: f.message for f in rr.result.flags if f.severity == "error"}
+    assert set(errs) == {"Test!B2", "Test!D2", "Test!E3"}
+    assert "sq ft '7S0'" in errs["Test!B2"] and "market rent '1,2OO'" in errs["Test!D2"] and "in-place rent '9S0'" in errs["Test!E3"]
+    # One clear message per bad cell, not a second "missing" or "blank" warning on top.
+    assert not any(f.severity == "warning" and f.ref in errs for f in rr.result.flags)
+
+
+def test_unreadable_charge_amount_is_an_error():
+    rr = parse_rent_roll(_grid([
+        ["Unit", "Resident", "Market Rent", "Charge Code", "Amount"],
+        ["1", "Resident A", 1000, "rent", "95O"],
+        [None, None, None, "pet", "2S"],
+        ["2", "Resident B", 1000, "rent", 975],
+    ]))
+    errs = [f.ref for f in rr.result.flags if f.severity == "error" and "charge amount" in f.message]
+    assert errs == ["Test!E2", "Test!E3"]
