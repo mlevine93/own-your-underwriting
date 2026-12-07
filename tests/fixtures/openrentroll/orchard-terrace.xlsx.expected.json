@@ -1,0 +1,128 @@
+{
+  "fixture": "orchard-terrace.xlsx",
+  "sheet_name": "Rent Roll",
+  "printed_totals": {
+    "unit_count": 3,
+    "occupied": 2,
+    "vacant": 1,
+    "market_rent": 4275,
+    "in_place_rent": 2750
+  },
+  "units": [
+    {
+      "unit_number": "12",
+      "floorplan": "L1",
+      "beds": 1,
+      "baths": 1,
+      "sqft": 680,
+      "status": "occupied",
+      "market_rent": 1350,
+      "in_place_rent": 1350,
+      "lease_start": "2025-01-05",
+      "lease_end": "2026-01-04",
+      "move_in": "2025-01-05",
+      "is_month_to_month": false,
+      "is_subsidized": true,
+      "source_row": 8
+    },
+    {
+      "unit_number": "14",
+      "floorplan": "L1",
+      "beds": 1,
+      "baths": 1,
+      "sqft": 690,
+      "status": "vacant",
+      "market_rent": 1375,
+      "in_place_rent": 0,
+      "lease_start": null,
+      "lease_end": null,
+      "move_in": null,
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 9
+    },
+    {
+      "unit_number": "18",
+      "floorplan": "L2",
+      "beds": 2,
+      "baths": 1,
+      "sqft": 840,
+      "status": "occupied",
+      "market_rent": 1550,
+      "in_place_rent": 1400,
+      "lease_start": "2025-06-01",
+      "lease_end": "2026-05-31",
+      "move_in": "2025-06-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 10
+    }
+  ],
+  "unit_charges": [
+    {
+      "charge_code": "CONTRACT_RENT",
+      "description": "Contract Rent",
+      "amount": 1350,
+      "is_rent": true,
+      "unit_number": "12",
+      "source_row": 8
+    },
+    {
+      "charge_code": "HAP",
+      "description": "HAP",
+      "amount": 800,
+      "is_rent": false,
+      "unit_number": "12",
+      "source_row": 8
+    },
+    {
+      "charge_code": "CONTRACT_RENT",
+      "description": "Contract Rent",
+      "amount": 1400,
+      "is_rent": true,
+      "unit_number": "18",
+      "source_row": 10
+    }
+  ],
+  "future_leases": [],
+  "summary": {
+    "unit_count": 3,
+    "occupied": 2,
+    "vacant": 1,
+    "model": 0,
+    "down": 0,
+    "employee": 0,
+    "physical_occupancy": 0.6667,
+    "loss_to_lease": 150,
+    "loss_to_lease_market": 2900,
+    "loss_to_lease_in_place": 2750,
+    "total_market_rent": 4275,
+    "total_in_place_rent": 2750,
+    "floorplan_mix": [
+      {
+        "floorplan": "L1",
+        "count": 2,
+        "avg_sqft": 685,
+        "avg_market_rent": 1362.5,
+        "avg_in_place_rent": 675
+      },
+      {
+        "floorplan": "L2",
+        "count": 1,
+        "avg_sqft": 840,
+        "avg_market_rent": 1550,
+        "avg_in_place_rent": 1400
+      }
+    ],
+    "lease_expirations": [
+      {
+        "month": "2026-01",
+        "count": 1
+      },
+      {
+        "month": "2026-05",
+        "count": 1
+      }
+    ]
+  }
+}

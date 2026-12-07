@@ -1,0 +1,251 @@
+{
+  "fixture": "yardi-classic.xlsx",
+  "sheet_name": "Rent Roll",
+  "printed_totals": {
+    "unit_count": 8,
+    "occupied": 6,
+    "vacant": 2,
+    "market_rent": 12950,
+    "in_place_rent": 9600
+  },
+  "units": [
+    {
+      "unit_number": "101",
+      "floorplan": "A1",
+      "beds": null,
+      "baths": null,
+      "sqft": 650,
+      "status": "occupied",
+      "market_rent": 1450,
+      "in_place_rent": 1395,
+      "lease_start": "2025-03-01",
+      "lease_end": "2026-02-28",
+      "move_in": "2025-03-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 8
+    },
+    {
+      "unit_number": "102",
+      "floorplan": "A1",
+      "beds": null,
+      "baths": null,
+      "sqft": 650,
+      "status": "occupied",
+      "market_rent": 1450,
+      "in_place_rent": 1450,
+      "lease_start": "2024-11-15",
+      "lease_end": "2026-11-14",
+      "move_in": "2024-11-15",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 9
+    },
+    {
+      "unit_number": "103",
+      "floorplan": "A1",
+      "beds": null,
+      "baths": null,
+      "sqft": 680,
+      "status": "vacant",
+      "market_rent": 1495,
+      "in_place_rent": 0,
+      "lease_start": null,
+      "lease_end": null,
+      "move_in": null,
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 10
+    },
+    {
+      "unit_number": "201",
+      "floorplan": "B1",
+      "beds": null,
+      "baths": null,
+      "sqft": 810,
+      "status": "occupied",
+      "market_rent": 1650,
+      "in_place_rent": 1600,
+      "lease_start": "2025-01-01",
+      "lease_end": "2026-06-30",
+      "move_in": "2025-01-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 11
+    },
+    {
+      "unit_number": "202",
+      "floorplan": "B1",
+      "beds": null,
+      "baths": null,
+      "sqft": 820,
+      "status": "occupied",
+      "market_rent": 1650,
+      "in_place_rent": 1550,
+      "lease_start": "2025-07-01",
+      "lease_end": "2026-06-30",
+      "move_in": "2025-07-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 12
+    },
+    {
+      "unit_number": "203",
+      "floorplan": "B1",
+      "beds": null,
+      "baths": null,
+      "sqft": 800,
+      "status": "vacant",
+      "market_rent": 1625,
+      "in_place_rent": 0,
+      "lease_start": null,
+      "lease_end": null,
+      "move_in": null,
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 13
+    },
+    {
+      "unit_number": "301",
+      "floorplan": "C2",
+      "beds": null,
+      "baths": null,
+      "sqft": 1040,
+      "status": "occupied",
+      "market_rent": 1890,
+      "in_place_rent": 1890,
+      "lease_start": "2024-08-01",
+      "lease_end": "2026-07-31",
+      "move_in": "2024-08-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 14
+    },
+    {
+      "unit_number": "302",
+      "floorplan": "C2",
+      "beds": null,
+      "baths": null,
+      "sqft": 1050,
+      "status": "occupied",
+      "market_rent": 1740,
+      "in_place_rent": 1715,
+      "lease_start": "2025-09-01",
+      "lease_end": "2026-08-31",
+      "move_in": "2025-09-01",
+      "is_month_to_month": false,
+      "is_subsidized": false,
+      "source_row": 15
+    }
+  ],
+  "unit_charges": [
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1395,
+      "is_rent": true,
+      "unit_number": "101",
+      "source_row": 8
+    },
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1450,
+      "is_rent": true,
+      "unit_number": "102",
+      "source_row": 9
+    },
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1600,
+      "is_rent": true,
+      "unit_number": "201",
+      "source_row": 11
+    },
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1550,
+      "is_rent": true,
+      "unit_number": "202",
+      "source_row": 12
+    },
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1890,
+      "is_rent": true,
+      "unit_number": "301",
+      "source_row": 14
+    },
+    {
+      "charge_code": "ACTUAL_RENT",
+      "description": "Actual Rent",
+      "amount": 1715,
+      "is_rent": true,
+      "unit_number": "302",
+      "source_row": 15
+    }
+  ],
+  "future_leases": [],
+  "summary": {
+    "unit_count": 8,
+    "occupied": 6,
+    "vacant": 2,
+    "model": 0,
+    "down": 0,
+    "employee": 0,
+    "physical_occupancy": 0.75,
+    "loss_to_lease": 230,
+    "loss_to_lease_market": 9830,
+    "loss_to_lease_in_place": 9600,
+    "total_market_rent": 12950,
+    "total_in_place_rent": 9600,
+    "floorplan_mix": [
+      {
+        "floorplan": "A1",
+        "count": 3,
+        "avg_sqft": 660,
+        "avg_market_rent": 1465,
+        "avg_in_place_rent": 948.33
+      },
+      {
+        "floorplan": "B1",
+        "count": 3,
+        "avg_sqft": 810,
+        "avg_market_rent": 1641.67,
+        "avg_in_place_rent": 1050
+      },
+      {
+        "floorplan": "C2",
+        "count": 2,
+        "avg_sqft": 1045,
+        "avg_market_rent": 1815,
+        "avg_in_place_rent": 1802.5
+      }
+    ],
+    "lease_expirations": [
+      {
+        "month": "2026-02",
+        "count": 1
+      },
+      {
+        "month": "2026-06",
+        "count": 2
+      },
+      {
+        "month": "2026-07",
+        "count": 1
+      },
+      {
+        "month": "2026-08",
+        "count": 1
+      },
+      {
+        "month": "2026-11",
+        "count": 1
+      }
+    ]
+  }
+}

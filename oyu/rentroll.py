@@ -37,6 +37,7 @@ FIELD_ORDER = ["unit", "market_rent", "rent", "floorplan", "sqft", "status", "te
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 FUTURE_WORDS = ("future", "applicant", "pending move in")
+MTM_WORDS = ("mtm", "month to month", "m t m")
 
 OCCUPIED_WORDS = ("occupied", "occ", "current", "notice", "ntv", "eviction", "leased", "o")
 VACANT_WORDS = ("vacant", "vac", "v", "unrented", "available")
@@ -62,6 +63,7 @@ class Unit:
     lease_end: date | None
     row_ref: str
     refs: dict[str, str] = field(default_factory=dict)  # field -> cell ref
+    month_to_month: bool = False  # lease end cell says MTM / month-to-month
     charges: list[tuple[str, float, str]] = field(default_factory=list)  # (code, amount, cell ref), multi-line formats
 
     @property
@@ -224,6 +226,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     seen: dict[str, str] = {}
     file_totals: dict[str, tuple[float, str]] = {}
     in_future = False
+    after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
@@ -231,14 +234,23 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if texts and _norm(texts[0]).startswith("summary"):
             flags.append(Flag("info", "rent_roll", "Stopped reading units at the file's summary block.", next(c.ref for c in row if isinstance(c.value, str))))
             break
-        if any(t.startswith(TOTAL_WORDS) for t in texts):
+        # Subtotal rows named after a floorplan or building ("Oak Subtotal", "Building A Total").
+        subtotal = any(_norm(t).endswith("subtotal") for t in texts) or bool(
+            unit_cell is not None and isinstance(unit_cell.value, str) and _norm(unit_cell.text).endswith(" total")
+            and not _norm(unit_cell.text).startswith(("total", "grand total"))
+        )
+        if any(t.startswith(TOTAL_WORDS) for t in texts) or subtotal:
             mr = _get(row, cols, "market_rent")
-            if mr is not None and mr.number is not None:
+            if mr is not None and mr.number is not None and not subtotal:
                 file_totals["market_rent"] = (mr.number, mr.ref)
             continue
         if unit_cell is None or unit_cell.is_empty:
+            st = _get(row, cols, "status")
+            if st is not None and any(w in _norm(st.text) for w in FUTURE_WORDS) and _status(st.text) == "unknown":
+                after_future_row = True  # an applicant line under the unit: its charges aren't the unit's
+                continue
             code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
-            if multi_charge and units and not in_future and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
+            if multi_charge and units and not in_future and not after_future_row and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
         uid = unit_cell.text
@@ -249,6 +261,13 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if in_future:
             skipped_future += 1
             continue
+        row_status = _get(row, cols, "status")
+        if row_status is not None and any(w in _norm(row_status.text) for w in FUTURE_WORDS) and _status(row_status.text) == "unknown":
+            skipped_future += 1
+            after_future_row = True
+            flags.append(Flag("info", "rent_roll", f"Unit {uid}: '{row_status.text}' row is a future resident or applicant, not counted as a unit.", row_status.ref))
+            continue
+        after_future_row = False
         if uid in seen:
             flags.append(Flag("error", "rent_roll", f"Unit {uid} appears more than once (also at {seen[uid]}). Multi-line charge formats aren't supported in v1; check the file.", unit_cell.ref))
             continue
@@ -297,6 +316,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             lease_end=lease_end,
             row_ref=unit_cell.ref,
             refs={"market_rent": mkt_ref, "rent": rent_ref, "sqft": sqft_ref},
+            month_to_month=bool(le_cell and lease_end is None and _norm(le_cell.text) in MTM_WORDS),
         )
         units.append(u)
         if multi_charge:
@@ -409,7 +429,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         mtm = 0
         no_date = 0
         for u in occ:
-            if u.lease_end is None:
+            if u.month_to_month:
+                mtm += 1
+            elif u.lease_end is None:
                 no_date += 1
             elif u.lease_end < as_of:
                 mtm += 1
