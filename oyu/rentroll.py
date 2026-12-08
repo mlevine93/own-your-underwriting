@@ -382,34 +382,6 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
     return with_header or first or []
 
 
-def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags: list[Flag]) -> None:
-    """Subsidized and market-rate units side by side, so program rents are never read as market rents.
-    Adds nothing when no unit is subsidized."""
-    sub = [u for u in units if u.subsidized]
-    if not sub:
-        return
-    where = sorted({u.subsidy.split(":")[0] for u in sub})
-    m.append(Metric("Subsidized / affordable units", len(sub), f"Units marked by a subsidy word ({', '.join(where)}): {', '.join(u.unit for u in sub)}"))
-    sub_mkt = [u for u in sub if u.market_rent is not None]
-    if sub_mkt:
-        m.append(Metric("Market rent, subsidized units (monthly)", sum(u.market_rent for u in sub_mkt), f"Sum of market rent over {len(sub_mkt)} subsidized units"))
-    sub_paid = [u for u in occ if u.subsidized and u.rent]
-    if sub_paid:
-        m.append(Metric("In-place rent, subsidized units (monthly)", sum(u.rent for u in sub_paid), f"Sum of in-place rent over {len(sub_paid)} occupied subsidized units"))
-    mr_paid = [u for u in occ if not u.subsidized and u.rent]
-    if mr_paid:
-        m.append(Metric("In-place rent, market-rate units (monthly)", sum(u.rent for u in mr_paid), f"Sum of in-place rent over {len(mr_paid)} occupied units with no subsidy marked"))
-        both = [u for u in mr_paid if u.market_rent]
-        if both:
-            ltl = sum(u.market_rent - u.rent for u in both)
-            mk = sum(u.market_rent for u in both)
-            m.append(Metric("Loss-to-lease, market-rate units only (monthly)", ltl, f"Market minus in-place rent over {len(both)} occupied units with no subsidy marked"))
-            m.append(Metric("Loss-to-lease %, market-rate units only", ltl / mk if mk else None, "Market-rate loss-to-lease / market rent of those same units"))
-    flags.append(Flag("warning", "rent_roll", f"{len(sub)} subsidized or affordable unit(s): {', '.join(f'{u.unit} ({u.subsidy})' for u in sub)}. "
-                      "Their rents are set by a program, not the market, and the loss-to-lease above includes them; see the market-rate-only figures. "
-                      "Confirm the program, its rent limits and when restrictions end.", sub[0].subsidy_ref))
-
-
 _AS_OF = re.compile(r"\bas\s+of\b(?:\s+date)?\s*[:=]?\s*(.*)$", re.I)
 # A title like "Rent Roll - November 30, 2026" or "Rent Roll for 11/30/2026".
 _TITLE_DATE = re.compile(r"rent\s*roll\b.*?(\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\s*$", re.I)
@@ -455,6 +427,34 @@ def find_as_of(grid: Grid, h_idx: int) -> tuple[date, str] | None:
                 if isinstance(nxt.value, str) and (d := _read_as_of_text(nxt.value)) is not None:
                     return d, nxt.ref
     return None
+
+
+def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags: list[Flag]) -> None:
+    """Subsidized and market-rate units side by side, so program rents are never read as market rents.
+    Adds nothing when no unit is subsidized."""
+    sub = [u for u in units if u.subsidized]
+    if not sub:
+        return
+    where = sorted({u.subsidy.split(":")[0] for u in sub})
+    m.append(Metric("Subsidized / affordable units", len(sub), f"Units marked by a subsidy word ({', '.join(where)}): {', '.join(u.unit for u in sub)}"))
+    sub_mkt = [u for u in sub if u.market_rent is not None]
+    if sub_mkt:
+        m.append(Metric("Market rent, subsidized units (monthly)", sum(u.market_rent for u in sub_mkt), f"Sum of market rent over {len(sub_mkt)} subsidized units"))
+    sub_paid = [u for u in occ if u.subsidized and u.rent]
+    if sub_paid:
+        m.append(Metric("In-place rent, subsidized units (monthly)", sum(u.rent for u in sub_paid), f"Sum of in-place rent over {len(sub_paid)} occupied subsidized units"))
+    mr_paid = [u for u in occ if not u.subsidized and u.rent]
+    if mr_paid:
+        m.append(Metric("In-place rent, market-rate units (monthly)", sum(u.rent for u in mr_paid), f"Sum of in-place rent over {len(mr_paid)} occupied units with no subsidy marked"))
+        both = [u for u in mr_paid if u.market_rent]
+        if both:
+            ltl = sum(u.market_rent - u.rent for u in both)
+            mk = sum(u.market_rent for u in both)
+            m.append(Metric("Loss-to-lease, market-rate units only (monthly)", ltl, f"Market minus in-place rent over {len(both)} occupied units with no subsidy marked"))
+            m.append(Metric("Loss-to-lease %, market-rate units only", ltl / mk if mk else None, "Market-rate loss-to-lease / market rent of those same units"))
+    flags.append(Flag("warning", "rent_roll", f"{len(sub)} subsidized or affordable unit(s): {', '.join(f'{u.unit} ({u.subsidy})' for u in sub)}. "
+                      "Their rents are set by a program, not the market, and the loss-to-lease above includes them; see the market-rate-only figures. "
+                      "Confirm the program, its rent limits and when restrictions end.", sub[0].subsidy_ref))
 
 
 def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
