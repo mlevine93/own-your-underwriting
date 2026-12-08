@@ -81,12 +81,30 @@ def parse_date(raw: Any) -> date | None:
     if not isinstance(raw, str):
         return None
     s = raw.strip()
-    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%d-%b-%Y", "%b %d, %Y"):
+    for fmt in (
+        "%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%d-%b-%Y", "%b %d, %Y",
+        # Date-times some exports write as text (the time is dropped)
+        "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y %I:%M %p",
+    ):
         try:
             return datetime.strptime(s, fmt).date()
         except ValueError:
             continue
     return None
+
+
+# Excel stores dates as day counts from 1899-12-30. Only 1970-01-01 to 2099-12-31 is accepted.
+_EXCEL_EPOCH = date(1899, 12, 30)
+EXCEL_SERIAL_RANGE = (25569, 73050)
+
+
+def excel_serial_date(value: Any) -> date | None:
+    """Turn an Excel date number like 46477 into a date. Only use this on a column whose header says it holds dates."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not float(value).is_integer():
+        return None
+    if not EXCEL_SERIAL_RANGE[0] <= value <= EXCEL_SERIAL_RANGE[1]:
+        return None
+    return date.fromordinal(_EXCEL_EPOCH.toordinal() + int(value))
 
 
 def _normalize(raw: Any) -> Any:
