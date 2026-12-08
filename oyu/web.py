@@ -47,7 +47,7 @@ and a Sources tab that traces every number to its cell.</p>
 <form id="f" action="/process" method="post" enctype="multipart/form-data">
 <label>Rent roll <small>.xlsx or .csv</small><input type="file" name="rent_roll" accept=".xlsx,.csv"></label>
 <label>T-12 <small>.xlsx or .csv, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv"></label>
-<label>Rent roll as-of date <small>optional, for lease expirations</small><input type="date" name="as_of"></label>
+<label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 {extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
@@ -210,6 +210,8 @@ def review_payload(report: Report) -> dict:
         if m.name in wanted and m.value is not None:
             pct = "occupancy" in m.name.lower()
             summary.append({"name": m.name, "value": m.value, "text": f"{m.value:.1%}" if pct else f"{m.value:,.0f}"})
+    if report.rent_roll and report.rent_roll.as_of:
+        summary.insert(0, {"name": "Rent roll as of", "value": None, "text": report.rent_roll.as_of.isoformat()})
     summary.append({"name": "Flags", "value": None, "text": f"{len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings"})
     flagged = {f.ref for f in report.flags if f.severity in ("error", "warning") and f.ref}
     lines = []

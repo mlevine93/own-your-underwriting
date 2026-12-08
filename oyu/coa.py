@@ -51,7 +51,8 @@ INCOME_RULES: list[tuple[str, list[str]]] = [
     ("bad_debt", ["bad debt", "write off", "writeoff", "collection loss", "uncollect", "delinquen"]),
     ("non_revenue_units", ["model unit", "employee unit", "down unit", "admin unit", "non revenue", "courtesy"]),
     ("gpr", [
-        "gross potential", "potential rent", "gpr", "market rent", "scheduled rent", "rental income",
+        "gross potential", "potential rent", "gpr", "market rent", "scheduled rent", "rental income", "rental revenue",
+        "tenant rent", "housing assistance", "hap income", "hap rent", "hap payment", "section 8 rent",
         "rent income", "apartment rent", "residential rent", "base rent", "gross rent", "rents",
     ]),
     ("other_income", [
@@ -62,18 +63,20 @@ INCOME_RULES: list[tuple[str, list[str]]] = [
 ]
 
 EXPENSE_RULES: list[tuple[str, list[str]]] = [
-    ("management_fee", ["management fee", "mgmt fee", "property management", "management"]),
+    # Payroll first, so "Property Management Salaries" is payroll and not the management fee.
     ("payroll", [
         "payroll", "salar", "wage", "benefit", "bonus", "employee", "personnel", "401k",
         "workers comp", "staff", "health ins", "manager",
     ]),
+    ("management_fee", ["management fee", "mgmt fee", "property management", "management"]),
     ("taxes", ["real estate tax", "property tax", "re tax", "taxes", "tax"]),
     ("insurance", ["insurance"]),
     ("turnover", ["turnover", "turn", "make ready", "carpet clean", "painting", "paint", "unit prep", "cleaning"]),
-    ("repairs", ["repair", "maintenance", "r m", "plumbing", "hvac", "appliance", "keys", "locks"]),
+    ("repairs", ["repair", "maintenance", "r m", "plumbing", "hvac", "appliance", "keys", "locks", "water heater", "replace"]),
     ("contract_services", [
-        "landscap", "pest", "contract", "snow", "pool", "security", "elevator", "janitorial",
-        "fire", "alarm", "grounds",
+        "landscap", "pest", "contract", "snow", "pool", "security service", "security patrol", "security guard",
+        "security system", "security monitor", "courtesy patrol", "patrol", "elevator", "janitorial",
+        "fire", "alarm", "grounds", "common area",
     ]),
     ("utilities", ["electric", "gas", "water", "sewer", "trash", "refuse", "garbage", "utilit", "power", "energy"]),
     ("marketing", ["marketing", "advertis", "promotion", "leasing commission", "locator", "resident event", "resident relations", "ils"]),
@@ -81,8 +84,19 @@ EXPENSE_RULES: list[tuple[str, list[str]]] = [
         "admin", "office", "legal", "accounting", "audit", "professional", "telephone", "phone",
         "software", "bank", "dues", "subscription", "license", "postage", "g a", "general",
         "travel", "training", "computer", "permit", "credit check", "screening", "supplies",
+        "sales tax", "franchise tax", "use tax", "excise tax", "vehicle", "mileage",
     ]),
 ]
+
+# A rule's keyword can be a false friend: "tax" in "Sales Tax", "gas" in "Vehicle Gas". When a label
+# also holds one of these words, that rule is skipped and the next one is tried.
+EXCLUDE: dict[str, list[str]] = {
+    "taxes": ["sales tax", "franchise tax", "use tax", "excise tax"],
+    "utilities": ["vehicle", "mileage", "gasoline"],
+    "turnover": ["common area", "janitorial"],
+}
+# Words that look like a below-NOI keyword but aren't: "Reserved Parking" is income, not a reserve.
+NOT_BELOW_LINE = re.compile(r"\breserved\b")
 
 
 def normalize_label(label: str) -> str:
@@ -105,16 +119,20 @@ def _hits(label: str, patterns: list[str]) -> bool:
 
 def _first(label: str, rules: list[tuple[str, list[str]]]) -> str | None:
     for key, patterns in rules:
-        if _hits(label, patterns):
+        if _hits(label, patterns) and not _hits(label, EXCLUDE.get(key, [])):
             return key
     return None
+
+
+def _below(label: str, patterns: list[str]) -> bool:
+    return _hits(NOT_BELOW_LINE.sub(" ", label), patterns)
 
 
 def classify(label: str, section: str | None) -> tuple[str | None, str]:
     """Return (category key or None, reason). section is 'income', 'expense', 'below_line' or None."""
     n = normalize_label(label)
-    if _hits(n, BELOW_LINE) or section == "below_line":
-        return "below_line", "below-NOI keyword" if _hits(n, BELOW_LINE) else "in a below-NOI section"
+    if _below(n, BELOW_LINE) or section == "below_line":
+        return "below_line", "below-NOI keyword" if _below(n, BELOW_LINE) else "in a below-NOI section"
     if section == "income":
         key = _first(n, INCOME_RULES)
         return (key, "income rule") if key else ("unmapped_income", "no income rule matched")
@@ -168,8 +186,8 @@ class Mapping:
         a = account.strip()
         if a and a in self.accounts:
             return self.accounts[a], f"your mapping ({self.source}): account {a}"
-        if _hits(n, self.below_line) or section == "below_line":
-            return "below_line", "below-NOI keyword" if _hits(n, self.below_line) else "in a below-NOI section"
+        if _below(n, self.below_line) or section == "below_line":
+            return "below_line", "below-NOI keyword" if _below(n, self.below_line) else "in a below-NOI section"
         if section == "income":
             key = _first(n, self.income_rules)
             return (key, "income rule") if key else ("unmapped_income", "no income rule matched")
