@@ -138,7 +138,7 @@ def test_sample_rent_roll_as_of_date_is_read_from_the_file():
     assert rr.expirations[0] == {"Period": "Expired / month-to-month", "Leases": EXPECTED["rent_roll"]["expired_mtm"]}
     assert rr.expirations[1]["Period"] == "2026-11"
     ws = load_workbook(io.BytesIO(to_workbook(report)))["Summary"]
-    assert "2026-11-30" in ws["A4"].value
+    assert ws["A6"].value == "Rent roll as of" and ws["B6"].value.date().isoformat() == "2026-11-30"
     assert review_payload(report)["summary"][0] == {"name": "Rent roll as of", "value": None, "text": "2026-11-30"}
 
 

@@ -51,15 +51,18 @@ Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: 
 
 | Tab | What's in it |
 | --- | --- |
-| Summary | Units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers; subsidized/affordable units and market-rate-only rents when the rent roll has them |
-| Unit Mix | Units, occupancy, size and rents by floorplan |
+| Summary | Property name, rent roll as-of date and T-12 period up top; units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers; subsidized/affordable units and market-rate-only rents when the rent roll has them |
+| Unit Mix | Units, occupancy, size and rents by floorplan, with a total row |
 | Rent Roll (clean) | Every unit in one standard layout, with its source row (and each lease charge, for charge-row rent rolls) |
-| Lease Expirations | Occupied leases expiring by month, plus month-to-month |
-| T-12 by Category | The T-12 rolled up to one standard chart of accounts |
+| Lease Expirations | Occupied leases expiring by month from the as-of date, plus month-to-month |
+| Operating Statement | The T-12 by month on one standard chart of accounts: income, expenses, NOI, T-12, T-3 annualized, per unit, % of income, and a tie-out to the file's own totals |
 | T-12 (mapped) | Every line item, the category it went to, and why |
 | Reconciliation | Rent roll vs T-12: GPR vs market rent, vacancy loss vs vacant units, non-revenue units |
 | Flags | Everything a human should look at before trusting the numbers |
 | Sources | How every summary number was computed and from which cells |
+| Model Link | The key numbers in fixed rows with Excel names (`oyu_t12_noi` ...) so your own model can point at them ([docs/TEMPLATES.md](docs/TEMPLATES.md)) |
+
+It's a live model, not pasted values. Every total, subtotal, average, NOI, T-3 annualization, occupancy figure, lease expiration count and tie-out is an Excel formula that points back at the two data tabs (Rent Roll (clean) and T-12 (mapped)). Move a line to another category, fix a rent, or change the as-of date, and the whole workbook updates. Blue = from your files, black = formula, green = link to another tab.
 
 ## The accuracy rules
 

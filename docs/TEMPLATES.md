@@ -1,0 +1,76 @@
+# Getting the numbers into your own model
+
+Most acquisitions teams have their own underwriting model. The goal is that our numbers land in it without
+retyping, and without us touching anything else in that file.
+
+## Today: the Model Link tab
+
+Every workbook we produce ends with a **Model Link** tab. It lists the key outputs, one per row:
+
+| Key | What it is | Value | Name to use in your model |
+| --- | --- | --- | --- |
+| `units` | Total units | 48 | `oyu_units` |
+| `t12_noi` | NOI, T-12 | 487,916 | `oyu_t12_noi` |
+| ... | | | |
+
+Three things make it safe to build on:
+
+- **Fixed rows.** The same key is on the same row on every deal, whatever the rent roll or T-12 looked like.
+  A key with nothing behind it (no T-12 uploaded, no subsidized units) is left blank, never 0 and never a guess.
+- **Excel names.** Each value cell has a workbook name, `oyu_` plus the key (`oyu_t12_noi`, `oyu_t3a_noi`,
+  `oyu_physical_occupancy`, `oyu_t12_payroll` ...).
+- **Live.** The values are formulas back to the Summary and Operating Statement, so a re-mapped line flows through.
+
+Two ways to use it:
+
+1. **Data-drop tab (recommended).** Add a tab to your template (call it `OYU Drop`) with the same rows. Each
+   deal: copy column C of Model Link, Paste Special > Values into the same column of `OYU Drop`. Point your
+   model's input cells at `OYU Drop`. Because the rows never move, the paste lands right every time, and your
+   model has no links to another file.
+2. **Live link.** With both files open, type `=underwriting.xlsx!oyu_t12_noi` in your model. Excel keeps the
+   link and updates it when our file changes. Good for a quick look; external links are easy to break when files
+   move, so most teams prefer option 1.
+
+The full key list is the first column of the Model Link tab. Keys only get added at the end, never renamed or
+moved, so a template built today keeps working.
+
+## Next: `oyu fill` (designed, not built yet)
+
+Write our numbers straight into a copy of your template.
+
+```
+oyu --rent-roll rr.xlsx --t12 t12.xlsx --fill my-model.xlsx --fill-map my-map.csv --out deal-model.xlsx
+```
+
+The map is a small CSV you write once per template:
+
+```
+sheet,cell,key
+Inputs,D6,property_name
+Inputs,D7,rent_roll_as_of
+Inputs,D12,units
+Inputs,D20,t12_noi
+Inputs,D21,t3a_noi
+```
+
+A template that already has names matching ours (`oyu_t12_noi` pointing at an input cell) needs no map at all.
+
+How it will work, and why this way:
+
+- **Only the mapped cells change.** The writer opens the template's file parts and edits just those cells in the
+  sheet XML; every other part of the file (charts, pivot tables, macros, data validation, formatting, other
+  sheets) is copied byte for byte. Rewriting the whole file with a spreadsheet library would quietly drop some of
+  those, which is not acceptable in someone's model.
+- **Never overwrite a formula.** If a mapped cell holds a formula in the template, it is skipped and flagged
+  (unless `--overwrite-formulas` is given). Inputs get values; your model's logic stays yours.
+- **Never the original.** Output always goes to a new file (`--out`). The template is read, never written.
+- **Flags travel with it.** A map row whose key is blank for this deal is left empty and listed, and the error
+  and warning counts are written to the output's file properties so a reviewer sees them.
+- **Excel recalculates on open** (the file is marked for a full recalculation), so every formula in the
+  template picks up the new inputs.
+- **Tests** will use a synthetic template made by a script (charts, a pivot table, data validation, a macro-free
+  and an `.xlsm` version), fill it, and check that the mapped cells hold the right numbers and every other file
+  part is unchanged.
+
+Later: monthly T-12 keys by category (`t12_m01_payroll` ... `t12_m12_payroll`) for templates that take the
+statement by month, and a "save this map" button on the web app.

@@ -20,7 +20,8 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `oyu/coa.py` chart of accounts, keyword rules, and `Mapping` / `load_mapping()` for user mapping CSVs (`type,match,category`)
 - `oyu/t12.py` T-12 parsing, sections, subtotals, tie-outs, T-3 annualized
 - `oyu/reconcile.py` rent roll vs T-12 checks (tolerances at the top); gaps are warnings, never auto-fixes
-- `oyu/pipeline.py` `process()` + `to_workbook()`
+- `oyu/pipeline.py` `process()`; `to_workbook()` is re-exported from `oyu/workbook.py`, the live Excel model (formulas back to the two data tabs, each with a stored result; Model Link tab). `oyu/header.py` reads the property name from title rows
+- `tests/test_workbook.py` recalculates the workbook in LibreOffice (`soffice`) and checks every formula matches; CI installs LibreOffice on 3.12 and sets `OYU_REQUIRE_LIBREOFFICE=1`
 - `oyu/cli.py` `oyu` command (`--mapping`, `--export-mapping`); `oyu/web.py` FastAPI app: `/` page with a review step, `/api/review` (JSON), `/process` (xlsx), `/api/mapping` (CSV). Stateless: the browser re-sends files each step
 - `oyu/hosted/` the hosted version (v0.3): `app.py` (FastAPI: sign-up, email log-in links, limits, account page), `db.py` (all storage; never files, names or dollars), `billing.py` (Stripe, test mode only), `config.py` (env settings, plan limits, refuses live Stripe keys), `admin.py` (`oyu-admin`). See docs/HOSTED.md
 - `scripts/make_samples.py` builds `samples/` and `samples/expected.json`

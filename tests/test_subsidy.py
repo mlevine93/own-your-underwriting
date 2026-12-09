@@ -131,7 +131,7 @@ def test_workbook_and_review_show_subsidies():
     col = header.index("Subsidy / program (as in file)")
     marked = [row[0].value for row in ws.iter_rows(min_row=2) if row[col].value]
     assert marked == E["subsidized_units"]
-    assert "Subsidized units" in [c.value for c in wb["Unit Mix"][1]]
+    assert "Subsidized units" in [c.value for c in wb["Unit Mix"][5]]  # header row under the title block
     sources = {r[1].value for r in wb["Sources"].iter_rows(min_row=2)}
     assert "Loss-to-lease, market-rate units only (monthly)" in sources
 

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, DEFAULT_MAPPING, Mapping, normalize_label
+from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid
 
@@ -107,6 +108,8 @@ class T12:
     categories: list[dict]
     result: Result
     header_ref: str
+    printed_totals: dict[str, tuple[float, str]] = field(default_factory=dict)  # "income"/"expense"/"noi" -> (file's own total, cell ref)
+    property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
 
 
 def _find_header(grid: Grid) -> tuple[int, list[int], int | None] | None:
@@ -358,4 +361,4 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     if "noi" not in file_tot:
         flags.append(Flag("info", "t12", "The file has no NOI row to tie out against."))
 
-    return T12(month_labels, items, cats, result, header[month_cols[0]].ref)
+    return T12(month_labels, items, cats, result, header[month_cols[0]].ref, file_tot, find_property_name(grid, h_idx))

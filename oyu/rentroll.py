@@ -13,6 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid, excel_serial_date, parse_date
 
@@ -156,6 +157,7 @@ class RentRoll:
     expirations: list[dict]
     as_of: date | None = None
     as_of_source: str = ""  # plain English: where the as-of date came from
+    property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
 
 
 def _match_columns(row: list[Cell]) -> dict[str, int]:
@@ -780,4 +782,5 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             expirations.append({"Period": "No lease end date", "Leases": no_date})
             flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
 
-    return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations, as_of, as_of_source)
+    return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations, as_of, as_of_source,
+                    find_property_name(grid, h_idx))

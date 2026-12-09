@@ -19,7 +19,12 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
 ### One clean workbook
-- Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.
+- Summary, Unit Mix, Rent Roll (clean), Lease Expirations, Operating Statement, T-12 (mapped), Reconciliation, Flags, Sources and Model Link tabs.
+- A live Excel model, not pasted values: totals, subtotals, averages, occupancy, NOI, T-3 annualized, per-unit numbers, lease expirations, reconciliation checks and tie-outs are formulas pointing at the cleaned rent roll and mapped T-12 tabs. Re-categorize a line, fix a rent or change the as-of date and everything updates. Each formula also stores its result, so phone previews show numbers. Tested by recalculating the file in LibreOffice and matching every formula to the expected number.
+- Header with the property name (read from the files' title rows, never guessed; blank to type in if not printed), rent roll as-of date and T-12 period. A different property name on the rent roll and the T-12 is a warning.
+- Operating Statement: the T-12 by month on the standard chart of accounts, with T-12, T-3 annualized, per unit, % of income and the tie-out to the file's printed totals. Replaces "T-12 by Category".
+- Model Link tab: key numbers in fixed rows with Excel names (`oyu_t12_noi` ...) for linking your own model. See docs/TEMPLATES.md.
+- Text from a file that starts with "=" is written as text, never run as an Excel formula.
 - Every summary number points to the cells it came from.
 - Tie-outs to the file's own totals (rent roll total row; T-12 income, expenses and NOI). A mismatch is an error.
 - Rent roll vs T-12 reconciliation: GPR vs market rent, vacancy loss vs vacant units, non-revenue units. Gaps are warnings, never auto-fixed.
