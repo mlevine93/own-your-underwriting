@@ -72,7 +72,7 @@ def test_single_file_over_the_per_file_limit_still_gets_413():
 
 def test_hosted_upload_over_1mb_never_touches_disk(tmp_path, no_disk):
     pytest.importorskip("sqlalchemy")
-    from tests.test_hosted import signup, make_settings
+    from test_hosted import make_settings, signup
     from oyu.hosted.app import create_app
 
     app = create_app(make_settings(tmp_path))
