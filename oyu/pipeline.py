@@ -102,6 +102,8 @@ def to_workbook(report: Report) -> bytes:
     ws["A3"] = f"{errs} error flag(s), {sum(f.severity == 'warning' for f in report.flags)} warning(s)."
     if errs:
         ws["A3"].font = Font(bold=True, color="B91C1C")
+    if report.rent_roll and report.rent_roll.as_of:
+        ws["A4"] = f"Rent roll as of {report.rent_roll.as_of.isoformat()} ({report.rent_roll.as_of_source})."
     _header(ws, 5, ["Section", "Metric", "Value"])
     for r, (sec, m) in enumerate(report.metrics, start=6):
         ws.cell(row=r, column=1, value=sec)

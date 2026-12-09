@@ -11,7 +11,7 @@ from collections.abc import Iterable
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid, excel_serial_date, parse_date
@@ -66,6 +66,10 @@ NON_REVENUE_WORDS = ("model", "down", "admin", "office", "employee", "staff", "n
                      "offline", "rehab", "renovation")
 # A unit being turned for the next resident is a vacant revenue unit, not a down unit.
 VACANT_PHRASES = ("make ready", "not ready")
+# A status that starts by denying occupancy ("Not Occupied", "Non-Occupied", "Not Leased") is vacant.
+NEGATED_STATUS = re.compile(r"^(not|non) ?(occupied|occ|leased|rented)\b")
+# A pre-leased unit is still empty: the new resident hasn't moved in.
+PRELEASED = ("pre leased", "preleased", "pre lease", "prelease")
 # One-letter status codes, read only when the whole status is that letter.
 STATUS_CODES = {"o": "occupied", "c": "occupied", "v": "vacant", "m": "non_revenue", "d": "non_revenue", "e": "non_revenue"}
 # A recap cell with its number inline ("Total Units: 48", "Market Rent: $3,000"); never a header label.
@@ -150,6 +154,8 @@ class RentRoll:
     result: Result
     unit_mix: list[dict]
     expirations: list[dict]
+    as_of: date | None = None
+    as_of_source: str = ""  # plain English: where the as-of date came from
 
 
 def _match_columns(row: list[Cell]) -> dict[str, int]:
@@ -242,6 +248,8 @@ def _status(raw: str) -> str:
         return "unknown"
     if s in STATUS_CODES:
         return STATUS_CODES[s]
+    if NEGATED_STATUS.match(s) or s.startswith(PRELEASED):
+        return "vacant"
     words = s.split(" ")
     if any(p in s for p in VACANT_PHRASES) and not any(w in OCCUPIED_WORDS for w in words):
         return "vacant"
@@ -374,6 +382,53 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
     return with_header or first or []
 
 
+_AS_OF = re.compile(r"\bas\s+of\b(?:\s+date)?\s*[:=]?\s*(.*)$", re.I)
+# A title like "Rent Roll - November 30, 2026" or "Rent Roll for 11/30/2026".
+_TITLE_DATE = re.compile(r"rent\s*roll\b.*?(\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\s*$", re.I)
+_LONG_DATE_FORMATS = ("%B %d, %Y", "%B %d %Y", "%b %d %Y", "%d %B %Y", "%m.%d.%Y")
+
+
+def _read_as_of_text(text: str) -> date | None:
+    text = text.strip().rstrip(".")
+    for candidate in (text, text.split(" ")[0]):
+        d = parse_date(candidate)
+        if d is not None:
+            return d
+    for fmt in _LONG_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def find_as_of(grid: Grid, h_idx: int) -> tuple[date, str] | None:
+    """The 'as of' date printed in the title rows above the header ('Rent Roll as of 11/30/2026',
+    or an 'As of' cell with the date in the next cell). Returns (date, cell ref)."""
+    for r, row in enumerate(grid[:h_idx]):
+        for i, c in enumerate(row):
+            if not isinstance(c.value, str):
+                continue
+            t = _TITLE_DATE.search(c.value)
+            if t and (d := _read_as_of_text(t.group(1).replace(".", ""))) is not None:
+                return d, c.ref
+            m = _AS_OF.search(c.value)
+            if not m:
+                continue
+            if m.group(1).strip():
+                d = _read_as_of_text(m.group(1))
+                if d is not None:
+                    return d, c.ref
+            # The date in the next cell to the right, or right below the label.
+            below = [grid[r + 1][i]] if r + 1 < h_idx and i < len(grid[r + 1]) else []
+            for nxt in row[i + 1 : i + 3] + below:
+                if isinstance(nxt.value, date):
+                    return nxt.value, nxt.ref
+                if isinstance(nxt.value, str) and (d := _read_as_of_text(nxt.value)) is not None:
+                    return d, nxt.ref
+    return None
+
+
 def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags: list[Flag]) -> None:
     """Subsidized and market-rate units side by side, so program rents are never read as market rents.
     Adds nothing when no unit is subsidized."""
@@ -419,7 +474,6 @@ def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell
 
 
 def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
-    as_of = as_of or date.today()
     result = Result()
     flags = result.flags
     found = _find_header(grid)
@@ -429,6 +483,18 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             "floorplan, sq ft, market rent, rent, status, lease dates."
         )
     h_idx, h_rows, cols, header_row = found
+    printed_as_of = find_as_of(grid, h_idx)
+    if as_of is not None:
+        as_of_source = "the date you entered"
+        if printed_as_of and printed_as_of[0] != as_of:
+            flags.append(Flag("warning", "rent_roll", f"The file says it's as of {printed_as_of[0].isoformat()}, but the date entered is {as_of.isoformat()}. Lease expirations use the date entered; check which one is right.", printed_as_of[1]))
+    elif printed_as_of:
+        as_of, as_of_source = printed_as_of[0], f"printed in the file at {printed_as_of[1]}"
+        flags.append(Flag("info", "rent_roll", f"Rent roll as-of date {as_of.isoformat()} read from the file.", printed_as_of[1]))
+    else:
+        as_of, as_of_source = date.today(), "today (no date found in the file)"
+        if "lease_end" in cols:
+            flags.append(Flag("warning", "rent_roll", f"No 'as of' date found in the file and none entered, so today ({as_of.isoformat()}) is used. Lease expirations and expired leases depend on it: enter the rent roll's date if it isn't today."))
     columns = {f: header_row[i].text for f, i in cols.items()}
     if h_rows == 2:
         flags.append(Flag("info", "rent_roll", f"Header spans two rows (rows {h_idx + 1} and {h_idx + 2}); read as: {', '.join(c.text for c in header_row if c.text)}.", grid[h_idx][0].ref if grid[h_idx] else ""))
@@ -714,4 +780,4 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             expirations.append({"Period": "No lease end date", "Leases": no_date})
             flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
 
-    return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations)
+    return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations, as_of, as_of_source)

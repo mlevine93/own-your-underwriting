@@ -32,6 +32,50 @@ TOTAL_HEADER = ("total", "t12", "t 12", "ttm", "trailing", "12 month", "annual",
 SUBTOTAL_START = ("total", "net operating income", "noi", "effective gross", "net rental income", "net income", "cash flow", "gross income")
 
 
+def _month_key(cell: Cell) -> tuple[int, int] | None:
+    """(year, month) for a month header, or (0, month) when it names a month but no year; None if unreadable."""
+    if isinstance(cell.value, date):
+        return cell.value.year, cell.value.month
+    t = cell.text.lower().strip()
+    m = _MONTH_TEXT.match(t)
+    if m:
+        y = m.group(2)
+        year = 0 if not y else (int(y) + 2000 if len(y) == 2 else int(y))
+        return year, MONTHS.index(m.group(1)[:3]) + 1
+    m = _MONTH_NUM.match(t)
+    if m:
+        if m.group(1):
+            mo, y = int(m.group(1)), m.group(2)
+        else:
+            y, mo = m.group(3), int(m.group(4))
+        if 1 <= mo <= 12:
+            return (int(y) + 2000 if len(y) == 2 else int(y)), mo
+    return None
+
+
+def _chronological(header: list[Cell], month_cols: list[int]) -> tuple[list[int], str | None]:
+    """Month columns in oldest-to-newest order, plus a note when the file had them another way.
+
+    Files that print the newest month first are common; reading them left to right would make the
+    'last 3 months' the oldest 3. Months with no year can only be checked when they run backward
+    one month at a time."""
+    keys = [_month_key(header[i]) for i in month_cols]
+    if any(k is None for k in keys):
+        return month_cols, None
+    if all(k[0] for k in keys):
+        ordinals = [k[0] * 12 + k[1] for k in keys]
+        if ordinals == sorted(ordinals):
+            return month_cols, None
+        if len(set(ordinals)) != len(ordinals):
+            return month_cols, "warn"
+        order = sorted(range(len(month_cols)), key=lambda j: ordinals[j])
+        return [month_cols[j] for j in order], ("reversed" if ordinals == sorted(ordinals, reverse=True) else "reordered")
+    # No years: newest first shows up as each month being the one before the previous one.
+    months = [k[1] for k in keys]
+    backward = all((months[j] - months[j + 1]) % 12 == 1 for j in range(len(months) - 1))
+    return (month_cols[::-1], "reversed") if backward and len(months) > 1 else (month_cols, None)
+
+
 def _is_month(cell: Cell) -> bool:
     if isinstance(cell.value, date):
         return True
@@ -136,6 +180,12 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         raise ValueError("Couldn't find 12 month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
     h_idx, month_cols, total_col = found
     header = grid[h_idx]
+    month_cols, order_note = _chronological(header, month_cols)
+    if order_note in ("reversed", "reordered"):
+        how = "newest month first" if order_note == "reversed" else "out of date order"
+        flags.append(Flag("info", "t12", f"The month columns run {how} ({header[month_cols[-1]].text} ... {header[month_cols[0]].text} as printed); read oldest to newest, so T-3 is {', '.join(header[i].text for i in month_cols[-3:])}.", header[month_cols[0]].ref))
+    elif order_note == "warn":
+        flags.append(Flag("warning", "t12", "The same month appears in more than one column; the trailing 12 months and T-3 may be wrong. Check the header row.", header[month_cols[0]].ref))
     if len(month_cols) > 12:
         flags.append(Flag("info", "t12", f"Found {len(month_cols)} month columns; using the last 12 as the trailing twelve months."))
         if total_col is not None and _total_covers_all_months(grid[h_idx + 1 :], month_cols, total_col):
@@ -269,6 +319,16 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             flags.append(Flag("warning", "t12", f"{name} totals +{total:,.0f}. Losses are usually negative on a T-12; check whether the file subtracts it elsewhere."))
         if group == "expense" and total < 0:
             flags.append(Flag("warning", "t12", f"{name} totals {total:,.0f} (negative). Check for credits or a sign flip."))
+
+    # T-3 annualized multiplies the last 3 months by 4. A bill paid in lumps (taxes, insurance) or a
+    # one-off makes that wrong for its line, so say which lines swing far from their 12-month pace.
+    floor = max(1000.0, 0.01 * abs(income_t12))
+    for it in items:
+        if not it.category or CATEGORY_GROUP[it.category] not in ("income", "expense") or not it.total:
+            continue
+        t3_line = sum(it.months[-3:]) * 4
+        if abs(t3_line - it.total) > max(0.5 * abs(it.total), floor):
+            flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but the 12 months total {it.total:,.0f}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
 
     noi_t12 = income_t12 - expense_t12
     noi_t3 = income_t3 - expense_t3

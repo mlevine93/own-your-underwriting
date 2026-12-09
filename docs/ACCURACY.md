@@ -28,6 +28,15 @@ What failed on the first run:
 - AppFolio-style T-12 with 24 months plus a Total column: every line got a false "doesn't add up" error.
 - ResMan-style T-12 with losses printed as positive numbers under "Less:": income overstated, caught by the tie-out.
 
+Found later, in a Dec 8, 2026 audit with new synthetic files (all fixed, tests in `tests/test_silent_errors.py`):
+
+- T-12 with the newest month printed first: T-3 annualized used the oldest 3 months. Silent.
+- Rent roll statuses "Not Occupied", "Non-Occupied" and "Pre-Leased" were counted as occupied. Silent apart from "rent is blank" warnings.
+- "Reserved Parking" income was moved below NOI because of the word "reserve". Caught only when the file prints a Total Income row.
+- The "as of" date printed on the rent roll was ignored; lease expirations used today unless a date was entered. Silent.
+- Wrong category with NOI unchanged: "Property Management Salaries" as management fee, "Sales Tax" / "Franchise Tax" as real estate taxes, "Water Heater Replacement" and "Vehicle Gas" as utilities, "Security Deposit Interest" as contract services, "Common Area Cleaning" as turnover. Silent, since NOI still tied.
+- T-3 annualized multiplied lines paid in lumps (insurance or taxes in one month) by 4. Now flagged per line.
+
 The catch: the same person (with Claude) built these test files and wrote the fixes. 100% proves the fixes work on these versions of the shapes, not on real exports.
 
 ## Real files
