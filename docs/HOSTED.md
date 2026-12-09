@@ -9,6 +9,7 @@ Status: built and tested privately. Not deployed. Stripe runs in **test mode onl
 - Free: 3 deals a month. Pro: unlimited, plus a saved mapping. Team: unlimited, 5 seats, one shared mapping.
 - A "deal" is one set of files. Reviewing, rechecking, re-mapping and downloading the same files again (within 6 hours) counts once. A file the tool can't read doesn't count.
 - Uploaded files and the workbook are never stored: not on disk, not in the database, not in logs.
+- Uploads are held in memory while they're processed, even large ones (the web framework's default would write anything over 1 MB to a temp file; `oyu/web.py` turns that off). Each file can be up to 15 MB (`OYU_MAX_UPLOAD_MB`); anything bigger gets a plain "too large" error before it's read. `tests/test_uploads.py` checks this.
 
 ## What's stored, and what isn't
 

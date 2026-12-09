@@ -40,8 +40,10 @@ Scored by `python scripts/coverage.py` on 10 synthetic files shaped like Yardi, 
 | --- | --- | --- |
 | T-12 lines mapped to the right category, no flag | 114 of 145 (78.6%) | 145 of 145 |
 | Rent roll headline numbers right | 23 of 35 | 35 of 35 |
-| Wrong numbers with no flag (silent errors) | 2 rent rolls | 0 |
+| Wrong numbers with no flag (silent errors) | 2 rent rolls | 0 on these 10 files |
 | Real property files tested | 0 | 0 so far |
+
+New files find new misses. A Dec 8, 2026 review on fresh made-up files found six more kinds of wrong number with no flag (T-12 months printed newest-first, "Not Occupied" and "Pre-Leased" counted as occupied, "Reserved Parking" pushed below NOI, a handful of lines in the wrong expense bucket, no as-of date read from the file, and lumpy bills like insurance skewing the T-3). All six are fixed and each one is now a test. When the next one turns up, it gets listed in [docs/ACCURACY.md](docs/ACCURACY.md) the same way.
 
 The honest catch: the same person built the test files and wrote the fixes, so a perfect score proves the fixes work on these versions of the shapes, not on your exports. Real beta files will be scored the same way and added to [docs/ACCURACY.md](docs/ACCURACY.md), good or bad. We haven't run any other tool on these files, so we don't claim to be more accurate than any of them.
 
@@ -63,11 +65,11 @@ Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: 
 
 ## The accuracy rules
 
-1. **Every number traces to its source.** Nothing in the output exists without a cell reference behind it.
+1. **Every number traces to its source.** Numbers from your file carry their cell reference; counts, averages and totals show how they were computed and from which cells (Sources tab).
 2. **Flag, never guess.** A line item it can't map, a status it doesn't recognize, or a total that doesn't add up goes on the Flags tab.
 3. **Tie out to the file's own totals.** If the T-12 says NOI is X, the tool checks its mapped lines sum to X and tells you when they don't.
 4. **Capex, reserves and debt service stay below NOI.** Always.
-5. **Your files aren't stored.** Uploads are processed in memory and thrown away.
+5. **Your files aren't stored.** Uploads are held in memory (up to 15 MB a file), never written to disk, and thrown away.
 
 ## Run it
 
