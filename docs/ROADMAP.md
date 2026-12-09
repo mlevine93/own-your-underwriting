@@ -18,7 +18,7 @@
 - Before launch (Gate 4): Railway + Postgres, Resend email, Stripe live keys, privacy policy and terms, migrations
 
 ## Later
-- Text PDFs, then scanned PDFs (OCR)
+- Scanned PDFs (OCR). Text PDFs are in (Dec 2026)
 - Map into a user's own Excel template
 - Rent roll vs T-12 reconciliation by month
 - Opt-in, anonymized benchmarks (needs legal review first)

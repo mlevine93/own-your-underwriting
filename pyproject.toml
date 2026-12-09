@@ -11,13 +11,14 @@ license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.11"
 dependencies = [
   "openpyxl>=3.1",
+  "pdfminer.six>=20231228",
   "fastapi>=0.110",
   "uvicorn>=0.27",
   "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12"]
+dev = ["pytest>=8", "reportlab>=4", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12"]
 hosted = ["sqlalchemy>=2.0", "stripe>=12", "psycopg[binary]>=3.1"]
 
 [project.scripts]

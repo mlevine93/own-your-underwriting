@@ -181,13 +181,15 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
     return found
 
 
-def _combine_header_rows(top: list[Cell], bottom: list[Cell]) -> list[Cell] | None:
+def _combine_header_rows(top: list[Cell], bottom: list[Cell], carry_labels: bool = True) -> list[Cell] | None:
     """Join a two-row header into one row of labels ("Market" over "Rent" -> "Market Rent").
 
     A group label in the top row (e.g. a merged "Rent" cell over "Market" and "Lease") carries
     right across blank top cells, as long as the bottom row has a label there. Returns None
     when the bottom row doesn't look like the second line of a header (it holds a number or
-    a date, or has fewer than two labels), or the top row holds a number."""
+    a date, or has fewer than two labels), or the top row holds a number.
+    carry_labels=False for a PDF: it has no merged cells, so a blank above a label really is blank
+    ("Market" over "Rent", then "Rent" alone, reads as Market Rent and Rent, not Market Rent twice)."""
     labels = [c for c in bottom if not c.is_empty]
     top_labels = [i for i, c in enumerate(top) if not c.is_empty]
     if not top_labels:
@@ -208,7 +210,7 @@ def _combine_header_rows(top: list[Cell], bottom: list[Cell]) -> list[Cell] | No
         t_text = t.text if t is not None and isinstance(t.value, str) else ""
         b_text = b.text if b is not None and isinstance(b.value, str) else ""
         if t_text:
-            carry = t_text
+            carry = t_text if carry_labels else ""
         elif not b_text:
             carry = ""
         top_part = t_text or (carry if b_text else "")
@@ -226,7 +228,7 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
             continue  # "Unit Count: 2 | Market Rent: $3,000" is a recap, not a header
         candidates = [(1, row)]
         if r + 1 < len(grid):
-            combined = _combine_header_rows(row, grid[r + 1])
+            combined = _combine_header_rows(row, grid[r + 1], carry_labels=not getattr(grid, "from_pdf", False))
             if combined is not None:
                 candidates.append((2, combined))
         for height, cells in candidates:

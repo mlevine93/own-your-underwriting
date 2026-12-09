@@ -13,8 +13,8 @@ from .pipeline import process, to_workbook
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="oyu", description="Standardize a multifamily rent roll and T-12 into one traceable workbook.")
-    p.add_argument("--rent-roll", type=Path, help="Rent roll (.xlsx or .csv)")
-    p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx or .csv)")
+    p.add_argument("--rent-roll", type=Path, help="Rent roll (.xlsx, .csv or text-based .pdf)")
+    p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx, .csv or text-based .pdf)")
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="Rent roll as-of date, YYYY-MM-DD (default: the date printed on the rent roll, else today)")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")

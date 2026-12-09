@@ -47,7 +47,7 @@ The honest catch: the same person built the test files and wrote the fixes, so a
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel or CSV). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR, no AI); see [PDFs](#pdfs) below. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
@@ -109,13 +109,23 @@ oyu --t12 t12.xlsx --mapping my-mapping.csv --out underwriting.xlsx
 
 A mapping file has three columns: `type,match,category`. `line` rows map one line item by name, `account` rows map an account code, and `keyword` / `below_line` rows are matching rules checked top to bottom. If your file has keyword rows, they replace the built-in ones. The built-in rules live in [`oyu/coa.py`](oyu/coa.py).
 
+## PDFs
+
+Text-based PDFs (the kind you get from "Print to PDF" or a PM system's PDF export) go in the same way as Excel and CSV. The reader lines up columns from where the text sits on each page, drops the title and header repeated on every page and the "Page 2 of 3" footers, and reads all pages as one table. Each number points to its page, line and column, like `rent-roll.pdf p2!F14`.
+
+What it flags instead of guessing: two numbers printed so close they run together, a value that lines up with no column, text printed on top of other text, pages with no text. Totals the file prints are tied out as usual, so a column it misreads shows up as a mismatch.
+
+What it refuses: scanned PDFs and photos (no text to read; it won't guess numbers from an image) and password-protected files. Export to Excel or CSV for those.
+
+Tested so far on synthetic PDFs only (`scripts/make_pdf_samples.py`), not yet on real PM-system PDFs.
+
 ## How it compares
 
 There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRoll; others) and a few other free repos. A side-by-side with sources, including where they're ahead of us today: [docs/COMPARISON.md](docs/COMPARISON.md).
 
 ## What's not in v1
 
-PDFs and scanned statements, offering memos, AI extraction, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Scanned PDFs (a picture of a report, with no text in it, is refused rather than guessed at), offering memos, AI extraction, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 

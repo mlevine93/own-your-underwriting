@@ -126,7 +126,7 @@ def _normalize(raw: Any) -> Any:
 
 
 def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
-    """Each sheet of an .xlsx in workbook order, or the one table in a .csv. Sheets are read one at a time,
+    """Each sheet of an .xlsx in workbook order, or the one table in a .csv or .pdf (all pages as one table). Sheets are read one at a time,
     so a caller that stops early never loads the rest."""
     name = Path(filename).name
     suffix = Path(filename).suffix.lower()
@@ -150,7 +150,12 @@ def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
             )
         yield grid
         return
-    raise ValueError(f"Unsupported file type: {suffix or name}. Use .xlsx or .csv.")
+    if suffix == ".pdf":
+        from .pdf import read_pdf  # here, not at the top: pdf.py imports this module
+
+        yield read_pdf(data, name)
+        return
+    raise ValueError(f"Unsupported file type: {suffix or name}. Use .xlsx, .csv or a text-based .pdf.")
 
 
 def _sheet_grid(ws) -> Grid:
