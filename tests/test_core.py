@@ -13,7 +13,7 @@ from openpyxl import load_workbook
 
 from oyu.coa import classify
 from oyu.pipeline import process, to_workbook
-from oyu.readers import Cell, parse_number
+from oyu.readers import Cell, parse_date, parse_number
 from oyu.rentroll import parse_rent_roll
 from oyu.t12 import parse_t12
 
@@ -78,6 +78,60 @@ def test_t12_unreadable_numbers_are_flagged_not_dropped():
     assert unreadable
     assert any("Loss to Lease" in f.message and "1,455.00 CR" in f.message for f in unreadable)
     assert all(f.ref for f in unreadable)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("2027-03-28 00:00:00", date(2027, 3, 28)), ("2027-03-28T00:00:00", date(2027, 3, 28)),
+    ("3/28/2027 12:00:00 AM", date(2027, 3, 28)), ("03/28/2027 00:00", date(2027, 3, 28)),
+    ("TBD", None),
+])
+def test_parse_date_with_times(raw, expected):
+    assert parse_date(raw) == expected
+
+
+def _rent_roll_csv(date_fmt) -> bytes:
+    """The sample rent roll as CSV, with every lease date written by date_fmt(datetime)."""
+    import csv
+    from datetime import datetime
+
+    ws = load_workbook(SAMPLES / "larkspur-flats-rent-roll.xlsx").worksheets[0]
+    out = io.StringIO()
+    w = csv.writer(out)
+    for row in ws.iter_rows(values_only=True):
+        w.writerow(["" if v is None else date_fmt(v) if isinstance(v, datetime) else v for v in row])
+    return out.getvalue().encode("utf-8")
+
+
+def _excel_serial(d) -> int:
+    from datetime import datetime
+
+    return (d - datetime(1899, 12, 30)).days
+
+
+@pytest.mark.parametrize("date_fmt", [
+    _excel_serial,  # dates saved as Excel day numbers
+    lambda d: d.strftime("%Y-%m-%d %H:%M:%S"),  # date-time text
+    lambda d: f"{d.month}/{d.day}/{d.year} 12:00:00 AM",
+])
+def test_rent_roll_lease_date_styles_keep_expirations(date_fmt):
+    report = process(rent_roll=(_rent_roll_csv(date_fmt), "rr.csv"), as_of=AS_OF)
+    exp = {e["Period"]: e["Leases"] for e in report.rent_roll.expirations}
+    assert exp["Expired / month-to-month"] == EXPECTED["rent_roll"]["expired_mtm"]
+    assert "No lease end date" not in exp
+    assert sum(exp.values()) == EXPECTED["rent_roll"]["occupied"]
+
+
+def test_rent_roll_excel_date_numbers_are_flagged():
+    report = process(rent_roll=(_rent_roll_csv(_excel_serial), "rr.csv"), as_of=AS_OF)
+    info = [f for f in report.flags if "Excel date numbers" in f.message]
+    assert {f.message.split("'")[1] for f in info} == {"lease start", "lease end"}
+    assert all(f.severity == "info" and f.ref for f in info)
+
+
+def test_rent_roll_unreadable_lease_end_is_flagged():
+    report = process(rent_roll=(_rent_roll_csv(lambda d: "TBD"), "rr.csv"), as_of=AS_OF)
+    warn = [f for f in report.flags if "couldn't be read as dates" in f.message]
+    assert len(warn) == 1 and warn[0].message.startswith(f"{EXPECTED['rent_roll']['occupied']} lease end value(s)")
 
 
 # ---------- rent roll ----------

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from .model import Flag, Metric, Result
-from .readers import Cell, Grid, parse_date
+from .readers import Cell, Grid, excel_serial_date, parse_date
 
 # Field -> header names. Exact matches win over "contains" matches.
 FIELDS: dict[str, list[str]] = {
@@ -402,6 +402,22 @@ def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags:
                       "Confirm the program, its rent limits and when restrictions end.", sub[0].subsidy_ref))
 
 
+FIELD_NAMES = {"lease_start": "lease start", "lease_end": "lease end"}
+
+
+def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell]]) -> date | None:
+    """A lease date from a date cell, date text, or an Excel date number (recorded so it can be flagged)."""
+    if cell is None:
+        return None
+    if isinstance(cell.value, date):
+        return cell.value
+    d = excel_serial_date(cell.value)
+    if d is not None:
+        serial_dates.setdefault(field, []).append(cell)
+        return d
+    return parse_date(cell.text)
+
+
 def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     as_of = as_of or date.today()
     result = Result()
@@ -426,6 +442,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     if multi_charge:
         flags.append(Flag("info", "rent_roll", "One row per lease charge: in-place rent is the sum of rent charges (codes: " + ", ".join(sorted(RENT_CHARGE_CODES)) + "); other charges are kept separately.", header_row[cols["charge_amount"]].ref))
     units: list[Unit] = []
+    serial_dates: dict[str, list[Cell]] = {}  # lease date columns holding Excel date numbers
+    unreadable_dates: list[Cell] = []
     seen: dict[str, str] = {}
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     in_future = False
@@ -500,8 +518,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         tenant = tenant_cell.text if tenant_cell else ""
         ls_cell = _get(row, cols, "lease_start")
         le_cell = _get(row, cols, "lease_end")
-        lease_start = ls_cell.value if ls_cell and isinstance(ls_cell.value, date) else (parse_date(ls_cell.text) if ls_cell else None)
-        lease_end = le_cell.value if le_cell and isinstance(le_cell.value, date) else (parse_date(le_cell.text) if le_cell else None)
+        lease_start = _lease_date(ls_cell, "lease_start", serial_dates)
+        lease_end = _lease_date(le_cell, "lease_end", serial_dates)
+        if le_cell is not None and lease_end is None and not le_cell.is_empty and _norm(le_cell.text) not in MTM_WORDS:
+            unreadable_dates.append(le_cell)
 
         if st_cell is not None:
             status = _status(raw_status)
@@ -654,6 +674,13 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         })
         if any(u.subsidized for u in units):
             unit_mix[-1]["Subsidized units"] = sum(u.subsidized for u in us)
+
+    for field, cells in serial_dates.items():
+        c = cells[0]
+        flags.append(Flag("info", "rent_roll", f"{len(cells)} '{FIELD_NAMES[field]}' value(s) are Excel date numbers, read as dates (e.g. {c.text} = {excel_serial_date(c.value).isoformat()}).", c.ref))
+    if unreadable_dates:
+        c = unreadable_dates[0]
+        flags.append(Flag("warning", "rent_roll", f"{len(unreadable_dates)} lease end value(s) couldn't be read as dates (e.g. '{c.text}'); those leases are left out of the expiration schedule.", c.ref))
 
     # Lease expirations, next 12 months from as_of
     expirations = []
