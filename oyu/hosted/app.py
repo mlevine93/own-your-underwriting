@@ -68,12 +68,36 @@ def page(title: str, body: str) -> HTMLResponse:
 <footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{__version__}.</footer></body></html>""")
 
 
+# Abuse limits, kept in memory (one app process; they reset on restart). Behind a proxy the client IP
+# comes from X-Forwarded-For only when uvicorn trusts the proxy (see docs/HOSTED.md, FORWARDED_ALLOW_IPS).
+LOGIN_EMAILS_PER_HOUR = 5  # log-in emails to one address (plus at most one a minute)
+FORM_POSTS_PER_IP_PER_HOUR = 30  # /signup and /login posts from one IP
+
+
+class RateLimit:
+    """Sliding one-hour window of event times per key."""
+
+    def __init__(self) -> None:
+        self.hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str, limit: int, window: float = 3600.0, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        recent = [t for t in self.hits.get(key, []) if now - t < window]
+        if len(recent) >= limit:
+            self.hits[key] = recent
+            return False
+        recent.append(now)
+        self.hits[key] = recent
+        return True
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or Settings.from_env()
     store = Store(connect(s.database_url))
     mailer = Mailer(s)
     billing = Billing(s, store)
     last_mail: dict[str, float] = {}
+    mail_limit, form_limit = RateLimit(), RateLimit()
 
     app = FastAPI(title="Own Your Underwriting (hosted)", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings, app.state.store, app.state.mailer, app.state.billing = s, store, mailer, billing
@@ -120,11 +144,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = time.time()
         if now - last_mail.get(u["email"], 0) < 60:
             return  # one email a minute per address
+        if not mail_limit.allow(u["email"], LOGIN_EMAILS_PER_HOUR, now=now):
+            return  # and a few an hour; silent, so the page never reveals whether an account exists
         last_mail[u["email"]] = now
         t = tokens.sign(s.secret_key, "login", {"u": u["id"], "n": u["login_nonce"]}, LOGIN_LINK_MINUTES * 60)
         mailer.send_login_link(u["email"], f"{s.base_url}/auth?token={t}")
 
     app.state.send_link = send_link
+
+    def check_form_rate(request: Request) -> None:
+        ip = request.client.host if request.client else "unknown"
+        if not form_limit.allow(ip, FORM_POSTS_PER_IP_PER_HOUR):
+            raise HTTPException(429, "Too many sign-up or log-in tries from your network. Please try again in an hour.")
 
     def stat(event: str, team: dict | None, rr=None, tt=None, report: Report | None = None, payload: dict | None = None, mf=None) -> None:
         ext = lambda f: (f[1].rsplit(".", 1)[-1].lower()[:10] if "." in f[1] else "other") if f else "none"  # noqa: E731
@@ -206,7 +237,8 @@ Your files are processed in memory and never stored.</p>
 </div>""")
 
     @app.post("/signup", response_class=HTMLResponse)
-    def signup(name: str = Form(""), email: str = Form(""), company: str = Form(""), role: str = Form(""), heard_about: str = Form("")):
+    def signup(request: Request, name: str = Form(""), email: str = Form(""), company: str = Form(""), role: str = Form(""), heard_about: str = Form("")):
+        check_form_rate(request)
         name, email, company, role, heard_about = (x.strip() for x in (name, email, company, role, heard_about))
         email = email.lower()
         missing = [k for k, v in (("name", name), ("email", email), ("company", company), ("role", role)) if not v]
@@ -229,7 +261,8 @@ Your files are processed in memory and never stored.</p>
         return page("You're on the list", "<h1>You're on the list</h1><p>Thanks for signing up. We're letting people in in small groups and will email you a log-in link when you're in.</p>")
 
     @app.post("/login", response_class=HTMLResponse)
-    def login(email: str = Form("")):
+    def login(request: Request, email: str = Form("")):
+        check_form_rate(request)
         u = store.user_by_email(email.strip().lower()) if email else None
         if u and u["status"] == "active":
             send_link(u)

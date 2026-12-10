@@ -404,3 +404,34 @@ def test_health_reports_test_mode(app):
     r = client(app).get("/health")
     assert r.json()["stripe_mode"] == "test"
     assert r.headers["Referrer-Policy"] == "same-origin" and r.headers["X-Frame-Options"] == "DENY"
+
+
+def test_login_and_signup_posts_are_rate_limited_per_ip(app, monkeypatch):
+    from oyu.hosted import app as hosted
+
+    monkeypatch.setattr(hosted, "FORM_POSTS_PER_IP_PER_HOUR", 3)
+    c = client(app)
+    for _ in range(3):
+        assert c.post("/login", data={"email": "nobody@example.com"}).status_code == 200
+    r = c.post("/login", data={"email": "nobody@example.com"})
+    assert r.status_code == 429 and "try again in an hour" in r.text
+    form = {"name": "A", "email": "b@example.com", "company": "X", "role": "Analyst"}
+    assert c.post("/signup", data=form).status_code == 429  # one budget for both forms
+    assert app.state.store.user_by_email("b@example.com") is None  # nothing was saved
+
+
+def test_login_emails_are_capped_per_address(app, monkeypatch):
+    from oyu.hosted import app as hosted
+
+    c = client(app)
+    c.post("/signup", data={"name": "A", "email": "a@example.com", "company": "X", "role": "Analyst"})
+    clock = [time.time()]
+    monkeypatch.setattr(hosted.time, "time", lambda: clock[0])
+    for _ in range(10):
+        clock[0] += 61  # past the one-a-minute gate each time
+        assert c.post("/login", data={"email": "a@example.com"}).status_code == 200
+    sent = [m for m in app.state.mailer.sent if m["to"] == "a@example.com"]
+    assert len(sent) == hosted.LOGIN_EMAILS_PER_HOUR  # 1 from sign-up + 4 more, then silent
+    clock[0] += 3600
+    c.post("/login", data={"email": "a@example.com"})
+    assert len([m for m in app.state.mailer.sent if m["to"] == "a@example.com"]) == hosted.LOGIN_EMAILS_PER_HOUR + 1

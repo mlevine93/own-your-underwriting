@@ -84,5 +84,6 @@ Railway, one service from this repo's Dockerfile, plus a Railway Postgres databa
 
 - Tables are created on start-up. Before real users, add migrations (Alembic) so schema changes don't need a manual step.
 - An existing account can't be moved into a team by invite yet; the person signs up fresh from the invite.
-- The log-in email throttle (one a minute per address) is in memory, so it resets on restart. Fine for one server.
+- Abuse limits: at most one log-in email a minute and 5 an hour per address (extra requests are dropped silently, so the page never reveals whether an account exists), and 30 sign-up or log-in posts an hour per IP address (then a plain 429). Constants are at the top of `oyu/hosted/app.py`. They're in memory, so they reset on restart. Fine for one server.
+- The per-IP limit needs the visitor's real IP. The Docker image runs uvicorn with `--proxy-headers`, but uvicorn only trusts `X-Forwarded-For` from addresses in `FORWARDED_ALLOW_IPS` (default `127.0.0.1,::1`, uvicorn 0.54). On Railway, set `FORWARDED_ALLOW_IPS=*` (safe only because the app is reachable solely through Railway's proxy), or every visitor shares the proxy's IP and one busy minute locks out everyone. Check this at Gate 4.
 - Privacy policy and terms are parked with the rest of the legal work and are required before launch.
