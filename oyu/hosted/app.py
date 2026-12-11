@@ -346,7 +346,7 @@ Your files are processed in memory and never stored.</p>
         mf = await core._read(mapping)
         saved = store.saved_lines(team["id"]) if PLANS[team["plan"]]["saved_mappings"] else None
         try:
-            m = core.build_mapping(mf, overrides, saved)
+            m = core.build_mapping(mf, core.split_overrides(overrides)[0], saved)
         except (ValueError, json.JSONDecodeError) as e:
             raise HTTPException(422, str(e)) from e
         return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})

@@ -35,12 +35,13 @@ def process(
     t12: tuple[bytes, str] | None = None,
     as_of: date | None = None,
     mapping: Mapping | None = None,
+    unit_status: dict[str, str] | None = None,
 ) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
     flags: list[Flag] = []
     rr_grid = pick_sheet(read_sheets(*rent_roll)) if rent_roll else None
-    rr = parse_rent_roll(rr_grid, as_of=as_of) if rr_grid is not None else None
+    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
     units = len(rr.units) if rr else None
     t12_grid = read_grid(*t12) if t12 else None
     tt = parse_t12(t12_grid, units=units, mapping=mapping) if t12_grid is not None else None

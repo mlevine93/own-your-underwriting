@@ -116,6 +116,12 @@ and a Sources tab that traces every number to its cell.</p>
 <label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
 <table id="lines"></table>
 </div>
+<div id="units-block">
+<h2>Rent roll units</h2>
+<p class="muted">Highlighted units have a status we couldn't read or a flag on their row. Set the status if the file got it wrong, then press Recheck. Your choice is listed on the Flags tab.</p>
+<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all-units"> Show all units</label>
+<table id="units"></table>
+</div>
 <div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button></div>
 <h2>Fill your own model</h2>
 <p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. See <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/TEMPLATES.md">how to write the map</a>.</p>
@@ -128,10 +134,11 @@ and a Sources tab that traces every number to its cell.</p>
 <footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
-let overrides = {}, lastData = null, runTicket = '';
+let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
-function form(extra) { const d = new FormData(f); if (extra) extra(d); d.append('overrides', JSON.stringify(overrides)); if (runTicket) d.append('run_ticket', runTicket); return d; }
+function form(extra) { const d = new FormData(f); if (extra) extra(d);
+  const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
 async function call(url, extra) {
   statusEl.textContent = 'Working...';
   const r = await fetch(url, {method: 'POST', body: form(extra)});
@@ -153,7 +160,25 @@ function render(d) {
   (d.checks || []).forEach(x => { const tr = el('tr'); tr.append(el('td', x.name), el('td', x.result, 'res-' + x.result.toLowerCase()), el('td', x.detail)); ct.append(tr); });
   if (!(d.checks || []).length) { const tr = el('tr'); tr.append(el('td', 'The files print no totals to tie out to.')); ct.append(tr); }
   document.getElementById('t12-block').classList.toggle('hidden', !d.lines.length);
-  drawLines();
+  document.getElementById('units-block').classList.toggle('hidden', !(d.units || []).length);
+  drawLines(); drawUnits();
+}
+const STATUSES = [['occupied', 'Occupied'], ['vacant', 'Vacant'], ['non_revenue', 'Non-revenue (model, down, staff)']];
+function drawUnits() {
+  const d = lastData, all = document.getElementById('show-all-units').checked, t = document.getElementById('units'); t.replaceChildren();
+  const h = el('tr'); ['Unit', 'Status in file', 'Read as', 'Market', 'In-place', 'Lease end', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
+  const rows = (d.units || []).filter(u => all || u.needs_review || unitOverrides[u.unit] !== undefined);
+  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every unit read with confidence. Tick "Show all units" to change any of them.')); t.append(tr); }
+  rows.forEach(u => {
+    const tr = el('tr', null, u.needs_review ? 'review' : '');
+    const sel = document.createElement('select');
+    if (u.status === 'unknown') { const o = el('option', '-- not recognized --'); o.value = ''; sel.append(o); }
+    STATUSES.forEach(([k, n]) => { const o = el('option', n); o.value = k; sel.append(o); });
+    sel.value = unitOverrides[u.unit] ?? (u.status === 'unknown' ? '' : u.status);
+    sel.onchange = () => { if (sel.value) unitOverrides[u.unit] = sel.value; else delete unitOverrides[u.unit]; };
+    const c3 = el('td'); c3.append(sel);
+    tr.append(el('td', u.unit), el('td', u.raw_status), c3, el('td', money(u.market_rent), 'num'), el('td', money(u.rent), 'num'), el('td', u.lease_end), el('td', u.row_ref)); t.append(tr);
+  });
 }
 function drawLines() {
   const d = lastData, all = document.getElementById('show-all').checked, t = document.getElementById('lines'); t.replaceChildren();
@@ -178,10 +203,11 @@ async function download(url, name, extra) {
   a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href); return r;
 }
 f.addEventListener('submit', async e => {
-  if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; await download('/process', 'underwriting.xlsx'); return; }
-  e.preventDefault(); overrides = {}; render(await (await call('/api/review')).json());
+  if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; unitOverrides = {}; await download('/process', 'underwriting.xlsx'); return; }
+  e.preventDefault(); overrides = {}; unitOverrides = {}; render(await (await call('/api/review')).json());
 });
 document.getElementById('show-all').onchange = drawLines;
+document.getElementById('show-all-units').onchange = drawUnits;
 document.getElementById('recheck').onclick = async () => render(await (await call('/api/review')).json());
 document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
 document.getElementById('fill').onclick = async () => {
@@ -237,11 +263,28 @@ def build_mapping(mf: tuple[bytes, str] | None, overrides: str | None, saved_lin
     return m
 
 
+UNITS_KEY = "__units__"  # inside the overrides JSON: rent roll statuses set on the review screen, unit -> status
+
+
+def split_overrides(overrides: str | None) -> tuple[str | None, dict[str, str] | None]:
+    """(T-12 line overrides as JSON, unit statuses). Unit statuses ride in the same form field so every endpoint gets them."""
+    if not overrides:
+        return overrides, None
+    ov = json.loads(overrides)
+    if not isinstance(ov, dict) or UNITS_KEY not in ov:
+        return overrides, None
+    units = ov.pop(UNITS_KEY)
+    if not isinstance(units, dict):
+        raise ValueError("unit statuses must be an object of unit -> status")
+    return json.dumps(ov), {str(k): str(v) for k, v in units.items()}
+
+
 def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory."""
     try:
+        overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
@@ -335,8 +378,17 @@ def review_payload(report: Report) -> dict:
                 "total": it.total, "row_ref": it.row_ref,
                 "needs_review": it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged or (bool(it.total_ref) and it.total_ref in flagged),
             })
+    units = []
+    if report.rent_roll:
+        for u in report.rent_roll.units:
+            units.append({
+                "unit": u.unit, "status": u.status, "raw_status": u.raw_status, "market_rent": u.market_rent, "rent": u.rent,
+                "lease_end": u.lease_end.isoformat() if u.lease_end else ("MTM" if u.month_to_month else ""), "row_ref": u.row_ref,
+                "needs_review": u.status == "unknown" or u.row_ref in flagged or any(r in flagged for r in u.refs.values() if r),
+            })
     return {
         "summary": summary,
+        "units": units,
         "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": _for_web(f.message), "ref": f.ref}
                   for f in report.flags if f.severity != "info"],
         # The good news too: a user starts trusting the tool when they see it tie out.
@@ -385,7 +437,7 @@ async def mapping_file(
     """The mapping in use (uploaded file or built-in rules) plus on-screen overrides, as a CSV."""
     mf = await _read(mapping)
     try:
-        m = build_mapping(mf, overrides)
+        m = build_mapping(mf, split_overrides(overrides)[0])
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})
