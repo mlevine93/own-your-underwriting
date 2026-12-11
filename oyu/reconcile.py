@@ -19,6 +19,8 @@ from .t12 import T12
 GPR_TOLERANCE = 0.05  # 5% relative difference
 VACANCY_TOLERANCE_PTS = 0.05  # 5 percentage points
 NON_REVENUE_TOLERANCE_PTS = 0.03  # 3 percentage points
+NET_RENT_TOLERANCE = 0.05  # 5% relative difference
+CLOSE_SHARE = 0.8  # a pass that uses more than 80% of its tolerance is shown as "close", so near-misses get a look
 
 
 @dataclass
@@ -28,7 +30,7 @@ class Check:
     t12: float | None
     difference: float | None
     tolerance: str
-    result: str  # "ok", "check", or "n/a"
+    result: str  # "ok", "close" (passes, but near the line), "check", or "n/a"
     basis: str
     is_pct: bool = False
 
@@ -51,6 +53,11 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     last = t.month_labels[-1]
 
     def add(c: Check, message: str) -> None:
+        if c.result == "ok" and c.difference is not None:
+            tol = {"Gross": GPR_TOLERANCE, "Vacancy": VACANCY_TOLERANCE_PTS, "Non-revenue": NON_REVENUE_TOLERANCE_PTS, "Net rental": NET_RENT_TOLERANCE}
+            t = next((v for k, v in tol.items() if c.name.startswith(k)), None)
+            if t is not None and round(abs(c.difference), 6) > CLOSE_SHARE * t:
+                c.result = "close"
         checks.append(c)
         if c.result == "check":
             flags.append(Flag("warning", "t12", message))
@@ -104,4 +111,19 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
                   "ok" if ok else "check",
                   f"Rent roll: market rent of {sum(u.status == 'non_revenue' for u in units)} model/down/admin units / total market rent. T-12: non-revenue line(s) in {last} / GPR in {last}.", is_pct=True),
             f"Non-revenue units are {rr_pct:.1%} of market rent on the rent roll but {t_pct or 0:.1%} of GPR in the T-12's {last}. Check whether model or down units are booked as vacancy instead.")
+
+    # 4) Net rent: what the rent roll says occupied units pay vs the T-12's last month of rent after losses.
+    #    A T-12 running above the rent roll is the classic sign the income can't be underwritten off the T-12 alone.
+    paid = [u for u in units if u.status == "occupied" and u.rent]
+    nri_cats = {"gpr", "loss_to_lease", "vacancy", "concessions", "bad_debt", "non_revenue_units"}
+    nri_last, _ = _last_month(t, nri_cats)
+    if paid:
+        ip = sum(u.rent for u in paid)
+        diff = (nri_last - ip) / ip
+        add(Check(f"Net rental income: {last} vs rent roll in-place rent (monthly)", ip, nri_last, diff, f"within {NET_RENT_TOLERANCE:.0%}",
+                  "ok" if round(abs(diff), 6) <= NET_RENT_TOLERANCE else "check",
+                  f"Rent roll: in-place rent of {len(paid)} occupied units. T-12: GPR less loss-to-lease, vacancy, concessions, bad debt and non-revenue units in {last}."),
+            f"Net rental income in {last} ({nri_last:,.0f}) is {diff:+.1%} off the rent roll's in-place rent ({ip:,.0f}). "
+            + ("The T-12 is running above what today's leases pay: check for rents that rolled down, move-outs since month end, or income booked to the wrong month." if diff > 0
+               else "The T-12 is collecting less than the leases say: check delinquency, concessions and bad debt."))
     return checks, flags

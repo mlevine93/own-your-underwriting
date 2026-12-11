@@ -30,7 +30,7 @@ pip install .
 oyu --rent-roll samples/larkspur-flats-rent-roll.xlsx --t12 samples/larkspur-flats-t12.xlsx --as-of 2026-11-30 --out underwriting.xlsx
 ```
 
-That runs the made-up 48-unit sample deal and writes `underwriting.xlsx`. You should see NOI (T-12) of 487,916 and "0 errors, 0 warnings". Swap in your own files when you're ready. More ways to run it (web app, Docker) are [below](#run-it).
+That runs the made-up 48-unit sample deal and writes `underwriting.xlsx`. You should see NOI (T-12) of 487,916 and "0 errors, 1 warning". The warning is on purpose: the sample T-12's last month of rent runs 5.6% above what the rent roll's leases pay, which is exactly the gap an analyst should look at. Swap in your own files when you're ready. More ways to run it (web app, Docker) are [below](#run-it).
 
 ## Accuracy so far
 

@@ -31,6 +31,10 @@ Two ways to use it:
    link and updates it when our file changes. Good for a quick look; external links are easy to break when files
    move, so most teams prefer option 1.
 
+Keys added Dec 2026, after `t3a_noi`: `t12_net_rental_income`, `t3a_net_rental_income`, `leased_pct`, `exposure_pct`, `notice_units`,
+`preleased_units`, `month_to_month_leases`, `holdover_leases`, `market_rent_psf`, `in_place_rent_psf`, `recent_leases`,
+`recent_lease_avg_rent`, `balances_owed`.
+
 The full key list is the first column of the Model Link tab. Keys only get added at the end, never renamed or
 moved, so a template built today keeps working.
 

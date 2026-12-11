@@ -30,14 +30,38 @@ GRAND_INCOME = {
 }
 GRAND_EXPENSE = {"total operating expenses", "total expenses", "total opex", "total operating expense"}
 TOTAL_HEADER = ("total", "t12", "t 12", "ttm", "trailing", "12 month", "annual", "ytd")
-SUBTOTAL_START = ("total", "net operating income", "noi", "effective gross", "net rental income", "net income", "cash flow", "gross income")
+SUBTOTAL_START = ("total", "net operating income", "noi", "effective gross", "net rental income", "net income", "cash flow", "gross income",
+                  "net cash flow", "net cash", "cash flow after")
+
+
+# A word next to the month that says which kind of column it is: "Jan 2026 Actual", "Jan 2026 Budget", "Var %".
+_QUALIFIER = re.compile(
+    r"^(?P<pre>(actual|actuals|act|budget|budgeted|bud|bgt|variance|var|var %|% var)\s+)?(?P<month>.*?)"
+    r"(?P<post>[\s\-(]+(actual|actuals|act|budget|budgeted|bud|bgt|variance|var|var %|% var|\$ var)\)?)?$"
+)
+NOT_ACTUAL = ("bud", "bgt", "var")
+
+
+def _split_qualifier(text: str) -> tuple[str, str | None]:
+    """('jan 2026', 'actual' | 'budget' | 'variance' | None) for a header like 'Jan 2026 Budget'."""
+    t = text.lower().strip()
+    m = _QUALIFIER.match(t)
+    if not m or not (m.group("pre") or m.group("post")):
+        return t, None
+    q = (m.group("pre") or m.group("post")).strip(" -()$")
+    kind = "budget" if q.startswith(("bud", "bgt")) else "variance" if "var" in q else "actual"
+    return m.group("month").strip(), kind
+
+
+def _qualifier(cell: Cell) -> str | None:
+    return None if isinstance(cell.value, date) else _split_qualifier(cell.text)[1]
 
 
 def _month_key(cell: Cell) -> tuple[int, int] | None:
     """(year, month) for a month header, or (0, month) when it names a month but no year; None if unreadable."""
     if isinstance(cell.value, date):
         return cell.value.year, cell.value.month
-    t = cell.text.lower().strip()
+    t = _split_qualifier(cell.text)[0]
     m = _MONTH_TEXT.match(t)
     if m:
         y = m.group(2)
@@ -80,7 +104,7 @@ def _chronological(header: list[Cell], month_cols: list[int]) -> tuple[list[int]
 def _is_month(cell: Cell) -> bool:
     if isinstance(cell.value, date):
         return True
-    t = cell.text.lower().strip()
+    t = _split_qualifier(cell.text)[0]
     if not t:
         return False
     return bool(_MONTH_TEXT.match(t) or _MONTH_NUM.match(t))
@@ -112,20 +136,28 @@ class T12:
     property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
 
 
-def _find_header(grid: Grid) -> tuple[int, list[int], int | None] | None:
+def _find_header(grid: Grid) -> tuple[int, list[int], int | None, list[int]] | None:
+    """(header row, actual month columns, total column, budget/variance columns left out)."""
     best = None
     for r, row in enumerate(grid[:40]):
-        month_cols = [i for i, c in enumerate(row) if _is_month(c)]
+        all_months = [i for i, c in enumerate(row) if _is_month(c)]
+        # Actual vs budget statements: read the actuals, leave out budget and variance columns.
+        skipped = [i for i in all_months if _qualifier(row[i]) in ("budget", "variance")]
+        month_cols = [i for i in all_months if i not in skipped]
         if len(month_cols) >= 12 and (best is None or len(month_cols) > len(best[1])):
             total_col = None
             for i, c in enumerate(row):
-                if i in month_cols:
+                if i in all_months:
                     continue
                 t = c.text.lower()
-                if t and any(t.startswith(w) or w in t for w in TOTAL_HEADER):
+                if t and any(t.startswith(w) or w in t for w in TOTAL_HEADER) and not any(w in t for w in NOT_ACTUAL):
                     total_col = i
-            best = (r, month_cols, total_col)
+            best = (r, month_cols, total_col, skipped)
     return best
+
+
+def _most_month_columns(grid: Grid) -> int:
+    return max((sum(_is_month(c) for c in row) for row in grid[:40]), default=0)
 
 
 def _total_covers_all_months(rows: Grid, month_cols: list[int], total_col: int) -> bool:
@@ -180,9 +212,15 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     flags = result.flags
     found = _find_header(grid)
     if not found:
+        n = _most_month_columns(grid)
+        if 0 < n < 12:
+            raise ValueError(f"Found only {n} month columns. This reads trailing-12 statements (12 or more months); a {n}-month or year-to-date "
+                             "statement isn't annualized automatically, so nothing would be a true T-12. Export 12 months if the property has them.")
         raise ValueError("Couldn't find 12 month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
-    h_idx, month_cols, total_col = found
+    h_idx, month_cols, total_col, skipped_cols = found
     header = grid[h_idx]
+    if skipped_cols:
+        flags.append(Flag("info", "t12", f"Actual and budget/variance columns side by side: read the {len(month_cols)} actual month columns and left out {len(skipped_cols)} budget/variance column(s) (e.g. '{header[skipped_cols[0]].text}').", header[skipped_cols[0]].ref))
     month_cols, order_note = _chronological(header, month_cols)
     if order_note in ("reversed", "reordered"):
         how = "newest month first" if order_note == "reversed" else "out of date order"
@@ -209,6 +247,8 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             grand_income_row = r_i
             break
     implied_flagged = False
+    below_noi = False  # set once the file's NOI row is passed
+    noi_label: tuple[str, str] | None = None
 
     def row_total(row: list[Cell]) -> tuple[float | None, str]:
         if total_col is not None and total_col < len(row) and row[total_col].number is not None:
@@ -233,7 +273,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             flags.append(Flag("error", "t12", f"'{label}': {len(unreadable)} value(s) couldn't be read as numbers (e.g. '{unreadable[0].text}'); they count as 0, so check this line.", unreadable[0].ref))
         if not nums and (total_col is None or total_col >= len(row) or row[total_col].number is None):
             s = _section_from_header(label)
-            if s:
+            if s and not below_noi:
                 section = s
             less_block = n.startswith("less")
             continue
@@ -248,6 +288,11 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                     file_tot["income"] = (tot, ref or row[label_col].ref)
             if n in GRAND_INCOME and section in (None, "income"):
                 section = "expense"  # a grand income total usually ends the income section
+            if ("net operating income" in n or n == "noi") and tot is not None and not below_noi:
+                # Everything printed under NOI (capex, debt service, owner items) is below NOI, header or not.
+                below_noi = True
+                section = "below_line"
+                noi_label = (row[label_col].text, row[label_col].ref)
             continue
 
         months = []
@@ -270,6 +315,10 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                 implied_flagged = True
         account = row[account_col].text if account_col is not None and account_col < len(row) else ""
         category, reason = mapping.classify(label, line_section, account)
+        if below_noi and category != "below_line" and noi_label:
+            flags.append(Flag("warning", "t12", f"'{label}' is printed below the file's NOI row ('{noi_label[0]}', {noi_label[1]}) but your mapping puts it in {CATEGORY_NAMES.get(category or '', 'no category')}. Check it belongs in NOI.", row[label_col].ref))
+        elif below_noi and noi_label and "below-NOI keyword" not in reason:
+            reason = f"printed below the file's NOI row ({noi_label[1]})"
         if line_section != section:
             reason += " (above the total income row)"
         if less_block and category in DEDUCTIONS and computed > 0:
@@ -337,7 +386,11 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     noi_t3 = income_t3 - expense_t3
     item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
     m = result.metrics
-    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines; {item_span}"))
+    nri = [i for i in items if i.category == "gpr" or i.category in DEDUCTIONS]
+    if any(i.category == "gpr" for i in items):
+        m.append(Metric("Net rental income (T-12)", sum(i.total for i in nri), "Gross potential rent less loss-to-lease, vacancy, concessions, bad debt and non-revenue units"))
+        m.append(Metric("Net rental income (T-3 annualized)", t3(nri), "Same lines, last 3 months x 4"))
+    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines (effective gross income); {item_span}"))
     m.append(Metric("Total operating expenses (T-12)", expense_t12, "Sum of expense-category lines (excludes below-NOI items)"))
     m.append(Metric("NOI (T-12)", noi_t12, "Total income - total operating expenses"))
     m.append(Metric("Expense ratio (T-12)", expense_t12 / income_t12 if income_t12 else None, "Operating expenses / total income"))

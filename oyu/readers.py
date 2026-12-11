@@ -139,7 +139,11 @@ def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
             wb.close()
         return
     if suffix == ".csv":
-        text = data.decode("utf-8-sig", errors="replace")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            # Saved by Excel on Windows: "Studio – A" would come out "Studio � A" read as UTF-8.
+            text = data.decode("cp1252", errors="replace")
         grid: Grid = []
         for r_idx, row in enumerate(csv.reader(io.StringIO(text)), start=1):
             grid.append(

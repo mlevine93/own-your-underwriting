@@ -20,6 +20,8 @@ from .readers import Cell, Grid, excel_serial_date, parse_date
 # Field -> header names. Exact matches win over "contains" matches.
 FIELDS: dict[str, list[str]] = {
     "unit": ["unit", "unit #", "unit no", "unit number", "unit id", "apt", "apartment", "apt #", "bldg unit"],
+    # Garden deals number units per building (Bldg 1 #101 and Bldg 2 #101), so the building is part of the unit's key.
+    "building": ["building", "bldg", "bldg #", "building #", "building number", "building no", "bldg no", "bldg id", "building id"],
     "floorplan": ["floorplan", "floor plan", "unit type", "plan", "type", "bed bath", "bd ba", "unit style"],
     "sqft": ["sqft", "sq ft", "sf", "square feet", "rentable sf", "unit sf", "area", "size"],
     "market_rent": ["market rent", "market", "asking rent", "potential rent", "gross potential rent"],
@@ -32,6 +34,9 @@ FIELDS: dict[str, list[str]] = {
     "lease_start": ["lease start", "lease from", "lease begin", "start date", "move in", "move in date"],
     "lease_end": ["lease end", "lease to", "lease expiration", "lease exp", "expiration", "expiration date", "end date"],
     # Multi-line charge rent rolls: one row per lease charge (rent, pet, parking...).
+    # What the resident owes (or has prepaid) on the rent roll's date. Never a deposit column (see _match_columns).
+    "balance": ["balance", "current balance", "balance due", "amount due", "total balance", "outstanding balance", "ar balance",
+                "rent balance", "resident balance", "past due", "delinquent", "delinquency", "receivable", "receivables"],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -44,7 +49,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "subsidy", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Subsidy / affordable programs, matched as whole words or phrases in a subsidy column, a status, or a charge code.
@@ -137,6 +142,9 @@ class Unit:
     charges: list[tuple[str, float, str]] = field(default_factory=list)  # (code, amount, cell ref), multi-line formats
     subsidy: str = ""  # affordable / subsidy program as the file shows it ("" = market rate or not stated)
     subsidy_ref: str = ""  # cell the subsidy was read from
+    lease_state: str = ""  # "Notice", "Notice, re-leased", "Pre-leased", "Eviction" or "" (from the status words)
+    balance: float | None = None  # what the resident owes (+) or has prepaid (-), as printed
+    balance_ref: str = ""
 
     @property
     def subsidized(self) -> bool:
@@ -176,6 +184,8 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
                 ]
                 if f == "rent" and not exact:
                     hits = [i for i in hits if "market" not in headers[i]]
+                if f == "balance":
+                    hits = [i for i in hits if not any(w in headers[i] for w in ("deposit", "prepaid", "concession"))]
                 if hits:
                     found[f] = hits[0]
                     used.add(hits[0])
@@ -269,6 +279,27 @@ def _status(raw: str) -> str:
     if s.startswith("occupied"):
         return "occupied"
     return "unknown"
+
+
+_RELEASED = re.compile(r"\b(re ?rented|re ?leased|rented|leased|pre ?leased|preleased)\b")
+_NOT_RELEASED = re.compile(r"\b(unrented|unleased|not (re ?)?rented|not (re ?)?leased|available)\b")
+
+
+def _lease_state(raw: str, status: str) -> str:
+    """Notice and pre-lease state from the status words, the way PMS box scores split them:
+    'Notice-Unrented' -> Notice, 'Notice-Rented' -> Notice, re-leased, 'Vacant-Rented' / 'Pre-Leased' -> Pre-leased.
+    Blank when the status says neither."""
+    s = _norm(raw)
+    words = s.split(" ")
+    released = bool(_RELEASED.search(s)) and not _NOT_RELEASED.search(s)
+    if status == "occupied":
+        if "evict" in s:
+            return "Eviction"
+        if "notice" in words or "ntv" in words or "notice to vacate" in s:
+            return "Notice, re-leased" if released else "Notice"
+    if status == "vacant" and (s.startswith(PRELEASED) or released):
+        return "Pre-leased"
+    return ""
 
 
 def _is_heading_row(row: list[Cell], cols: dict[str, int], unit_cell: Cell) -> bool:
@@ -462,6 +493,80 @@ def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags:
 
 
 FIELD_NAMES = {"lease_start": "lease start", "lease_end": "lease end"}
+RECENT_DAYS = 90  # "recent leases" window for the trade-out read
+RECENT = {
+    "count": f"Leases starting in the last {RECENT_DAYS} days",
+    "avg": f"Average rent, leases starting in the last {RECENT_DAYS} days",
+    "vs_market": "Recent leases vs their market rent (%)",
+    "vs_others": "Recent leases vs all other in-place leases (%)",
+}
+
+
+def header_ref_balance(owe: list[Unit]) -> str:
+    return owe[0].balance_ref if owe else ""
+
+
+def _leasing_metrics(units: list[Unit], occ: list[Unit], vac: list[Unit], cols: dict[str, int], columns: dict[str, str],
+                     as_of: date, m: list[Metric], flags: list[Flag]) -> None:
+    """What an acquisitions team asks right after occupancy: leased %, exposure, notices, evictions, month-to-month
+    vs holdover, rent per sq ft, what recent leases signed at, and who owes money. Each only when the file shows it."""
+    total = len(units)
+    state = lambda s: [u for u in units if u.lease_state == s]  # noqa: E731
+    notice, released, pre, evict = state("Notice"), state("Notice, re-leased"), state("Pre-leased"), state("Eviction")
+    if "status" in cols and (notice or released or pre):
+        m.append(Metric("Units on notice, not re-leased", len(notice), "Occupied units whose status says notice / NTV and not rented or leased"))
+        m.append(Metric("Units on notice, re-leased", len(released), "Occupied units whose status says notice and rented / leased"))
+        m.append(Metric("Vacant units, pre-leased", len(pre), "Vacant units whose status says rented, leased or pre-leased"))
+        m.append(Metric("Leased %", (len(occ) - len(notice) + len(pre)) / total,
+                        "(Occupied - on notice not re-leased + vacant pre-leased) / total units"))
+        m.append(Metric("Exposure %", (len(vac) - len(pre) + len(notice)) / total,
+                        "(Vacant not pre-leased + on notice not re-leased) / total units"))
+    elif "status" in cols:
+        flags.append(Flag("info", "rent_roll", "The status column doesn't say which units are on notice or pre-leased, so leased % and exposure aren't shown (they'd just repeat occupancy). Get them from the property's box score."))
+    if evict:
+        m.append(Metric("Units in eviction", len(evict), "Occupied units whose status mentions eviction"))
+        flags.append(Flag("warning", "rent_roll", f"{len(evict)} unit(s) in eviction: {', '.join(u.unit for u in evict)}. They count as occupied with their rent in place; ask what's owed and when they'll turn.", evict[0].row_ref))
+    if "lease_end" in cols:
+        mtm = [u for u in occ if u.month_to_month]
+        hold = [u for u in occ if not u.month_to_month and u.lease_end is not None and u.lease_end < as_of]
+        m.append(Metric("Month-to-month leases", len(mtm), "Occupied units whose lease end says MTM / month-to-month"))
+        m.append(Metric("Leases past their end date (holdover)", len(hold), f"Occupied units whose lease end is before the as-of date ({as_of.isoformat()})"))
+    both = [u for u in units if u.sqft and u.market_rent is not None]
+    if both:
+        m.append(Metric("Average market rent per sq ft", sum(u.market_rent for u in both) / sum(u.sqft for u in both),
+                        f"Market rent / sq ft over {len(both)} units with both"))
+    paid_sf = [u for u in occ if u.sqft and u.rent]
+    if paid_sf:
+        m.append(Metric("Average in-place rent per sq ft (occupied)", sum(u.rent for u in paid_sf) / sum(u.sqft for u in paid_sf),
+                        f"In-place rent / sq ft over {len(paid_sf)} occupied units with both"))
+    if "lease_start" in cols:
+        start = date.fromordinal(as_of.toordinal() - RECENT_DAYS)
+        recent = [u for u in occ if u.rent and u.lease_start is not None and start < u.lease_start <= as_of]
+        others = [u for u in occ if u.rent and u not in recent]
+        m.append(Metric(RECENT["count"], len(recent),
+                        f"Occupied units with a lease start after {start.isoformat()} and on or before {as_of.isoformat()}; new leases and renewals (the file doesn't say which)"))
+        if recent:
+            avg_recent = sum(u.rent for u in recent) / len(recent)
+            m.append(Metric(RECENT["avg"], avg_recent, "In-place rent of those units / their count"))
+            mk = [u for u in recent if u.market_rent]
+            if mk:
+                m.append(Metric(RECENT["vs_market"], sum(u.rent for u in mk) / sum(u.market_rent for u in mk) - 1,
+                                f"In-place / market rent over {len(mk)} recent leases with a market rent, minus 1"))
+            if others:
+                # Same units' mix matters: a recent 3-bed vs older 1-beds isn't a trade-out. Compare per floorplan only in the Unit Mix.
+                m.append(Metric(RECENT["vs_others"], avg_recent / (sum(u.rent for u in others) / len(others)) - 1,
+                                f"Average recent rent / average rent of the other {len(others)} occupied units, minus 1 (not mix-adjusted)"))
+    if "balance" in cols:
+        owe = [u for u in units if (u.balance or 0) > 0]
+        credit = [u for u in units if (u.balance or 0) < 0]
+        m.append(Metric("Units with a balance owed", len(owe), f"Units with a positive '{columns['balance']}'"))
+        m.append(Metric("Balances owed (total)", sum(u.balance for u in owe), f"Sum of positive '{columns['balance']}' values"))
+        if credit:
+            m.append(Metric("Prepaid / credit balances (total)", sum(u.balance for u in credit), f"Sum of negative '{columns['balance']}' values"))
+        big = [u for u in owe if u.rent and u.balance > u.rent]
+        m.append(Metric("Units owing more than one month's rent", len(big), "Balance owed > that unit's in-place rent"))
+        if owe:
+            flags.append(Flag("info", "rent_roll", f"{len(owe)} unit(s) owe a total of {sum(u.balance for u in owe):,.2f} as of the rent roll date. The rent roll doesn't age it; ask for the delinquency / aged receivables report.", header_ref_balance(owe)))
 
 
 def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell]]) -> date | None:
@@ -520,6 +625,18 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
     unreadable_refs: set[str] = set()
+    prefixed: dict[str, str] = {}  # "2-101" -> "101", units named with their building
+    # Units numbered per building (Bldg 1 #101 and Bldg 2 #101): name every unit building-unit so none is dropped as a duplicate.
+    per_building = False
+    if "building" in cols:
+        seen_in: dict[str, set[str]] = defaultdict(set)
+        for row in grid[h_idx + h_rows :]:
+            uc, bc = _get(row, cols, "unit"), _get(row, cols, "building")
+            if uc is not None and bc is not None and not uc.is_empty and not bc.is_empty:
+                t = _norm(uc.text)
+                if not (t.startswith(TOTAL_WORDS) or t.endswith(("total", "subtotal"))):
+                    seen_in[uc.text].add(bc.text)
+        per_building = any(len(bs) > 1 for bs in seen_in.values())
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -551,6 +668,12 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
         uid = unit_cell.text
+        bldg_cell = _get(row, cols, "building")
+        if per_building and bldg_cell is not None and not bldg_cell.is_empty:
+            b = bldg_cell.text
+            if not _norm(uid).startswith(_norm(b) + " "):  # "1-101" already names its building
+                prefixed[f"{b}-{uid}"] = uid
+                uid = f"{b}-{uid}"  # "2-101": Building 2, unit 101
         if _is_heading_row(row, cols, unit_cell):
             in_future = any(w in _norm(uid) for w in FUTURE_WORDS)
             flags.append(Flag("info", "rent_roll", f"Skipped a heading row, not a unit: '{uid}'." + (" Rows under it are future residents and aren't counted." if in_future else ""), unit_cell.ref))
@@ -621,6 +744,13 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             month_to_month=bool(le_cell and lease_end is None and _norm(le_cell.text) in MTM_WORDS),
         )
         units.append(u)
+        u.lease_state = _lease_state(raw_status, status)
+        bal_cell = _get(row, cols, "balance")
+        if bal_cell is not None and not bal_cell.is_empty:
+            if _unreadable(bal_cell):
+                flags.append(Flag("warning", "rent_roll", f"Unit {uid}: balance '{bal_cell.text}' couldn't be read as a number; left out of the balance totals.", bal_cell.ref))
+            else:
+                u.balance, u.balance_ref = bal_cell.number, bal_cell.ref
         sub_cell = _get(row, cols, "subsidy")
         if sub_cell is not None:
             kind = _read_subsidy_cell(sub_cell)
@@ -675,6 +805,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
     if not units:
         raise ValueError("Found the header row but no unit rows under it.")
+    if prefixed:
+        flags.append(Flag("info", "rent_roll", f"Units are numbered per building ({columns['building']} column), so each unit is named building-unit, e.g. '{next(u.unit for u in units if u.unit in prefixed)}'.", header_row[cols['building']].ref))
 
     first_ref, last_ref = units[0].row_ref, units[-1].row_ref
     span = f"{len(units)} unit rows, {first_ref} to {last_ref}"
@@ -722,6 +854,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
             m.append(Metric("Economic occupancy (rent roll)", total_rent / sum(u.market_rent for u in mk), "In-place rent of occupied units / market rent of all units"))
 
     _subsidy_metrics(units, occ, m, flags)
+    _leasing_metrics(units, occ, vac, cols, columns, as_of, m, flags)
 
     # Unit mix
     groups: dict[str, list[Unit]] = defaultdict(list)

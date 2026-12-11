@@ -18,6 +18,21 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - A T-12 line whose last 3 months are far from its 12-month pace (an insurance bill paid once, a one-off repair) gets a warning, since T-3 annualized multiplies it by 4.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### Expert panel audit fixes (Dec 11, 2026)
+- Lines printed under the T-12's NOI row (capex, loan payments, owner items) stay below NOI even with no section header. "Net Cash Flow" is read as a subtotal. Before, with no printed NOI to tie to, they could land in operating expenses with no error.
+- Actual vs budget T-12s ("Jan 2026 Actual | Jan 2026 Budget | Var"): the actual columns are read, budget and variance columns left out, with a note. A statement with fewer than 12 months gets a plain message saying why it isn't read.
+- Rent rolls that number units per building (Bldg 1 #101 and Bldg 2 #101) keep every unit, named building-unit. Before, the second building's units were dropped as duplicates (with errors).
+- CSVs saved by Excel on Windows keep their text ("Studio – A" no longer turns into "Studio � A").
+- `oyu rent-roll.xlsx t12.xlsx` works without flags, and errors print one plain line instead of a Python traceback.
+- Rent roll: leased %, exposure, units on notice (re-leased or not), pre-leased vacants, units in eviction (a warning), month-to-month vs holdover leases, market and in-place rent per sq ft, leases signed in the last 90 days vs market and vs the rest of the rent roll, and balances owed when the file has a balance column. Each only when the file shows what it needs; leased % and exposure are skipped (with a note) when the statuses don't say who's on notice.
+- Unit Mix adds market and in-place rent per sq ft and loss-to-lease % by floorplan.
+- Operating Statement: a Net rental income subtotal, and income lines as % of GPR for the T-12 and T-3 (so rising concessions or bad debt show up).
+- Reconciliation: a new check of the T-12's last-month net rental income vs the rent roll's in-place rent (5% tolerance), and a CLOSE result for checks that pass but use more than 80% of their tolerance. The Larkspur Flats sample now shows 1 warning on purpose: its last T-12 month runs 5.6% above what the leases pay.
+- Quick Underwrite tab: type a price, loan, rate and amortization (and optionally a management fee %, year-1 taxes, insurance and reserves per unit) and get cap rate, price per unit and sq ft, LTV, debt yield, debt service, DSCR and cash flow after debt service, on T-12 and on T-3 income with T-12 expenses. Every input starts blank; nothing is assumed.
+- Sources tab lists each input file with its SHA-256 fingerprint, so a workbook can be tied to the exact files it came from. The files are still not kept.
+- Review screen shows the checks that passed (tie-outs, cross-checks) next to the flags, plus leased %, exposure and T-3 NOI on top.
+- Model Link: 13 new keys added at the end (net rental income, leased %, exposure, notices, MTM, holdover, rent per sq ft, recent leases, balances owed). Existing rows didn't move.
+
 ### PDFs
 - Text-based PDF rent rolls and T-12s go through the same pipeline as Excel and CSV (`oyu/pdf.py`, using pdfminer.six). Columns are laid out from where the text sits on the page; repeated page titles, headers and "Page N of M" footers are dropped; every number points to its page, line and column. No OCR, no AI.
 - Flags instead of guesses: numbers run together, a value that lines up with no column, overprinted text, pages with no text. Scanned or password-protected PDFs are refused with a plain message.
