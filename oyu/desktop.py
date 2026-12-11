@@ -97,8 +97,21 @@ def _run_cli(argv: list[str]) -> int:
     except SystemExit as e:  # argparse errors
         code = e.code if isinstance(e.code, int) else 2
     if dropped and getattr(sys, "frozen", False):
-        input("\nPress Enter to close this window.")
+        _pause()
     return code
+
+
+def _pause() -> None:
+    """Hold the window open so the result can be read. With no console attached (stdin missing, closed or not a
+    terminal) there is no window to hold and nobody to press Enter, so skip it: the workbook is already written,
+    and the exit code must stay the command's own, not a crash."""
+    stdin = sys.stdin
+    try:
+        if stdin is None or stdin.closed or not stdin.isatty():
+            return
+        input("\nPress Enter to close this window.")
+    except (EOFError, OSError, RuntimeError, ValueError, KeyboardInterrupt):
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
