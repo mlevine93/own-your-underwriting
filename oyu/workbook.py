@@ -1178,6 +1178,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         book.formula(ws, r, 2, f, "", fmt, bold=True)
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
     _rehab_block(book, ws, ctx, row, years)
+    _exit_cap_sensitivity(book, ws)
     ws.cell(row=37, column=1, value=(
         "Year 1 is the Quick Underwrite T-12 column, with your tax, insurance and management changes. Each later year grows by the rates above. "
         "Reserves and debt service come from the Quick Underwrite tab and stay flat. Sale price uses year-6 NOI (the buyer's first year). "
@@ -1230,6 +1231,34 @@ def _rehab_block(book: Book, ws, ctx: Ctx, row, years: list[str]) -> None:
         "Renovation cost is in capital spending (row 18), below NOI. Added rent is in total income (row 14) and is not grown. "
         "Downtime and vacancy while a unit is being renovated are not modeled; cut the months of premium in the renovation year to allow for them.")
     ).font = _font(GREY, italic=True)
+
+
+SN = 50  # exit cap sensitivity block on the Pro Forma tab, below the renovations
+SN_STEPS = (-2, -1, 0, 1, 2)
+
+
+def _exit_cap_sensitivity(book: Book, ws) -> None:
+    """Levered IRR and equity multiple at your exit cap and at steps above and below it. The step is typed; blank = no
+    table, so no spread is assumed. Each row re-prices only the year-5 sale; every other cash flow is row 31's."""
+    ws.cell(row=SN, column=1, value="Exit cap sensitivity (levered)").font = _font(NAVY, True)
+    ws.cell(row=SN + 1, column=1, value="Step between exit caps")
+    c = ws.cell(row=SN + 1, column=2)
+    c.fill, c.number_format, c.font = INPUT_FILL, '0.00%', _font(BLUE)
+    ws.cell(row=SN + 1, column=4, value="Blank = no table. A step of 0.25% shows your exit cap -0.50% to +0.50%").font = _font(GREY, italic=True)
+    _header_row(ws, SN + 2, ["Exit cap", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Levered IRR", "Equity multiple"], set())
+    for i, k in enumerate(SN_STEPS):
+        r = SN + 3 + i
+        cap = f"$B$8+{k}*$B${SN + 1}" if k else "$B$8"
+        book.formula(ws, r, 1, f'IF(OR(N($B${SN + 1})<=0,N($B$8)=0,$B$31="",{cap}<=0),"",{cap})', "", '0.00%', bold=k == 0)
+        for col in "BCDEF":
+            book.formula(ws, r, ord(col) - 64, f'IF($A{r}="","",{col}$31)', "", MONEY)
+        book.formula(ws, r, 7, f'IF($A{r}="","",G21+H16/$A{r}*(1-N($B$9))+N(G26))', "", MONEY)
+        book.formula(ws, r, 8, f'IF($A{r}="","",IRR(B{r}:G{r}))', "", PCT, bold=k == 0)
+        book.formula(ws, r, 9, f'IF(OR($A{r}="",N(B{r})>=0),"",SUM(C{r}:G{r})/-B{r})', "", '0.00"x"', bold=k == 0)
+    ws.cell(row=SN + 3 + len(SN_STEPS), column=1, value=(
+        "The middle row is your exit cap and matches the levered IRR above. Only the sale price changes from row to row; "
+        "cash flow, selling costs and the loan payoff are the same.")).font = _font(GREY, italic=True)
+    ws.column_dimensions["I"].width = 15
 
 
 # ---------- summary ----------
