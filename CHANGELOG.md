@@ -20,6 +20,14 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Unit mix by bedroom count: Studio, 1, 2, 3 and 4+ bed rows on the Unit Mix tab (units, % of units, occupancy, average sq ft, market and in-place rent), as formulas off new Beds / Baths columns on the clean rent roll. Counts come from a beds/baths column (exact header names) or the floorplan name ("1x1", "2 BR / 2 BA", "2 Bed 1 Bath", "1/1", "Studio"). A plan code like "A1" says nothing, so those units go under "Not shown" with a note; a junior one-bedroom is never assigned. When every unit has a count, the Summary adds total bedrooms and market rent per bedroom. Seventeen new Model Link keys at the end.
 - Lease expirations in dollars: the Lease Expirations tab adds the in-place rent rolling each month, its % of in-place rent and a running %, with a total that must tie to in-place rent. Below it, the expired row is split into leases marked month-to-month and leases past their end date (holdover), with counts and rent. The Summary adds leases and rent expiring in the next 12 months, that rent as a % of in-place rent, and the % of rent that's month-to-month or past lease end. All formulas, so changing the as-of date re-buckets the dollars too. Four new Model Link keys at the end.
 - Rent trade-outs: leases that started in the last 90 days, split into new leases and renewals, each with a count, average rent, and trade-out against the rent on the lease before (average $ per lease and %). New vs renewal comes from a lease type column ("New Lease", "Renewal"), or else a move-in date more than 31 days before the lease start means a renewal. The prior rent comes from a prior/previous rent column. Exact header names only, so "Prior Balance" or "Move In Special" is never read as these, and "Previous Rent Amt" is no longer mistaken for the rent column. Leases that say neither new nor renewal are listed on Flags and left out of the split. Summary formulas, new clean rent roll columns (Move-in, New / renewal, Prior rent, Trade-out) and twelve Model Link keys at the end.
+- Lease date checks. Each problem is a warning naming the cell to fix; nothing is changed or dropped:
+  - a lease end on or before its start
+  - a year that's almost surely a typo (before 1980, or more than 10 years past the as-of date)
+  - a lease over 36 months
+  - a move-in more than a month after the lease start
+  - a vacant unit with a resident whose lease runs past the as-of date
+
+  Occupied units whose lease starts after the as-of date (usually an early renewal) get one info note. The clean rent roll gets a "Lease date check" column, and the Summary counts units with an issue.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
 ### Fill your own template (Dec 11, 2026)

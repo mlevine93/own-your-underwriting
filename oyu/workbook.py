@@ -254,6 +254,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     conc = "concession" in rr.columns or any(u.concession for u in rr.units)
     beds = bool(rr.bed_mix)
     trade = any(f in rr.columns for f in ("prior_rent", "move_in", "lease_type"))
+    dates = "lease_start" in rr.columns or "lease_end" in rr.columns
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
     cols += ["Notice / pre-lease"] if states else []
@@ -261,6 +262,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     cols += ["Concession (monthly)", "Effective rent", "Concession cell"] if conc else []
     cols += ["Beds", "Baths", "Beds read from"] if beds else []
     cols += ["Move-in", "New / renewal", "Prior rent", "Trade-out"] if trade else []
+    cols += ["Lease date check"] if dates else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
@@ -272,7 +274,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
                       ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
                       ("beds", "Beds"), ("move_in", "Move-in"), ("kind", "New / renewal"), ("prior", "Prior rent"),
-                      ("trade", "Trade-out")):
+                      ("trade", "Trade-out"), ("date_check", "Lease date check")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -292,6 +294,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Beds"], vals["Baths"], vals["Beds read from"] = u.beds, u.baths, u.beds_ref or None
         if trade:
             vals["Move-in"], vals["New / renewal"], vals["Prior rent"] = u.move_in, u.lease_kind or None, u.prior_rent
+        if dates:
+            vals["Lease date check"] = u.date_issue or None
         if conc:
             vals["Concession (monthly)"] = u.concession
             vals["Concession cell"] = u.concession_ref or None
@@ -305,7 +309,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)", "Prior rent") else DATE if name == "Move-in" else (
                 "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
             color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
-            if name in ("Status", "New / renewal"):
+            if name in ("Status", "New / renewal", "Lease date check"):
                 color = BLACK  # our reading of the status word / the lease type or move-in date
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
         ltl = (u.market_rent - u.rent) if u.status == "occupied" and u.rent and u.market_rent else ""
@@ -321,7 +325,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([50] if dates else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -368,6 +372,9 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
             out[CONC["pct"]] = f'IFERROR({c}/{ip},"")'
         if (eff := S.get(CONC["effective"])):
             out[CONC["avg_effective"]] = f'IFERROR({eff}/SUMPRODUCT({paid}),"")'
+    if (DC := r.get("date_check")):
+        from .rentroll import DATE_CHECK_METRIC
+        out[DATE_CHECK_METRIC] = f"COUNTA({DC})"
     if (Bd := r.get("beds")):
         out["Total bedrooms"] = f"SUM({Bd})"
         if (m := S.get("Market rent, all units (monthly)")):
@@ -1309,6 +1316,8 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         for what, fmt in (("count", COUNT), ("avg", MONEY), ("dollars", MONEY), ("pct", PCT)):
             key = {"count": f"{k}_leases_90d", "avg": f"{k}_lease_avg_rent_90d", "dollars": f"trade_out_{k}_dollars", "pct": f"trade_out_{k}_pct"}[what]
             rows.append((key, trade_name(kind, what), summary(trade_name(kind, what), fmt)))
+    from .rentroll import DATE_CHECK_METRIC
+    rows.append(("lease_date_issues", DATE_CHECK_METRIC, summary(DATE_CHECK_METRIC, COUNT)))
     return rows
 
 

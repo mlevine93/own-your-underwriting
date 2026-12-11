@@ -182,6 +182,7 @@ class Unit:
     move_in: date | None = None
     lease_kind: str = ""  # "New" or "Renewal" from a lease type column or move-in vs lease start; "" = not shown
     lease_kind_ref: str = ""
+    date_issue: str = ""  # plain-English lease date problem found by _lease_date_checks ("" = none)
 
     @property
     def subsidized(self) -> bool:
@@ -773,6 +774,49 @@ def _read_beds(u: Unit, row: list[Cell], cols: dict[str, int], fp_cell: Cell | N
             u.baths = bb[1]
 
 
+DATE_CHECK_METRIC = "Units with a lease date issue"
+MAX_LEASE_MONTHS = 36  # longer than this is flagged as a likely typo; multifamily leases are rarely past 24 months
+OLDEST_YEAR = 1980  # a lease date before this is almost surely a typo
+
+
+def _months(a: date, b: date) -> int:
+    return (b.year - a.year) * 12 + (b.month - a.month)
+
+
+def _lease_date_checks(units: list[Unit], as_of: date, flags: list[Flag]) -> list[Unit]:
+    """Plain checks on each unit's lease dates. Each problem is a warning naming the cell; nothing is changed."""
+    bad: list[Unit] = []
+    future: list[Unit] = []
+    for u in units:
+        s, e = u.lease_start, u.lease_end
+        issues = []
+        for d, what, ref in ((s, "lease start", u.refs.get("lease_start")), (e, "lease end", u.refs.get("lease_end")),
+                             (u.move_in, "move-in", u.refs.get("move_in"))):
+            if d and (d.year < OLDEST_YEAR or d.year > as_of.year + 10):
+                issues.append((f"{what} {d.isoformat()} looks like a typo", ref))
+        if s and e and e <= s:
+            issues.append((f"lease end {e.isoformat()} is on or before lease start {s.isoformat()}", u.refs.get("lease_end")))
+        elif s and e and _months(s, e) > MAX_LEASE_MONTHS:
+            issues.append((f"lease runs {_months(s, e)} months ({s.isoformat()} to {e.isoformat()}), over {MAX_LEASE_MONTHS}", u.refs.get("lease_end")))
+        if u.status == "occupied" and s and s > as_of and not (u.move_in and u.move_in <= as_of):
+            future.append(u)  # usually a renewal signed early; a note, not a problem
+        if u.move_in and s and (u.move_in - s).days > RENEWAL_GAP_DAYS:
+            issues.append((f"move-in {u.move_in.isoformat()} is after lease start {s.isoformat()}", u.refs.get("move_in") or u.row_ref))
+        if u.status == "vacant" and e and e > as_of and u.tenant and _status(u.tenant) != "vacant":
+            issues.append((f"vacant, but has a resident ({u.tenant}) with a lease to {e.isoformat()}", u.refs.get("lease_end")))
+        if issues:
+            u.date_issue = "; ".join(t for t, _ in issues)
+            bad.append(u)
+            for text, ref in issues:
+                flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: {text}. Check the lease dates.", ref or u.row_ref))
+    if future:
+        flags.append(Flag("info", "rent_roll", f"{len(future)} occupied unit(s) have a lease starting after the as-of date ({as_of.isoformat()}): "
+                          f"{', '.join(u.unit for u in future[:10])}{'...' if len(future) > 10 else ''}. Usually a renewal signed early, counted as occupied "
+                          "at its printed rent. If one is a new resident who hasn't moved in, set it to vacant on the review screen.",
+                          future[0].refs.get("lease_start") or future[0].row_ref))
+    return bad
+
+
 RENEWAL_GAP_DAYS = 31  # a move-in more than this many days before the lease start means the resident renewed
 
 
@@ -780,6 +824,8 @@ def _read_lease_kind(u: Unit, row: list[Cell], cols: dict[str, int], serial_date
     """New lease or renewal: a lease type column wins; otherwise a move-in date well before the lease start is a renewal."""
     mi_cell = _get(row, cols, "move_in")
     u.move_in = _lease_date(mi_cell, "move_in", serial_dates) if mi_cell is not None else None
+    if mi_cell is not None:
+        u.refs["move_in"] = mi_cell.ref
     lt = _get(row, cols, "lease_type")
     if lt is not None and not lt.is_empty:
         words = f" {_norm(lt.text)} "
@@ -1003,7 +1049,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             lease_start=lease_start,
             lease_end=lease_end,
             row_ref=unit_cell.ref,
-            refs={"market_rent": mkt_ref, "rent": rent_ref, "sqft": sqft_ref},
+            refs={"market_rent": mkt_ref, "rent": rent_ref, "sqft": sqft_ref,
+                  "lease_start": ls_cell.ref if ls_cell is not None else "", "lease_end": le_cell.ref if le_cell is not None else ""},
             month_to_month=bool(le_cell and lease_end is None and _norm(le_cell.text) in MTM_WORDS),
         )
         units.append(u)
@@ -1153,6 +1200,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
 
     _subsidy_metrics(units, occ, m, flags)
     _leasing_metrics(units, occ, vac, cols, columns, as_of, m, flags)
+    if "lease_start" in cols or "lease_end" in cols:
+        bad = _lease_date_checks(units, as_of, flags)
+        m.append(Metric(DATE_CHECK_METRIC, len(bad), "Units whose lease dates fail a check on the Flags tab (end on or before start, typo years, "
+                        f"a lease over {MAX_LEASE_MONTHS} months, move-in after lease start, a vacant unit with a current resident)"))
 
     # Unit mix
     groups: dict[str, list[Unit]] = defaultdict(list)
