@@ -105,6 +105,10 @@ docker run --rm -p 127.0.0.1:8000:8000 oyu
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
+## Share a file safely
+
+`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
+
 ## Review and re-map
 
 In the web app, press **Review** instead of downloading straight away. You'll see every flag and every T-12 line the tool wasn't sure about, each with a category picker. Press **Recheck** to see the new tie-outs, then download the workbook. **Download my mapping file** saves your choices so the next upload maps those lines the same way.
