@@ -18,6 +18,11 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - A T-12 line whose last 3 months are far from its 12-month pace (an insurance bill paid once, a one-off repair) gets a warning, since T-3 annualized multiplies it by 4.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### PDFs
+- Text-based PDF rent rolls and T-12s go through the same pipeline as Excel and CSV (`oyu/pdf.py`, using pdfminer.six). Columns are laid out from where the text sits on the page; repeated page titles, headers and "Page N of M" footers are dropped; every number points to its page, line and column. No OCR, no AI.
+- Flags instead of guesses: numbers run together, a value that lines up with no column, overprinted text, pages with no text. Scanned or password-protected PDFs are refused with a plain message.
+- Larkspur Flats and Juniper Court printed as PDFs for tests (`scripts/make_pdf_samples.py`, `tests/fixtures/pdf/`). They give the same numbers as the Excel and CSV versions.
+
 ### One clean workbook
 - Summary, Unit Mix, Rent Roll (clean), Lease Expirations, T-12 by Category, T-12 (mapped), Reconciliation, Flags and Sources tabs.
 - Every summary number points to the cells it came from.
@@ -39,4 +44,4 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - 104 tests, run on Python 3.11, 3.12 and 3.13 on every change.
 
 ### Not yet
-- PDFs and scanned statements, offering memos, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+- Scanned PDFs, offering memos, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).

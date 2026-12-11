@@ -19,7 +19,7 @@ Last checked: Dec 6, 2026. Re-check before launch and every quarter.
 | AI reads your documents | No. Plain rules | Yes, Anthropic's API; says it never trains on your files [1] | "Claude, ChatGPT and Copilot can underwrite multifamily deals" [3] |
 | Checks that totals tie out | Yes, to the file's own totals, plus rent roll vs T-12 | Yes, a "Does it foot?" report [2] | Not stated [3] |
 | Shows where each number came from | Yes, the cell | Yes, click-to-verify [2] | Not stated [3] |
-| Reads PDFs | Not yet | Not stated on pricing page [2] | Yes: "Excel and PDF files from Yardi, Entrata, ResMan, AMSI and other property management systems" [3] |
+| Reads PDFs | Text PDFs, yes (tested on synthetic PDFs only). Scanned PDFs, no | Not stated on pricing page [2] | Yes: "Excel and PDF files from Yardi, Entrata, ResMan, AMSI and other property management systems" [3] |
 | Source code you can read and change | Yes, AGPLv3 | Not stated on their site | Not stated on their site |
 | Price | Free to self-host. Hosted plans proposed, not final | $0 trial (3 docs), $9 for your first paid doc then $19 per doc, or $49 or $99 a month [2] | Not listed; "Get a Demo" [3] |
 
@@ -27,7 +27,7 @@ Last checked: Dec 6, 2026. Re-check before launch and every quarter.
 
 - Radix reads PDFs and files from Yardi, Entrata, ResMan and AMSI, and names customers including Nuveen, Alliance Residential, Berkadia and Avenue5 [3]. Its press release on buying redIQ says redIQ was used on about 30% of multifamily transactions and processed over 500,000 rent rolls in 2023 (vendor claims) [4]. We have tested zero real property files so far.
 - CleanRoll already checks the math and links each number to its source, like we do, and runs in the browser with nothing to install [1][2].
-- We don't read PDFs yet. It's on the [roadmap](ROADMAP.md).
+- We read text PDFs but not scanned ones, and our PDF reader has only been tested on synthetic files. Scanned PDFs are on the [roadmap](ROADMAP.md).
 
 ## Other tools worth knowing
 

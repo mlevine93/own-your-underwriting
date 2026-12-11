@@ -9,6 +9,8 @@ underwriting.xlsx
 # Never commit real deal files. Put them here; this folder is ignored.
 private/
 *.pdf
+# ...except our own synthetic test PDFs, built by scripts/make_pdf_samples.py
+!tests/fixtures/pdf/*.pdf
 *.db
 
 # landing page

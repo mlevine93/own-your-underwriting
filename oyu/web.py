@@ -99,8 +99,8 @@ tr.review{background:#fef3c7} .sev-error{color:#b91c1c;font-weight:600} .sev-war
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
 <form id="f" action="/process" method="post" enctype="multipart/form-data">
-<label>Rent roll <small>.xlsx or .csv</small><input type="file" name="rent_roll" accept=".xlsx,.csv"></label>
-<label>T-12 <small>.xlsx or .csv, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv"></label>
+<label>Rent roll <small>.xlsx, .csv or text PDF</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
+<label>T-12 <small>.xlsx, .csv or text PDF, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 {extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>

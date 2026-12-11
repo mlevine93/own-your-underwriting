@@ -47,10 +47,15 @@ def process(
 ) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
-    rr = parse_rent_roll(pick_sheet(read_sheets(*rent_roll)), as_of=as_of) if rent_roll else None
-    units = len(rr.units) if rr else None
-    tt = parse_t12(read_grid(*t12), units=units, mapping=mapping) if t12 else None
     flags: list[Flag] = []
+    rr_grid = pick_sheet(read_sheets(*rent_roll)) if rent_roll else None
+    rr = parse_rent_roll(rr_grid, as_of=as_of) if rr_grid is not None else None
+    units = len(rr.units) if rr else None
+    t12_grid = read_grid(*t12) if t12 else None
+    tt = parse_t12(t12_grid, units=units, mapping=mapping) if t12_grid is not None else None
+    # What the PDF reader wasn't sure of (see oyu/pdf.py); empty for Excel and CSV.
+    for source, grid in (("rent_roll", rr_grid), ("t12", t12_grid)):
+        flags += [Flag(sev, source, msg, ref) for sev, msg, ref in getattr(grid, "notes", [])]
     metrics: list[tuple[str, Metric]] = []
     if rr:
         flags += rr.result.flags

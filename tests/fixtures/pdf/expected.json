@@ -1,0 +1,30 @@
+{
+  "note": "Same data as the files named in 'source'; right answers are in 'answers' (built by make_samples.py / make_edge_samples.py).",
+  "files": {
+    "larkspur-rent-roll.pdf": {
+      "kind": "rent_roll",
+      "source": "samples/larkspur-flats-rent-roll.xlsx",
+      "answers": "samples/expected.json#rent_roll"
+    },
+    "larkspur-t12.pdf": {
+      "kind": "t12",
+      "source": "samples/larkspur-flats-t12.xlsx",
+      "answers": "samples/expected.json#t12"
+    },
+    "juniper-subtotals.pdf": {
+      "kind": "rent_roll",
+      "source": "tests/fixtures/edge/juniper-subtotals.xlsx",
+      "answers": "tests/fixtures/edge/expected.json"
+    },
+    "juniper-future-residents.pdf": {
+      "kind": "rent_roll",
+      "source": "tests/fixtures/edge/juniper-future-residents.csv",
+      "answers": "tests/fixtures/edge/expected.json"
+    },
+    "image-only.pdf": {
+      "kind": "refused",
+      "source": null,
+      "answers": null
+    }
+  }
+}
