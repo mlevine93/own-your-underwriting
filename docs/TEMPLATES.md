@@ -20,6 +20,12 @@ Three things make it safe to build on:
 - **Excel names.** Each value cell has a workbook name, `oyu_` plus the key (`oyu_t12_noi`, `oyu_t3a_noi`,
   `oyu_physical_occupancy`, `oyu_t12_payroll` ...).
 - **Live.** The values are formulas back to the Summary and Operating Statement, so a re-mapped line flows through.
+- **Short statements stay honest.** On a 3-11 month statement (year-to-date, short history) every `t12_*` key is
+  blank, so a model pointed at `oyu_t12_noi` never shows six months as a year. The `annualized_*` keys
+  (`annualized_noi`, `annualized_total_income`, `annualized_total_opex`, `annualized_net_rental_income`) carry
+  the months x 12/n, and `statement_months` says how many months there were. On a full T-12 they equal the
+  `t12_*` values, so a template that wants a number either way can point at `annualized_noi` and check
+  `statement_months`.
 
 Two ways to use it:
 

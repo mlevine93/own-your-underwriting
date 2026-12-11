@@ -21,9 +21,17 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 ### Fill your own template (Dec 11, 2026)
 - `oyu ... --fill my-model.xlsx --fill-map map.csv`, or "Fill your own model" on the web page: our numbers go into a copy of your own underwriting template, in the cells your map names (or cells you've named `oyu_<key>`). Only those cells change; charts, macros, validation and every other part of the file are copied unchanged. Formula cells are skipped unless you say otherwise; blank keys stay blank. See docs/TEMPLATES.md.
 
+### Review screen: fix a unit's status (Dec 11, 2026)
+- The review screen lists rent roll units it wasn't sure about (tick "Show all units" for every one). Set a unit to occupied, vacant, non-revenue or the like, press Recheck, and occupancy, rents and the reconciliation update. Each change is listed on the Flags tab with the status the file printed.
+
+### Short operating statements (Dec 11, 2026)
+- Statements with 3 to 11 months (year-to-date, a property with a short history) are now read instead of refused, and labeled for what they are: "NOI (T-6)" for the six months, "NOI (T-6 annualized)" for six months x 12/6. Nothing is called a T-12 unless it has 12 months. A warning says it isn't a full year and that seasonal lines (utilities, snow, turnover, taxes and insurance paid in lumps) can make the annualized figure wrong.
+- The Operating Statement adds an annualized column; the Quick Underwrite and the reconciliation's yearly GPR check use it. Model Link leaves every `t12_*` key blank on a short statement and adds `statement_months` and `annualized_*` keys at the end. 1-2 month statements are still refused, with a plain message.
+- Month columns that skip a month (Jan, Feb, Apr) get a warning, on any statement.
+
 ### Expert panel audit fixes (Dec 11, 2026)
 - Lines printed under the T-12's NOI row (capex, loan payments, owner items) stay below NOI even with no section header. "Net Cash Flow" is read as a subtotal. Before, with no printed NOI to tie to, they could land in operating expenses with no error.
-- Actual vs budget T-12s ("Jan 2026 Actual | Jan 2026 Budget | Var"): the actual columns are read, budget and variance columns left out, with a note. A statement with fewer than 12 months gets a plain message saying why it isn't read.
+- Actual vs budget T-12s ("Jan 2026 Actual | Jan 2026 Budget | Var"): the actual columns are read, budget and variance columns left out, with a note.
 - Rent rolls that number units per building (Bldg 1 #101 and Bldg 2 #101) keep every unit, named building-unit. Before, the second building's units were dropped as duplicates (with errors).
 - CSVs saved by Excel on Windows keep their text ("Studio – A" no longer turns into "Studio � A").
 - `oyu rent-roll.xlsx t12.xlsx` works without flags, and errors print one plain line instead of a Python traceback.

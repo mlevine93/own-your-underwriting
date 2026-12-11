@@ -135,6 +135,43 @@ class T12:
     printed_totals: dict[str, tuple[float, str]] = field(default_factory=dict)  # "income"/"expense"/"noi" -> (file's own total, cell ref)
     property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
 
+    @property
+    def n_months(self) -> int:
+        return len(self.month_labels)
+
+    @property
+    def partial(self) -> bool:
+        """Fewer than 12 months (a year-to-date or short statement)."""
+        return self.n_months < 12
+
+    @property
+    def period(self) -> str:
+        """'T-12', or 'T-6' for a six-month statement: what the totals actually cover."""
+        return f"T-{self.n_months}"
+
+    @property
+    def annual(self) -> str:
+        """Label for the yearly figure: 'T-12', or 'T-6 annualized' when it is months x 12/n."""
+        return self.period if not self.partial else f"{self.period} annualized"
+
+    @property
+    def factor(self) -> float:
+        return 12 / self.n_months
+
+
+# Statements shorter than this aren't read: 1-2 months annualized say almost nothing about a year.
+MIN_MONTHS = 3
+
+
+def _month_gaps(header: list[Cell], month_cols: list[int]) -> list[str]:
+    """Months missing between the first and last column (needs years on every header). Empty when consecutive."""
+    keys = [_month_key(header[i]) for i in month_cols]
+    if any(k is None or not k[0] for k in keys):
+        return []
+    have = {k[0] * 12 + k[1] - 1 for k in keys}
+    lo, hi = min(have), max(have)
+    return [f"{MONTHS[o % 12].title()} {o // 12}" for o in range(lo, hi + 1) if o not in have]
+
 
 def _find_header(grid: Grid) -> tuple[int, list[int], int | None, list[int]] | None:
     """(header row, actual month columns, total column, budget/variance columns left out)."""
@@ -144,7 +181,7 @@ def _find_header(grid: Grid) -> tuple[int, list[int], int | None, list[int]] | N
         # Actual vs budget statements: read the actuals, leave out budget and variance columns.
         skipped = [i for i in all_months if _qualifier(row[i]) in ("budget", "variance")]
         month_cols = [i for i in all_months if i not in skipped]
-        if len(month_cols) >= 12 and (best is None or len(month_cols) > len(best[1])):
+        if len(month_cols) >= MIN_MONTHS and (best is None or len(month_cols) > len(best[1])):
             total_col = None
             for i, c in enumerate(row):
                 if i in all_months:
@@ -213,10 +250,10 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     found = _find_header(grid)
     if not found:
         n = _most_month_columns(grid)
-        if 0 < n < 12:
-            raise ValueError(f"Found only {n} month columns. This reads trailing-12 statements (12 or more months); a {n}-month or year-to-date "
-                             "statement isn't annualized automatically, so nothing would be a true T-12. Export 12 months if the property has them.")
-        raise ValueError("Couldn't find 12 month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
+        if 0 < n < MIN_MONTHS:
+            raise ValueError(f"Found only {n} month column(s). This reads operating statements with at least {MIN_MONTHS} months "
+                             "(12 for a true T-12); fewer months say too little about a year to annualize. Export more months if the property has them.")
+        raise ValueError("Couldn't find the month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
     h_idx, month_cols, total_col, skipped_cols = found
     header = grid[h_idx]
     if skipped_cols:
@@ -234,6 +271,18 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             total_col = None
         month_cols = month_cols[-12:]
     month_labels = [header[i].text for i in month_cols]
+    n_mo = len(month_cols)
+    period = f"T-{n_mo}"
+    annual = "T-12" if n_mo == 12 else f"{period} annualized"
+    factor = 12 / n_mo
+    gaps = _month_gaps(header, month_cols)
+    if gaps:
+        flags.append(Flag("warning", "t12", f"The month columns skip {', '.join(gaps[:3])}{' and more' if len(gaps) > 3 else ''}: "
+                          f"{month_labels[0]} to {month_labels[-1]} isn't {n_mo} months in a row. Check the export before relying on the totals.", header[month_cols[0]].ref))
+    if n_mo < 12:
+        flags.append(Flag("warning", "t12", f"This is a {n_mo}-month statement ({month_labels[0]} to {month_labels[-1]}), not a full T-12. "
+                          f"Totals are labeled {period}; the yearly figures are {period} x 12/{n_mo} ('{annual}'). Seasonal lines (utilities, snow, "
+                          "turnover, taxes and insurance paid in lumps) can make that wrong. Get the full 12 months before relying on it.", header[month_cols[0]].ref))
     label_col, account_col = _label_col(grid, h_idx + 1, month_cols[0])
 
     items: list[LineItem] = []
@@ -305,7 +354,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         file_total = row[total_col].number if total_col is not None and total_col < len(row) else None
         total_ref = row[total_col].ref if total_col is not None and total_col < len(row) else ""
         if file_total is not None and abs(file_total - computed) > 1.0:
-            flags.append(Flag("error", "t12", f"'{label}': 12 months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
+            flags.append(Flag("error", "t12", f"'{label}': {n_mo} months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
 
         line_section = section
         if section is None and grand_income_row is not None and r_i < grand_income_row:
@@ -349,6 +398,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
 
     income_t12 = sum(i.total for i in items if i.category and CATEGORY_GROUP[i.category] == "income")
     expense_t12 = sum(i.total for i in items if i.category and CATEGORY_GROUP[i.category] == "expense")
+    P = period
     income_t3 = t3([i for i in items if i.category and CATEGORY_GROUP[i.category] == "income"])
     expense_t3 = t3([i for i in items if i.category and CATEGORY_GROUP[i.category] == "expense"])
     for key, name, group in CATEGORIES:
@@ -360,12 +410,13 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             "Category": name,
             "Group": group,
             "Line items": len(its),
-            "T-12": total,
+            P: total,
+            **({annual: total * factor} if n_mo != 12 else {}),
             "T-3 annualized": t3(its),
-            "% of income (T-12)": (total / income_t12) if income_t12 else None,
+            f"% of income ({P})": (total / income_t12) if income_t12 else None,
         }
         if units:
-            row["Per unit (T-12)"] = total / units
+            row[f"Per unit ({annual})"] = total * factor / units
         cats.append(row)
         if key in DEDUCTIONS and total > 0:
             flags.append(Flag("warning", "t12", f"{name} totals +{total:,.0f}. Losses are usually negative on a T-12; check whether the file subtracts it elsewhere."))
@@ -378,31 +429,47 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     for it in items:
         if not it.category or CATEGORY_GROUP[it.category] not in ("income", "expense") or not it.total:
             continue
+        if n_mo <= 3:
+            break  # T-3 annualized is the whole statement; nothing to compare
         t3_line = sum(it.months[-3:]) * 4
-        if abs(t3_line - it.total) > max(0.5 * abs(it.total), floor):
-            flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but the 12 months total {it.total:,.0f}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
+        pace = it.total * factor
+        if abs(t3_line - pace) > max(0.5 * abs(pace), floor):
+            whole = f"the 12 months total {pace:,.0f}" if n_mo == 12 else f"the {n_mo} months annualize to {pace:,.0f}"
+            flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but {whole}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
 
     noi_t12 = income_t12 - expense_t12
     noi_t3 = income_t3 - expense_t3
     item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
     m = result.metrics
     nri = [i for i in items if i.category == "gpr" or i.category in DEDUCTIONS]
-    if any(i.category == "gpr" for i in items):
-        m.append(Metric("Net rental income (T-12)", sum(i.total for i in nri), "Gross potential rent less loss-to-lease, vacancy, concessions, bad debt and non-revenue units"))
-        m.append(Metric("Net rental income (T-3 annualized)", t3(nri), "Same lines, last 3 months x 4"))
-    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines (effective gross income); {item_span}"))
-    m.append(Metric("Total operating expenses (T-12)", expense_t12, "Sum of expense-category lines (excludes below-NOI items)"))
-    m.append(Metric("NOI (T-12)", noi_t12, "Total income - total operating expenses"))
-    m.append(Metric("Expense ratio (T-12)", expense_t12 / income_t12 if income_t12 else None, "Operating expenses / total income"))
-    m.append(Metric("Total income (T-3 annualized)", income_t3, f"Last 3 months ({', '.join(month_labels[-3:])}) x 4"))
-    m.append(Metric("Total operating expenses (T-3 annualized)", expense_t3, "Last 3 months x 4"))
-    m.append(Metric("NOI (T-3 annualized)", noi_t3, "T-3 income - T-3 expenses"))
+    ann_note = "" if n_mo == 12 else f"; {n_mo} months only"
+    nri_total = sum(i.total for i in nri)
+    has_gpr = any(i.category == "gpr" for i in items)
+    if has_gpr:
+        m.append(Metric(f"Net rental income ({P})", nri_total, "Gross potential rent less loss-to-lease, vacancy, concessions, bad debt and non-revenue units" + ann_note))
+        if n_mo != 12:
+            m.append(Metric(f"Net rental income ({annual})", nri_total * factor, f"{P} x 12/{n_mo}"))
+        if n_mo != 3:
+            m.append(Metric("Net rental income (T-3 annualized)", t3(nri), "Same lines, last 3 months x 4"))
+    m.append(Metric(f"Total income ({P})", income_t12, f"Sum of income-category lines (effective gross income); {item_span}{ann_note}"))
+    m.append(Metric(f"Total operating expenses ({P})", expense_t12, "Sum of expense-category lines (excludes below-NOI items)" + ann_note))
+    m.append(Metric(f"NOI ({P})", noi_t12, "Total income - total operating expenses" + ann_note))
+    m.append(Metric(f"Expense ratio ({P})", expense_t12 / income_t12 if income_t12 else None, "Operating expenses / total income"))
+    if n_mo != 12:
+        how = f"{P} x 12/{n_mo} ({month_labels[0]} to {month_labels[-1]}); not a full year, so seasonal lines can make it wrong"
+        m.append(Metric(f"Total income ({annual})", income_t12 * factor, how))
+        m.append(Metric(f"Total operating expenses ({annual})", expense_t12 * factor, how))
+        m.append(Metric(f"NOI ({annual})", noi_t12 * factor, how))
+    if n_mo != 3:  # a 3-month statement's annualized figures already are T-3 annualized
+        m.append(Metric("Total income (T-3 annualized)", income_t3, f"Last 3 months ({', '.join(month_labels[-3:])}) x 4"))
+        m.append(Metric("Total operating expenses (T-3 annualized)", expense_t3, "Last 3 months x 4"))
+        m.append(Metric("NOI (T-3 annualized)", noi_t3, "T-3 income - T-3 expenses"))
     if units:
-        m.append(Metric("NOI per unit (T-12)", noi_t12 / units, f"NOI / {units} units from the rent roll"))
-        m.append(Metric("Operating expenses per unit (T-12)", expense_t12 / units, f"Operating expenses / {units} units"))
+        m.append(Metric(f"NOI per unit ({annual})", noi_t12 * factor / units, f"NOI ({annual}) / {units} units from the rent roll"))
+        m.append(Metric(f"Operating expenses per unit ({annual})", expense_t12 * factor / units, f"Operating expenses ({annual}) / {units} units"))
     below = sum(i.total for i in items if i.category == "below_line")
     if below:
-        m.append(Metric("Below-NOI items (T-12)", below, "Capex, reserves, debt service and non-operating lines; not in NOI"))
+        m.append(Metric(f"Below-NOI items ({P})", below, "Capex, reserves, debt service and non-operating lines; not in NOI" + ann_note))
 
     for key, label, computed in (("income", "Total income", income_t12), ("expense", "Total operating expenses", expense_t12), ("noi", "NOI", noi_t12)):
         if key in file_tot:

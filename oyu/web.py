@@ -182,7 +182,7 @@ function drawUnits() {
 }
 function drawLines() {
   const d = lastData, all = document.getElementById('show-all').checked, t = document.getElementById('lines'); t.replaceChildren();
-  const h = el('tr'); ['Line item', 'Section', 'T-12', 'Category', 'Why', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
+  const h = el('tr'); ['Line item', 'Section', d.period || 'T-12', 'Category', 'Why', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
   const rows = d.lines.filter(l => all || l.needs_review || overrides[l.label] !== undefined);
   if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.')); t.append(tr); }
   rows.forEach(l => {
@@ -213,7 +213,7 @@ document.getElementById('download').onclick = () => download('/process', 'underw
 document.getElementById('fill').onclick = async () => {
   const t = document.getElementById('tpl').files[0], m = document.getElementById('tplmap').files[0], fs = document.getElementById('fill-status');
   if (!t) { fs.textContent = 'Pick your template first.'; return; }
-  const name = t.name.replace(/(\.xls[xm])$/i, ' (filled)$1');
+  const name = t.name.replace(/(\\.xls[xm])$/i, ' (filled)$1');
   const r = await download('/api/fill', name, d => { d.append('template', t); if (m) d.append('fill_map', m); });
   const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
   fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
@@ -359,8 +359,10 @@ async def fill_response(report: Report, template: UploadFile | None, fill_map: U
 
 def review_payload(report: Report) -> dict:
     """What the review screen needs: summary, flags, T-12 lines and the category list."""
-    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)",
-              "NOI (T-3 annualized)")
+    P = report.t12.period if report.t12 else "T-12"
+    A = report.t12.annual if report.t12 else "T-12"
+    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", f"Total income ({P})", f"Total operating expenses ({P})", f"NOI ({P})",
+              f"NOI ({A})", "NOI (T-3 annualized)")
     summary = []
     for _, m in report.metrics:
         if m.name in wanted and m.value is not None:
@@ -397,6 +399,7 @@ def review_payload(report: Report) -> dict:
                    for f in report.flags if f.severity == "info" and " ties to " in f.message]
                   + [{"name": c.name, "result": c.result.upper(), "detail": _check_detail(c)} for c in report.checks],
         "lines": lines,
+        "period": P,
         "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
     }
 

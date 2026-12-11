@@ -32,6 +32,8 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `scripts/make_pdf_samples.py` builds `tests/fixtures/pdf/` (needs reportlab, in `.[dev]`): Larkspur Flats and Juniper Court printed as PDF reports, plus an image-only "scan"; answers are the existing expected.json files; tested in `tests/test_pdf.py`
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)
 - `oyu/fill.py` fill the user's own template (`--fill`, web `/api/fill`): zip-level edit of mapped cells only, keys from the Model Link tab; tested in `tests/test_fill.py`
+- `oyu/t12.py` also reads 3-11 month statements: `T12.period` ("T-6"), `T12.annual` ("T-6 annualized"), `T12.factor` (12/n). Metric names use these, so never hard-code "(T-12)" for a statement's own numbers; `t12_*` Model Link keys stay blank on short statements. Tested in `tests/test_partial_t12.py`
+- `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
 
