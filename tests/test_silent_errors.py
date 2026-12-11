@@ -135,7 +135,7 @@ def test_sample_rent_roll_as_of_date_is_read_from_the_file():
     report = process(rent_roll=((SAMPLES / "larkspur-flats-rent-roll.xlsx").read_bytes(), "larkspur-flats-rent-roll.xlsx"))
     rr = report.rent_roll
     assert rr.as_of == date.fromisoformat(EXPECTED["as_of"])  # "Rent Roll as of 11/30/2026", row 2
-    assert rr.expirations[0] == {"Period": "Expired / month-to-month", "Leases": EXPECTED["rent_roll"]["expired_mtm"]}
+    assert (rr.expirations[0]["Period"], rr.expirations[0]["Leases"]) == ("Expired / month-to-month", EXPECTED["rent_roll"]["expired_mtm"])
     assert rr.expirations[1]["Period"] == "2026-11"
     ws = load_workbook(io.BytesIO(to_workbook(report)))["Summary"]
     assert ws["A6"].value == "Rent roll as of" and ws["B6"].value.date().isoformat() == "2026-11-30"

@@ -35,6 +35,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `oyu/t12.py` also reads 3-11 month statements: `T12.period` ("T-6"), `T12.annual` ("T-6 annualized"), `T12.factor` (12/n). Metric names use these, so never hard-code "(T-12)" for a statement's own numbers; `t12_*` Model Link keys stay blank on short statements. Tested in `tests/test_partial_t12.py`
 - `tests/test_concessions.py` concession column / codes, effective rent, other charges (`rentroll.CONC` metric names, `Unit.concession`, `is_concession_code`)
 - `tests/test_bed_mix.py` bedroom mix (`rentroll.bed_bath`, `RentRoll.bed_mix`, Unit Mix "By bedrooms" table); unknown counts are "Not shown", never guessed
+- `tests/test_rollover.py` expirations in dollars (`rentroll.EXP` metric names, `Rent` on each `RentRoll.expirations` row, month-to-month vs holdover split)
 - `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)

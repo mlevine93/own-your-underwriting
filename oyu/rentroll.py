@@ -539,6 +539,27 @@ CONC = {
     "other": "Other monthly charges, occupied units",
     "other_per_unit": "Other monthly charges per occupied unit",
 }
+# Rollover metric names (shared with workbook.py and the Model Link tab).
+EXP = {
+    "count": "Leases expiring in the next 12 months",
+    "rent": "In-place rent expiring in the next 12 months (monthly)",
+    "pct": "% of in-place rent expiring in the next 12 months",
+    "mtm_pct": "% of in-place rent month-to-month or past lease end",
+}
+
+
+def _expiration_bucket(u: "Unit", as_of: date) -> str:
+    """'mtm' (month-to-month or past its end), 'YYYY-MM' (next 12 months), '12+ months', or 'none' (no end date)."""
+    if u.month_to_month:
+        return "mtm"
+    if u.lease_end is None:
+        return "none"
+    if u.lease_end < as_of:
+        return "mtm"
+    months = (u.lease_end.year - as_of.year) * 12 + (u.lease_end.month - as_of.month)
+    return f"{u.lease_end.year}-{u.lease_end.month:02d}" if months < 12 else "12+ months"
+
+
 RECENT_DAYS = 90  # "recent leases" window for the trade-out read
 RECENT = {
     "count": f"Leases starting in the last {RECENT_DAYS} days",
@@ -1079,34 +1100,41 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     # Lease expirations, next 12 months from as_of
     expirations = []
     if "lease_end" in cols:
-        buckets: dict[str, int] = defaultdict(int)
-        mtm = 0
-        no_date = 0
+        buckets: dict[str, list[Unit]] = defaultdict(list)
         for u in occ:
-            if u.month_to_month:
-                mtm += 1
-            elif u.lease_end is None:
-                no_date += 1
-            elif u.lease_end < as_of:
-                mtm += 1
-            else:
-                months = (u.lease_end.year - as_of.year) * 12 + (u.lease_end.month - as_of.month)
-                if months < 12:
-                    buckets[f"{u.lease_end.year}-{u.lease_end.month:02d}"] += 1
-                else:
-                    buckets["12+ months"] += 1
-        expirations.append({"Period": "Expired / month-to-month", "Leases": mtm})
+            buckets[_expiration_bucket(u, as_of)].append(u)
+
+        def row(period: str, key: str) -> dict:
+            us = buckets.get(key, [])
+            return {"Period": period, "Leases": len(us), "Rent": sum(u.rent or 0 for u in us)}
+
+        mtm_rows = row("Expired / month-to-month", "mtm")
+        mtm_rows["Month-to-month"] = sum(u.month_to_month for u in buckets.get("mtm", []))
+        mtm_rows["Holdover"] = mtm_rows["Leases"] - mtm_rows["Month-to-month"]
+        mtm_rows["Month-to-month rent"] = sum(u.rent or 0 for u in buckets.get("mtm", []) if u.month_to_month)
+        mtm_rows["Holdover rent"] = mtm_rows["Rent"] - mtm_rows["Month-to-month rent"]
+        expirations.append(mtm_rows)
         y, mo = as_of.year, as_of.month
         for _ in range(12):
             key = f"{y}-{mo:02d}"
-            expirations.append({"Period": key, "Leases": buckets.get(key, 0)})
+            expirations.append(row(key, key))
             mo += 1
             if mo > 12:
                 y, mo = y + 1, 1
-        expirations.append({"Period": "12+ months", "Leases": buckets.get("12+ months", 0)})
+        expirations.append(row("12+ months", "12+ months"))
+        no_date = len(buckets.get("none", []))
         if no_date:
-            expirations.append({"Period": "No lease end date", "Leases": no_date})
+            expirations.append(row("No lease end date", "none"))
             flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
+        paid_rent = sum(u.rent for u in occ if u.rent)
+        soon = [u for k, us in buckets.items() if re.fullmatch(r"\d{4}-\d{2}", k) for u in us]
+        held = buckets.get("mtm", [])
+        m.append(Metric(EXP["count"], len(soon), f"Occupied leases ending from the as-of date ({as_of.isoformat()}) through the end of the 12th month, not month-to-month"))
+        if paid_rent:
+            m.append(Metric(EXP["rent"], sum(u.rent or 0 for u in soon), "In-place rent of those leases"))
+            m.append(Metric(EXP["pct"], sum(u.rent or 0 for u in soon) / paid_rent, "That rent / in-place rent of occupied units"))
+            m.append(Metric(EXP["mtm_pct"], sum(u.rent or 0 for u in held) / paid_rent,
+                            "In-place rent of month-to-month leases and leases past their end date / in-place rent of occupied units"))
 
     bed_mix: list[dict] = []
     known = [u for u in units if u.beds is not None]
