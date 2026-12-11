@@ -167,7 +167,8 @@ def test_model_link_has_the_same_rows_on_every_deal():
     # Then rollover in dollars (Dec 2026).
     assert keys(a)[110:114] == ["leases_expiring_12m", "rent_expiring_12m", "rent_expiring_12m_pct", "rent_mtm_holdover_pct"]
     # Then trade-outs (Dec 2026).
-    assert keys(a)[114:] == [k for g in ("new", "renewal", "recent") for k in (f"{g}_leases_90d", f"{g}_lease_avg_rent_90d", f"trade_out_{g}_dollars", f"trade_out_{g}_pct")]
+    assert keys(a)[126:] == ["lease_date_issues"]  # then lease date checks
+    assert keys(a)[114:126] == [k for g in ("new", "renewal", "recent") for k in (f"{g}_leases_90d", f"{g}_lease_avg_rent_90d", f"trade_out_{g}_dollars", f"trade_out_{g}_pct")]
     rows = {r[0].value: r[2].value for r in a["Model Link"].iter_rows(min_row=2)}
     assert rows["t12_noi"] == pytest.approx(EXPECTED["t12"]["noi"])
     assert rows["annualized_noi"] == pytest.approx(EXPECTED["t12"]["noi"]) and rows["statement_months"] == 12  # a full T-12: same number

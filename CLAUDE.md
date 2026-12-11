@@ -39,6 +39,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `oyu/scrub.py` `oyu-scrub` and web `/api/scrub` (self-host only; `render_page(scrub=False)` on hosted): header-word rules for personal columns, stand-ins, regex for emails/phones/SSNs, property name, file metadata; re-reads and compares every metric. Tested in `tests/test_scrub.py`
 - `oyu/desktop.py` the double-click app (`oyu-app`): web app on 127.0.0.1 + browser; file paths go to the CLI. `packaging/windows/` builds it (PyInstaller `build.py`, Inno Setup `installer.iss`, `smoke_test.py`); `.github/workflows/windows.yml` builds, installs, smoke-tests and uninstalls on Windows. See docs/WINDOWS.md
 - `tests/test_trade_outs.py` new vs renewal + trade-outs (`rentroll.trade_name`, `Unit.prior_rent` / `move_in` / `lease_kind`, `RENEWAL_GAP_DAYS`)
+- `tests/test_lease_dates.py` lease date checks (`rentroll._lease_date_checks`, `Unit.date_issue`, `MAX_LEASE_MONTHS`, `OLDEST_YEAR`); warnings only, never a changed date
 - `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
