@@ -29,6 +29,7 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 
   Occupied units whose lease starts after the as-of date (usually an early renewal) get one info note. The clean rent roll gets a "Lease date check" column, and the Summary counts units with an issue.
 - Big rent roll vs T-12 gaps are now errors, not warnings. A reconciliation gap of more than 3x its tolerance (`BIG_GAP_MULTIPLE` in reconcile.py; for example GPR or net rental income off by more than 15%, or vacancy off by more than 15 points) usually means the two files aren't the same property, units or period. The flag says so, and the Summary's error count shows it. Smaller gaps stay warnings.
+- 5-year pro forma tab: year 1 is the Quick Underwrite T-12 column (with your tax, insurance and management changes). Type income and expense growth, an exit cap, selling costs, closing costs and capital spending by year; price, loan, rate and amortization come from the Quick Underwrite tab. Out come five years of NOI and cash flow, a sale at the end of year 5 on year-6 NOI with the loan paid off, unlevered and levered IRR, equity multiple and year-1 cash-on-cash. All live formulas. Nothing is assumed: blank growth is flat, and returns stay blank until there's a price and an exit cap.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
 ### Fill your own template (Dec 11, 2026)
