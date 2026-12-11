@@ -120,7 +120,7 @@
   <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
   <div class="plainbox">
     <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
-    <p>Not in it yet: PDFs, offering memos, debt and returns, multi-property files. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Not in it yet: scanned PDFs, offering memos, debt and returns, multi-property files. The hosted version isn't live, so there are no accounts or billing yet.</p>
     <p>Check every output against the Flags tab before you rely on it, and <a href="https://github.com/mlevine93/own-your-underwriting/issues">report what breaks</a>. Describe the problem; never send the file.</p>
   </div>
 </section>
@@ -205,7 +205,7 @@ uvicorn oyu.web:app
         <tr><th scope="row">Uses AI on your documents</th><td data-label="Own Your Underwriting"><span>No</span></td><td data-label="CleanRoll"><span>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></span></td></tr>
         <tr><th scope="row">Checks that totals tie out</th><td data-label="Own Your Underwriting"><span>Yes, plus rent roll vs T&#8209;12</span></td><td data-label="CleanRoll"><span>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Shows the source of each number</th><td data-label="Own Your Underwriting"><span>Yes, the cell</span></td><td data-label="CleanRoll"><span>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
-        <tr><th scope="row">Reads PDFs</th><td data-label="Own Your Underwriting"><span>Not yet</span></td><td data-label="CleanRoll"><span>Not stated on pricing page</span></td><td data-label="Radix"><span>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></span></td></tr>
+        <tr><th scope="row">Reads PDFs</th><td data-label="Own Your Underwriting"><span>Text PDFs, yes (tested on our sample files so far). Scanned PDFs, no</span></td><td data-label="CleanRoll"><span>Not stated on pricing page</span></td><td data-label="Radix"><span>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></span></td></tr>
         <tr><th scope="row">Price</th><td data-label="Own Your Underwriting"><span>Free to self-host; hosted plans proposed</span></td><td data-label="CleanRoll"><span>$0 trial (3 docs), $9 for your first paid doc then $19 per doc, or $49 or $99 a month<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not listed; demo only<sup><a href="#src-3">3</a></sup></span></td></tr>
       </tbody>
     </table>
@@ -307,7 +307,7 @@ uvicorn oyu.web:app
   </details>
   <details>
     <summary>What about PDFs?</summary>
-    <p>Not yet. Text PDFs are next on the roadmap, then scanned ones. If most of your files arrive as PDFs, say so in an issue. It helps set the order.</p>
+    <p>Text PDFs, yes: the kind a property-management system exports or you get from &ldquo;Print to PDF.&rdquo; It reads the text and where it sits on the page, with no OCR and no AI, and flags anything it can&rsquo;t line up. It has only been tested on our own sample PDFs so far. Scanned PDFs and photos, no: there&rsquo;s no text to read, and it won&rsquo;t guess numbers from an image. Export those to Excel or CSV instead.</p>
   </details>
   <details>
     <summary>What happens when it can't read a line?</summary>
