@@ -1,0 +1,946 @@
+"""The output workbook: a live Excel model, not pasted values.
+
+Layout
+- Data tabs ("Rent Roll (clean)", "T-12 (mapped)") hold what was read from the files, one row per unit or
+  line item, header in row 1 so they filter and pivot. These are the only typed-in numbers.
+- Every total, subtotal, average, ratio, annualization and tie-out on the other tabs is an Excel formula
+  that points back at those two tabs. Change a category on "T-12 (mapped)" or fix a rent on the rent roll
+  and the whole workbook moves.
+- "Model Link" lists the key outputs in fixed rows (same row on every deal) with workbook names
+  (oyu_noi_t12 ...), so an analyst's own model can point at them. See docs/TEMPLATES.md.
+
+Colors follow the usual modeling convention: blue = from the files (or typed in), black = formula,
+green = a link to another tab.
+
+Each formula cell is also written with the value Python computed, so phones, previews and email
+attachments that don't recalculate still show numbers. tests/test_workbook.py recalculates the file in
+LibreOffice and checks every formula lands on the same number.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from datetime import date, datetime
+from typing import TYPE_CHECKING, Any, Callable
+from xml.sax.saxutils import escape
+
+from openpyxl import Workbook
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.workbook.defined_name import DefinedName
+
+from . import __version__
+from .coa import CATEGORIES, CATEGORY_NAMES
+from .reconcile import GPR_TOLERANCE, NON_REVENUE_TOLERANCE_PTS, VACANCY_TOLERANCE_PTS
+
+if TYPE_CHECKING:
+    from .pipeline import Report
+
+# ---------- look ----------
+FONT = "Arial"
+NAVY = "1F3864"
+BLUE, BLACK, GREEN, GREY = "0000FF", "000000", "008000", "595959"
+HEADER_FILL = PatternFill("solid", fgColor=NAVY)
+SECTION_FILL = PatternFill("solid", fgColor="DCE3EF")
+INPUT_FILL = PatternFill("solid", fgColor="FFF2CC")
+SEV_FILL = {"error": PatternFill("solid", fgColor="FEE2E2"), "warning": PatternFill("solid", fgColor="FEF3C7"), "info": PatternFill("solid", fgColor="E0F2FE")}
+THIN = Side(style="thin", color="7F7F7F")
+TOTAL_BORDER = Border(top=THIN)
+NOI_BORDER = Border(top=THIN, bottom=Side(style="double", color="000000"))
+
+MONEY = '#,##0_);(#,##0);"-"_)'
+MONEY2 = '#,##0.00_);(#,##0.00);"-"_)'
+PCT = '0.0%_);(0.0%);"-"_)'
+PCT_DIFF = '+0.0%;-0.0%;0.0%'
+COUNT = '#,##0_);(#,##0);"-"_)'
+DATE = "yyyy-mm-dd"
+
+STATUS_WORD = {"occupied": "Occupied", "vacant": "Vacant", "non_revenue": "Non-revenue", "unknown": "Unknown"}
+RR_SHEET, MAP_SHEET, OS_SHEET = "Rent Roll (clean)", "T-12 (mapped)", "Operating Statement"
+
+
+def q(title: str) -> str:
+    """A sheet name as Excel wants it inside a formula."""
+    return "'" + title.replace("'", "''") + "'"
+
+
+def _font(color: str = BLACK, bold: bool = False, size: int = 10, italic: bool = False) -> Font:
+    return Font(name=FONT, color=color, bold=bold, size=size, italic=italic)
+
+
+class Book:
+    """openpyxl workbook plus the value behind every formula, so the saved file can carry cached results."""
+
+    def __init__(self) -> None:
+        self.wb = Workbook()
+        self.cache: dict[str, dict[str, Any]] = {}
+
+    def sheet(self, title: str, grid: bool = True):
+        ws = self.wb.active if not self.cache and self.wb.active.title == "Sheet" else self.wb.create_sheet()
+        ws.title = title
+        ws.sheet_view.showGridLines = grid
+        self.cache[title] = {}
+        return ws
+
+    def value(self, ws, row: int, col: int, v: Any, fmt: str | None = None, color: str = BLUE, bold: bool = False):
+        """A number or text read from the files (or a label). Text from a file is never run as a formula."""
+        c = ws.cell(row=row, column=col, value=v)
+        if isinstance(v, str) and v.startswith("="):
+            c.data_type = "s"  # a label like "=Total" in a file stays text, never an Excel formula
+        if isinstance(v, datetime):
+            v = v.date()
+        c.font = _font(color, bold)
+        if fmt:
+            c.number_format = fmt
+        elif isinstance(v, date):
+            c.number_format = DATE
+        return c
+
+    def formula(self, ws, row: int, col: int, f: str, cached: Any, fmt: str | None = None, color: str | None = None, bold: bool = False):
+        """A live formula. Green when it is only a link to another tab, black when it calculates."""
+        if color is None:
+            color = GREEN if _LINK.fullmatch(f) else BLACK
+        c = ws.cell(row=row, column=col, value="=" + f)
+        c.font = _font(color, bold)
+        if fmt:
+            c.number_format = fmt
+        self.cache[ws.title][c.coordinate] = cached
+        return c
+
+    def save(self, with_cache: bool = True) -> bytes:
+        buf = io.BytesIO()
+        self.wb.save(buf)
+        if not with_cache:
+            return buf.getvalue()
+        return _add_cached_values(buf.getvalue(), [self.cache.get(ws.title, {}) for ws in self.wb.worksheets])
+
+
+_LINK = re.compile(r"'[^']+'!\$?[A-Z]+\$?\d+(&\"\")?")
+_FORMULA_CELL = re.compile(r'<c r="([A-Z]+[0-9]+)"([^>]*)><f>(.*?)</f>(?:<v\s*/>|<v>[^<]*</v>)?</c>', re.S)
+
+
+def _excel_serial(d: date) -> int:
+    return (d - date(1899, 12, 30)).days
+
+
+def _add_cached_values(data: bytes, caches: list[dict[str, Any]]) -> bytes:
+    """Write each formula's computed value into the sheet XML (openpyxl writes formulas with no value)."""
+    src = zipfile.ZipFile(io.BytesIO(data))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            raw = src.read(item.filename)
+            m = re.fullmatch(r"xl/worksheets/sheet(\d+)\.xml", item.filename)
+            if m and int(m.group(1)) <= len(caches) and caches[int(m.group(1)) - 1]:
+                cache = caches[int(m.group(1)) - 1]
+
+                def fill(mt: re.Match, cache=cache) -> str:
+                    ref, attrs, f = mt.group(1), mt.group(2), mt.group(3)
+                    attrs = re.sub(r'\s+t="[^"]*"', "", attrs)
+                    if ref not in cache:
+                        return mt.group(0)
+                    v = cache[ref]
+                    if isinstance(v, bool):
+                        return f'<c r="{ref}"{attrs} t="b"><f>{f}</f><v>{int(v)}</v></c>'
+                    if isinstance(v, datetime):
+                        v = v.date()
+                    if isinstance(v, date):
+                        v = _excel_serial(v)
+                    if isinstance(v, (int, float)):
+                        return f'<c r="{ref}"{attrs}><f>{f}</f><v>{repr(float(v)) if isinstance(v, float) else v}</v></c>'
+                    return f'<c r="{ref}"{attrs} t="str"><f>{f}</f><v>{escape("" if v is None else str(v))}</v></c>'
+
+                raw = _FORMULA_CELL.sub(fill, raw.decode("utf-8")).encode("utf-8")
+            dst.writestr(item, raw)
+    return out.getvalue()
+
+
+# ---------- shared layout helpers ----------
+
+def _header_row(ws, row: int, values: list[str], text_cols: set[int] | None = None) -> None:
+    """Navy header row. Text columns are left-aligned, number columns right-aligned (all left when text_cols is None)."""
+    for i, v in enumerate(values, start=1):
+        c = ws.cell(row=row, column=i, value=v)
+        c.fill, c.font = HEADER_FILL, _font("FFFFFF", bold=True)
+        left = text_cols is None or i in text_cols
+        c.alignment = Alignment(vertical="center", horizontal="left" if left else "right", wrap_text=True)
+    ws.row_dimensions[row].height = 28
+
+
+def _widths(ws, widths: list[float]) -> None:
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def _print_setup(ws, landscape: bool = True) -> None:
+    ws.page_setup.orientation = "landscape" if landscape else "portrait"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_options.horizontalCentered = True
+    ws.oddFooter.left.text = "Own Your Underwriting"
+    ws.oddFooter.right.text = "Page &P of &N"
+
+
+class Ctx:
+    """What the formula builders need to know about where things landed."""
+
+    def __init__(self, report: Report):
+        self.report = report
+        self.summary_cell: dict[str, str] = {}  # metric name -> "'Summary'!$C$12"
+        self.summary_local: dict[str, str] = {}  # metric name -> "$C$12" (same-sheet reference)
+        self.property_cell = "'Summary'!$B$5"
+        self.rr: dict[str, str] = {}  # field -> absolute range on the rent roll tab
+        self.os_row: dict[str, int] = {}  # category key or "income"/"expense"/"noi" -> row on the Operating Statement
+        self.os_month_cols: list[str] = []
+        self.os_t12_col = self.os_t3_col = ""
+        self.os_vals: dict[str, tuple[float, float]] = {}  # same keys as os_row -> (T-12, T-3 annualized)
+        self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
+
+
+def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
+    """Rows 1-3: property name (linked to the Summary), tab title, dates."""
+    rep = ctx.report
+    book.formula(ws, 1, 1, f"{ctx.property_cell}&\"\"", _property(rep)[0] or "").font = _font(NAVY, True, 14)
+    c = ws.cell(row=2, column=1, value=title)
+    c.font = _font(NAVY, True, 12)
+    ws.cell(row=3, column=1, value=_dates_line(rep)).font = _font(GREY, italic=True)
+    for col in range(1, cols + 1):
+        ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+
+
+def _property(rep: Report) -> tuple[str | None, str]:
+    """(name, where it came from). Rent roll first, then the T-12; None when neither prints one."""
+    rr_name = rep.rent_roll.property_name if rep.rent_roll else None
+    t_name = rep.t12.property_name if rep.t12 else None
+    if rr_name:
+        return rr_name[0], f"Read from the rent roll, cell {rr_name[1]}"
+    if t_name:
+        return t_name[0], f"Read from the T-12, cell {t_name[1]}"
+    return None, "Not printed in the files. Type the property name here."
+
+
+def _period(rep: Report) -> str:
+    if not rep.t12:
+        return ""
+    labels = rep.t12.month_labels
+    return f"{labels[0]} to {labels[-1]}"
+
+
+def _dates_line(rep: Report) -> str:
+    parts = []
+    if rep.rent_roll and rep.rent_roll.as_of:
+        parts.append(f"Rent roll as of {rep.rent_roll.as_of.isoformat()}")
+    if rep.t12:
+        parts.append(f"T-12 {_period(rep)}")
+    return "   |   ".join(parts)
+
+
+# ---------- rent roll ----------
+
+def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
+    rr = ctx.report.rent_roll
+    ws = book.sheet(RR_SHEET)
+    charges = any(u.charges for u in rr.units)
+    subsidy = any(u.subsidized for u in rr.units)
+    cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
+            "Lease start", "Lease end", "Month-to-month", "Source row"]
+    cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []
+    cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
+    _header_row(ws, 1, cols)
+    letter = {name: get_column_letter(i) for i, name in enumerate(cols, start=1)}
+    n = len(rr.units)
+    last = n + 1
+    for key, name in (("unit", "Unit"), ("floorplan", "Floorplan"), ("sqft", "Sq ft"), ("market", "Market rent"), ("rent", "In-place rent"),
+                      ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_end", "Lease end"), ("mtm", "Month-to-month")):
+        ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
+    if subsidy:
+        L = letter["Subsidy / program (as in file)"]
+        ctx.rr["subsidy"] = f"{q(RR_SHEET)}!${L}$2:${L}${last}"
+    D, E, G = letter["Market rent"], letter["In-place rent"], letter["Status"]
+    for r, u in enumerate(rr.units, start=2):
+        status = STATUS_WORD.get(u.status, u.status)
+        vals = {"Unit": u.unit, "Floorplan": u.floorplan, "Sq ft": u.sqft, "Market rent": u.market_rent, "In-place rent": u.rent,
+                "Status": status, "Status in file": u.raw_status, "Lease start": u.lease_start, "Lease end": u.lease_end,
+                "Month-to-month": "Yes" if u.month_to_month else None, "Source row": u.row_ref}
+        if charges:
+            vals["Other charges"] = u.other_charges
+            vals["Charge detail (code: amount @ cell)"] = "; ".join(f"{c}: {a:,.2f} @ {ref}" for c, a, ref in u.charges)
+        if subsidy:
+            vals["Subsidy / program (as in file)"] = u.subsidy or None
+            vals["Subsidy cell"] = u.subsidy_ref or None
+        for name, v in vals.items():
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges") else ("#,##0" if name == "Sq ft" else None)
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)") else BLUE
+            if name == "Status":
+                color = BLACK  # our reading of the status word
+            book.value(ws, r, cols.index(name) + 1, v, fmt, color)
+        ltl = (u.market_rent - u.rent) if u.status == "occupied" and u.rent and u.market_rent else ""
+        book.formula(ws, r, cols.index("Loss-to-lease") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0,{D}{r}<>0),{D}{r}-{E}{r},"")', ltl, MONEY2)
+    ws.freeze_panes = "B2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
+    _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+    _print_setup(ws)
+
+
+def _rr_formulas(ctx: Ctx) -> dict[str, str]:
+    """Summary metric name -> formula, for the rent roll metrics."""
+    r = ctx.rr
+    if not r:
+        return {}
+    S = ctx.summary_local
+    U, C, D, E, F, G = r["unit"], r["sqft"], r["market"], r["rent"], r["ltl"], r["status"]
+    occ = f'({G}="Occupied")'
+    paid = f'{occ}*({E}<>0)'
+    out = {
+        "Total units": f"COUNTA({U})",
+        "Occupied units": f'COUNTIF({G},"Occupied")',
+        "Vacant units": f'COUNTIF({G},"Vacant")',
+        "Non-revenue units (model/down)": f'COUNTIF({G},"Non-revenue")',
+        "Units with unrecognized status": f'COUNTIF({G},"Unknown")',
+        "Total rentable sq ft": f"SUM({C})",
+        "Market rent, all units (monthly)": f"SUM({D})",
+        "In-place rent, occupied units (monthly)": f'SUMIF({G},"Occupied",{E})',
+        "Loss-to-lease (monthly)": f"SUM({F})",
+    }
+    if "Total units" in S and "Occupied units" in S:
+        out["Physical occupancy"] = f'IFERROR({S["Occupied units"]}/{S["Total units"]},"")'
+    if "Total rentable sq ft" in S:
+        out["Average unit size (sq ft)"] = f'IFERROR({S["Total rentable sq ft"]}/COUNTIF({C},">0"),"")'
+    if (m := S.get("Market rent, all units (monthly)")):
+        out["Market rent, all units (annual GPR)"] = f"{m}*12"
+        out["Average market rent"] = f'IFERROR({m}/COUNT({D}),"")'
+    if (ip := S.get("In-place rent, occupied units (monthly)")):
+        out["Average in-place rent (occupied)"] = f'IFERROR({ip}/SUMPRODUCT({paid}),"")'
+        if (m := S.get("Market rent, all units (monthly)")):
+            out["Economic occupancy (rent roll)"] = f'IFERROR({ip}/{m},"")'
+    if (ltl := S.get("Loss-to-lease (monthly)")):
+        out["Loss-to-lease %"] = f'IFERROR({ltl}/SUMPRODUCT({paid}*({D}<>0),{D}),"")'
+    if "subsidy" in r:
+        sub = r["subsidy"]
+        mr_both = f'({sub}="")*{paid}*({D}<>0)'
+        out["Subsidized / affordable units"] = f"COUNTA({sub})"
+        out["Market rent, subsidized units (monthly)"] = f'SUMPRODUCT(--({sub}<>""),{D})'
+        out["In-place rent, subsidized units (monthly)"] = f'SUMPRODUCT(({sub}<>"")*{occ},{E})'
+        out["In-place rent, market-rate units (monthly)"] = f'SUMPRODUCT(({sub}="")*{occ},{E})'
+        out["Loss-to-lease, market-rate units only (monthly)"] = f"SUMPRODUCT({mr_both}*({D}-{E}))"
+        if (x := S.get("Loss-to-lease, market-rate units only (monthly)")):
+            out["Loss-to-lease %, market-rate units only"] = f'IFERROR({x}/SUMPRODUCT({mr_both},{D}),"")'
+    return out
+
+
+def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
+    rr = ctx.report.rent_roll
+    ws = book.sheet("Unit Mix", grid=False)
+    subsidy = "subsidy" in ctx.rr
+    cols = ["Floorplan", "Units", "Occupied", "Occupancy", "Avg sq ft", "Avg market rent", "Avg in-place rent (occupied)"] + (["Subsidized units"] if subsidy else [])
+    _title_block(book, ws, ctx, "Unit mix", len(cols))
+    _header_row(ws, 5, cols, {1})
+    B, C, D, E, G = ctx.rr["floorplan"], ctx.rr["sqft"], ctx.rr["market"], ctx.rr["rent"], ctx.rr["status"]
+    first = 6
+    r = first
+    for row in rr.unit_mix:
+        fp = row["Floorplan"]
+        book.value(ws, r, 1, fp, color=BLACK)
+        if fp in ("", None):
+            # A blank floorplan can't be matched by COUNTIF; show the computed values instead.
+            for i, k in enumerate(cols[1:], start=2):
+                book.value(ws, r, i, row.get(k), PCT if k == "Occupancy" else (COUNT if k in ("Units", "Occupied", "Subsidized units", "Avg sq ft") else MONEY))
+            r += 1
+            continue
+        a = f"$A{r}"
+        book.formula(ws, r, 2, f"COUNTIF({B},{a})", row["Units"], COUNT)
+        book.formula(ws, r, 3, f'COUNTIFS({B},{a},{G},"Occupied")', row["Occupied"], COUNT)
+        book.formula(ws, r, 4, f'IFERROR(C{r}/B{r},"")', row["Occupancy"], PCT)
+        book.formula(ws, r, 5, f'IFERROR(AVERAGEIFS({C},{B},{a},{C},">0"),"")', row["Avg sq ft"] if row["Avg sq ft"] is not None else "", COUNT)
+        book.formula(ws, r, 6, f'IFERROR(AVERAGEIFS({D},{B},{a}),"")', row["Avg market rent"] if row["Avg market rent"] is not None else "", MONEY)
+        ip = row["Avg in-place rent (occupied)"]
+        book.formula(ws, r, 7, f'IFERROR(AVERAGEIFS({E},{B},{a},{G},"Occupied",{E},"<>0"),"")', ip if ip is not None else "", MONEY)
+        if subsidy:
+            book.formula(ws, r, 8, f'SUMPRODUCT(({B}={a})*({ctx.rr["subsidy"]}<>""))', row.get("Subsidized units", 0), COUNT)
+        r += 1
+    last = r - 1
+    # Total / average row: same definitions as the Summary metrics
+    rrm = {m.name: m.value for m in rr.result.metrics}
+    ws.cell(row=r, column=1, value="Total / average").font = _font(bold=True)
+    book.formula(ws, r, 2, f"SUM(B{first}:B{last})", len(rr.units), COUNT, bold=True)
+    book.formula(ws, r, 3, f"SUM(C{first}:C{last})", rrm["Occupied units"], COUNT, bold=True)
+    book.formula(ws, r, 4, f'IFERROR(C{r}/B{r},"")', rrm["Physical occupancy"], PCT, bold=True)
+    sq = rrm.get("Average unit size (sq ft)")
+    book.formula(ws, r, 5, f'IFERROR(SUM({C})/COUNTIF({C},">0"),"")', sq if sq is not None else "", COUNT, bold=True)
+    mk = rrm.get("Average market rent")
+    book.formula(ws, r, 6, f'IFERROR(SUM({D})/COUNT({D}),"")', mk if mk is not None else "", MONEY, bold=True)
+    ip = rrm.get("Average in-place rent (occupied)")
+    book.formula(ws, r, 7, f'IFERROR(SUMIF({G},"Occupied",{E})/SUMPRODUCT(({G}="Occupied")*({E}<>0)),"")', ip if ip is not None else "", MONEY, bold=True)
+    if subsidy:
+        book.formula(ws, r, 8, f"SUM(H{first}:H{last})", sum(u.subsidized for u in rr.units), COUNT, bold=True)
+    for col in range(1, len(cols) + 1):
+        ws.cell(row=r, column=col).border = NOI_BORDER
+    ws.freeze_panes = "B6"
+    _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []))
+    _print_setup(ws, landscape=False)
+
+
+def _expirations_tab(book: Book, ctx: Ctx) -> None:
+    """Occupied leases by the month they end, counted with COUNTIFS on the rent roll tab from the as-of date on the
+    Summary. Change the as-of date there and the schedule re-buckets."""
+    rr = ctx.report.rent_roll
+    ws = book.sheet("Lease Expirations", grid=False)
+    _title_block(book, ws, ctx, "Lease expirations (occupied units, from the as-of date)", 4)
+    _header_row(ws, 5, ["Period", "Leases expiring", "% of occupied", "Cumulative %"], {1})
+    G, J, M = ctx.rr["status"], ctx.rr["lease_end"], ctx.rr["mtm"]
+    asof = "'Summary'!$B$6"
+    live = f'{G},"Occupied",{M},"<>Yes"'  # occupied, not marked month-to-month
+    first = 6
+    occ_ref = ctx.summary_cell.get("Occupied units")
+    occupied = sum(e["Leases"] for e in rr.expirations)
+    running = 0
+    y, mo = rr.as_of.year, rr.as_of.month
+    month_i = 0
+    for i, e in enumerate(rr.expirations):
+        r = first + i
+        p = e["Period"]
+        if p == "Expired / month-to-month":
+            book.value(ws, r, 1, p, color=BLACK)
+            f = f'COUNTIFS({G},"Occupied",{M},"Yes")+COUNTIFS({live},{J},"<"&{asof})'
+        elif p == "12+ months":
+            book.value(ws, r, 1, p, color=BLACK)
+            f = f'COUNTIFS({live},{J},">="&DATE(YEAR({asof}),MONTH({asof})+12,1))'
+        elif p == "No lease end date":
+            book.value(ws, r, 1, p, color=BLACK)
+            f = f'COUNTIFS({live},{J},"")'
+        else:
+            yy, mm = y + (mo - 1 + month_i) // 12, (mo - 1 + month_i) % 12 + 1
+            assert p == f"{yy}-{mm:02d}", p
+            book.formula(ws, r, 1, f"DATE(YEAR({asof}),MONTH({asof})+{month_i},1)", date(yy, mm, 1), "mmm yyyy").alignment = Alignment(horizontal="left")
+            lower = asof if month_i == 0 else f"A{r}"
+            f = f'COUNTIFS({live},{J},">="&{lower},{J},"<"&DATE(YEAR(A{r}),MONTH(A{r})+1,1))'
+            month_i += 1
+        book.formula(ws, r, 2, f, e["Leases"], COUNT)
+        running += e["Leases"]
+        if occ_ref:
+            book.formula(ws, r, 3, f'IFERROR(B{r}/{occ_ref},"")', e["Leases"] / occupied if occupied else "", PCT)
+            book.formula(ws, r, 4, f'IFERROR(SUM(B${first}:B{r})/{occ_ref},"")', running / occupied if occupied else "", PCT)
+    r = first + len(rr.expirations)
+    ws.cell(row=r, column=1, value="Total (equals occupied units)").font = _font(bold=True)
+    book.formula(ws, r, 2, f"SUM(B{first}:B{r - 1})", occupied, COUNT, bold=True)
+    if occ_ref:
+        book.formula(ws, r, 3, f'IF(B{r}={occ_ref},"Ties to occupied units","CHECK: differs from occupied units")', "Ties to occupied units" if occupied == rr.result.metric("Occupied units") else "CHECK: differs from occupied units")
+    for col in range(1, 5):
+        ws.cell(row=r, column=col).border = TOTAL_BORDER
+    ws.cell(row=r + 2, column=1, value="Counted from the lease end dates on the rent roll tab, from the as-of date on the Summary tab. Expired and month-to-month leases come first.").font = _font(GREY, italic=True)
+    ws.freeze_panes = "A6"
+    _widths(ws, [30, 16, 15, 15])
+    _print_setup(ws, landscape=False)
+
+
+# ---------- T-12 ----------
+
+def _mapped_tab(book: Book, ctx: Ctx) -> None:
+    t = ctx.report.t12
+    ws = book.sheet(MAP_SHEET)
+    cols = ["Line item (as in file)", "Account", "Category", "Section"] + t.month_labels + ["T-12 (sum of months)", "File total", "Source row", "Mapped because", "T-12 minus file total"]
+    _header_row(ws, 1, cols)
+    m_first, m_last = get_column_letter(5), get_column_letter(16)
+    for r, it in enumerate(t.items, start=2):
+        cat = CATEGORY_NAMES[it.category] if it.category else "NOT MAPPED"
+        book.value(ws, r, 1, it.label, color=BLACK)
+        book.value(ws, r, 2, it.account or None, color=GREY)
+        book.value(ws, r, 3, cat, color=BLACK)
+        book.value(ws, r, 4, it.section or "", color=GREY)
+        for i, v in enumerate(it.months):
+            book.value(ws, r, 5 + i, v, MONEY)
+        book.formula(ws, r, 17, f"SUM({m_first}{r}:{m_last}{r})", it.total, MONEY)
+        book.value(ws, r, 18, it.file_total, MONEY)
+        book.value(ws, r, 19, it.row_ref, color=GREY)
+        book.value(ws, r, 20, it.reason, color=GREY)
+        book.formula(ws, r, 21, f'IF(R{r}="","",Q{r}-R{r})', "" if it.file_total is None else it.total - it.file_total, MONEY)
+        if it.category is None or it.category.startswith("unmapped"):
+            for c in range(1, len(cols) + 1):
+                ws.cell(row=r, column=c).fill = SEV_FILL["warning"]
+    last = len(t.items) + 1
+    ws.freeze_panes = "E2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
+    _widths(ws, [34, 10, 30, 9] + [11] * 12 + [14, 13, 18, 30, 12])
+    _print_setup(ws)
+
+
+def _os_rows(t) -> tuple[list[str], list[str]]:
+    present = {it.category for it in t.items if it.category}
+    inc = [k for k, _, g in CATEGORIES if g == "income" and (not k.startswith("unmapped") or k in present)]
+    exp = [k for k, _, g in CATEGORIES if g == "expense" and (not k.startswith("unmapped") or k in present)]
+    return inc, exp
+
+
+def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
+    """Category x month operating statement. Every cell is a SUMIF over the mapped line items."""
+    rep = ctx.report
+    t = rep.t12
+    ws = book.sheet(OS_SHEET, grid=False)
+    units = len(rep.rent_roll.units) if rep.rent_roll else None
+    units_ref = ctx.summary_cell.get("Total units")
+    cols = ["Category", "Lines"] + t.month_labels + ["T-12", "T-3 annualized"] + (["Per unit (T-12)"] if units_ref else []) + ["% of total income"]
+    ncols = len(cols)
+    _title_block(book, ws, ctx, "Operating statement (T-12, mapped to standard categories)", ncols)
+    _header_row(ws, 5, cols, {1})
+    month_cols = [get_column_letter(3 + i) for i in range(12)]
+    T12C, T3C = get_column_letter(15), get_column_letter(16)
+    PUC = get_column_letter(17) if units_ref else None
+    ctx.os_month_cols, ctx.os_t12_col, ctx.os_t3_col = month_cols, T12C, T3C
+    last = len(t.items) + 1
+    cat_rng = f"{q(MAP_SHEET)}!$C$2:$C${last}"
+
+    by_cat: dict[str, list] = {}
+    for it in t.items:
+        if it.category:
+            by_cat.setdefault(it.category, []).append(it)
+    month_sum = {k: [sum(it.months[i] for it in its) for i in range(12)] for k, its in by_cat.items()}
+    zero = [0.0] * 12
+    row_values: dict[int, tuple[float, float]] = {}  # row -> (T-12, T-3 annualized)
+    income_t12 = sum(sum(month_sum.get(k, zero)) for k, _, g in CATEGORIES if g == "income")
+
+    def line(r: int, label: str, months: list[float], fmls: list[str] | None, lines: tuple[str, int] | None, bold: bool = False, border: Border | None = None,
+             pct_of: tuple[str, float] | None = None) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        if lines:
+            book.formula(ws, r, 2, lines[0], lines[1], COUNT)
+        for i, col in enumerate(month_cols):
+            book.formula(ws, r, 3 + i, fmls[i], months[i], MONEY, bold=bold)
+        total = sum(months)
+        row_values[r] = (total, sum(months[-3:]) * 4)
+        book.formula(ws, r, 15, f"SUM(C{r}:N{r})", total, MONEY, bold=bold)
+        book.formula(ws, r, 16, f"SUM(L{r}:N{r})*4", sum(months[-3:]) * 4, MONEY, bold=bold)
+        if PUC:
+            book.formula(ws, r, 17, f'IFERROR({T12C}{r}/{units_ref},"")', total / units if units else "", MONEY, bold=bold)
+        if pct_of:
+            ref, base = pct_of
+            book.formula(ws, r, ncols, f'IFERROR({T12C}{r}/{ref},"")', total / base if base else "", PCT, bold=bold)
+        if border:
+            for c in range(1, ncols + 1):
+                ws.cell(row=r, column=c).border = border
+
+    inc_keys, exp_keys = _os_rows(t)
+    r = 6
+
+    def section(title: str, keys: list[str], total_label: str, total_key: str) -> int:
+        nonlocal r
+        c = ws.cell(row=r, column=1, value=title)
+        c.font, c.fill = _font(NAVY, True), SECTION_FILL
+        for col in range(2, ncols + 1):
+            ws.cell(row=r, column=col).fill = SECTION_FILL
+        r += 1
+        first = r
+        for k in keys:
+            ctx.os_row[k] = r
+            a = f"$A{r}"
+            fmls = [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(12)]
+            line(r, CATEGORY_NAMES[k], month_sum.get(k, zero), fmls, (f"COUNTIF({cat_rng},{a})", len(by_cat.get(k, []))),
+                 pct_of=(f"${T12C}$__INC__", income_t12))
+            r += 1
+        tot = [sum(month_sum.get(k, zero)[i] for k in keys) for i in range(12)]
+        ctx.os_row[total_key] = r
+        line(r, total_label, tot, [f"SUM({col}{first}:{col}{r - 1})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
+             pct_of=(f"${T12C}$__INC__", income_t12))
+        r += 2
+        return r
+
+    section("Income", inc_keys, "Total income", "income")
+    section("Operating expenses", exp_keys, "Total operating expenses", "expense")
+    inc_m = [sum(month_sum.get(k, zero)[i] for k in inc_keys) for i in range(12)]
+    exp_m = [sum(month_sum.get(k, zero)[i] for k in exp_keys) for i in range(12)]
+    ctx.os_row["noi"] = r
+    ir, er = ctx.os_row["income"], ctx.os_row["expense"]
+    line(r, "Net operating income", [inc_m[i] - exp_m[i] for i in range(12)], [f"{col}{ir}-{col}{er}" for col in month_cols], None, bold=True,
+         border=NOI_BORDER, pct_of=(f"${T12C}$__INC__", income_t12))
+    r += 2
+    c = ws.cell(row=r, column=1, value="Below NOI (not in NOI)")
+    c.font, c.fill = _font(NAVY, True), SECTION_FILL
+    for col in range(2, ncols + 1):
+        ws.cell(row=r, column=col).fill = SECTION_FILL
+    r += 1
+    ctx.os_row["below_line"] = r
+    a = f"$A{r}"
+    line(r, CATEGORY_NAMES["below_line"], month_sum.get("below_line", zero),
+         [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(12)],
+         (f"COUNTIF({cat_rng},{a})", len(by_cat.get("below_line", []))))
+    r += 1
+    not_mapped = [it for it in t.items if it.category is None]
+    if not_mapped:
+        ws.cell(row=r, column=1, value="Not mapped (left out of NOI; see Flags)").font = _font(bold=False, color="B91C1C")
+        book.formula(ws, r, 2, f'COUNTIF({cat_rng},"NOT MAPPED")', len(not_mapped), COUNT)
+        book.formula(ws, r, 15, f'SUMIF({cat_rng},"NOT MAPPED",{q(MAP_SHEET)}!$Q$2:$Q${last})', sum(it.total for it in not_mapped), MONEY)
+        r += 1
+
+    ctx.os_vals = {k: row_values[row] for k, row in ctx.os_row.items()}
+
+    # Fix up the "% of total income" references now that the income row is known.
+    for row in ws.iter_rows(min_row=6, max_row=r, min_col=ncols, max_col=ncols):
+        for cell in row:
+            if isinstance(cell.value, str) and "__INC__" in cell.value:
+                cell.value = cell.value.replace("__INC__", str(ir))
+
+    # Tie-out to the file's own printed totals
+    r += 1
+    c = ws.cell(row=r, column=1, value="Tie-out to the file's printed totals")
+    c.font, c.fill = _font(NAVY, True), SECTION_FILL
+    for col in range(2, ncols + 1):
+        ws.cell(row=r, column=col).fill = SECTION_FILL
+    r += 1
+    tie_cols = {"File says": 3, "Mapped total": 5, "Difference": 7, "Result": 9, "File cell": 11}  # two month columns each
+    for h, col in tie_cols.items():
+        c = ws.cell(row=r, column=col, value=h)
+        c.font, c.alignment = _font(bold=True), Alignment(horizontal="right" if col < 9 else "left", indent=0 if col < 9 else 1)
+        ws.merge_cells(start_row=r, start_column=col, end_row=r, end_column=col + 1)
+    r += 1
+    computed = {"income": sum(inc_m), "expense": sum(exp_m), "noi": sum(inc_m) - sum(exp_m)}
+    for key, label in (("income", "Total income"), ("expense", "Total operating expenses"), ("noi", "Net operating income")):
+        ws.cell(row=r, column=1, value=label)
+        if key in t.printed_totals:
+            ft, ref = t.printed_totals[key]
+            book.value(ws, r, 3, ft, MONEY2)
+            book.formula(ws, r, 5, f"{T12C}{ctx.os_row[key]}", computed[key], MONEY2)
+            book.formula(ws, r, 7, f"E{r}-C{r}", computed[key] - ft, MONEY2)
+            book.formula(ws, r, 9, f'IF(ABS(G{r})<=1,"Ties","DOES NOT TIE")', "Ties" if abs(ft - computed[key]) <= 1.0 else "DOES NOT TIE")
+            book.value(ws, r, 11, ref, color=GREY)
+            for col in (3, 5, 7, 9, 11):
+                ws.merge_cells(start_row=r, start_column=col, end_row=r, end_column=col + 1)
+                if col >= 9:
+                    ws.cell(row=r, column=col).alignment = Alignment(horizontal="left", indent=1)
+        else:
+            ws.cell(row=r, column=3, value="Not printed in the file").font = _font(GREY, italic=True)
+        r += 1
+    ws.conditional_formatting.add(f"I{r - 3}:I{r - 1}", CellIsRule(operator="equal", formula=['"DOES NOT TIE"'], fill=SEV_FILL["error"], font=Font(color="B91C1C", bold=True)))
+    ws.cell(row=r + 1, column=1, value="T-3 annualized = last 3 months x 4. Months run oldest to newest. Category totals are SUMIFs over the 'T-12 (mapped)' tab: re-categorize a line there and this statement updates.").font = _font(GREY, italic=True)
+    ws.freeze_panes = "C6"
+    _widths(ws, [40, 7] + [11] * 12 + [13, 14] + ([13] if PUC else []) + [11])
+    _print_setup(ws)
+
+
+def _t12_formulas(ctx: Ctx) -> dict[str, str]:
+    if not ctx.os_row:
+        return {}
+    S = ctx.summary_local
+    o = f"{q(OS_SHEET)}!"
+    ir, er, nr = ctx.os_row["income"], ctx.os_row["expense"], ctx.os_row["noi"]
+    T, T3 = ctx.os_t12_col, ctx.os_t3_col
+    out = {
+        "Total income (T-12)": f"{o}${T}${ir}",
+        "Total operating expenses (T-12)": f"{o}${T}${er}",
+        "NOI (T-12)": f"{o}${T}${nr}",
+        "Total income (T-3 annualized)": f"{o}${T3}${ir}",
+        "Total operating expenses (T-3 annualized)": f"{o}${T3}${er}",
+        "NOI (T-3 annualized)": f"{o}${T3}${nr}",
+        "Below-NOI items (T-12)": f"{o}${T}${ctx.os_row['below_line']}",
+    }
+    if "Total income (T-12)" in S and "Total operating expenses (T-12)" in S:
+        out["Expense ratio (T-12)"] = f'IF({S["Total income (T-12)"]}=0,"",{S["Total operating expenses (T-12)"]}/{S["Total income (T-12)"]})'
+    if (u := S.get("Total units")):
+        if "NOI (T-12)" in S:
+            out["NOI per unit (T-12)"] = f'IFERROR({S["NOI (T-12)"]}/{u},"")'
+        if "Total operating expenses (T-12)" in S:
+            out["Operating expenses per unit (T-12)"] = f'IFERROR({S["Total operating expenses (T-12)"]}/{u},"")'
+    return out
+
+
+# ---------- reconciliation ----------
+
+def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
+    rep = ctx.report
+    ws = book.sheet("Reconciliation", grid=False)
+    cols = ["Check", "Rent roll", "T-12", "Difference", "Tolerance", "Result", "How it was computed"]
+    _title_block(book, ws, ctx, "Rent roll vs T-12", len(cols))
+    _header_row(ws, 5, cols, {1, 6, 7})
+    o = f"{q(OS_SHEET)}!"
+    last_m = ctx.os_month_cols[-1] if ctx.os_month_cols else None
+    last_label = rep.t12.month_labels[-1]
+    S = ctx.summary_cell
+    D, G = ctx.rr["market"], ctx.rr["status"]
+    for i, c in enumerate(rep.checks):
+        r = 6 + i
+        book.value(ws, r, 1, c.name, color=BLACK)
+        book.value(ws, r, 7, c.basis, color=GREY)
+        fmt = PCT if c.is_pct else MONEY
+        rr_f = t_f = tol = None
+        gpr_last = f"{o}${last_m}${ctx.os_row['gpr']}" if last_m else None
+        if c.name.startswith("Gross potential rent: T-12 vs"):
+            rr_f, t_f, tol = S.get("Market rent, all units (annual GPR)"), f"{o}${ctx.os_t12_col}${ctx.os_row['gpr']}", GPR_TOLERANCE
+            diff_f = f'IFERROR((C{r}-B{r})/B{r},"")'
+        elif c.name.startswith(f"Gross potential rent: {last_label} vs"):
+            rr_f, t_f, tol = S.get("Market rent, all units (monthly)"), gpr_last, GPR_TOLERANCE
+            diff_f = f'IFERROR((C{r}-B{r})/B{r},"")'
+        elif c.name.startswith("Vacancy: "):
+            rr_f = f'IFERROR(SUMIF({G},"Vacant",{D})/SUM({D}),"")'
+            t_f, tol = f'IFERROR(-{o}${last_m}${ctx.os_row["vacancy"]}/{gpr_last},"")', VACANCY_TOLERANCE_PTS
+            diff_f = f'IF(OR(B{r}="",C{r}=""),"",C{r}-B{r})'
+        elif c.name.startswith("Non-revenue units: "):
+            rr_f = f'IFERROR(SUMIF({G},"Non-revenue",{D})/SUM({D}),"")'
+            t_f, tol = f'IF({gpr_last}=0,"",-{o}${last_m}${ctx.os_row["non_revenue_units"]}/{gpr_last})', NON_REVENUE_TOLERANCE_PTS
+            diff_f = f'IF(OR(B{r}="",C{r}=""),"",C{r}-B{r})'
+        if rr_f and t_f and c.result != "n/a":
+            book.formula(ws, r, 2, rr_f, c.rent_roll, fmt)
+            book.formula(ws, r, 3, t_f, c.t12 if c.t12 is not None else "", fmt)
+            book.formula(ws, r, 4, diff_f, c.difference if c.difference is not None else "", PCT_DIFF)
+            book.value(ws, r, 5, tol, PCT)
+            book.formula(ws, r, 6, f'IF(D{r}="","CHECK",IF(ROUND(ABS(D{r}),6)<=E{r},"OK","CHECK"))', c.result.upper())
+            ctx.recon_diff.append(f"'Reconciliation'!$D${r}")
+        else:
+            book.value(ws, r, 2, c.rent_roll, fmt)
+            book.value(ws, r, 3, c.t12, fmt)
+            book.value(ws, r, 4, c.difference, PCT_DIFF)
+            book.value(ws, r, 5, c.tolerance or None, color=GREY)
+            book.value(ws, r, 6, c.result.upper(), color=BLACK)
+            ctx.recon_diff.append(None)
+        ws.cell(row=r, column=7).alignment = Alignment(wrap_text=True, vertical="top")
+        ws.cell(row=r, column=1).alignment = Alignment(wrap_text=True, vertical="top")
+    end = 5 + len(rep.checks)
+    ws.conditional_formatting.add(f"A6:F{end}", FormulaRule(formula=['$F6="CHECK"'], fill=SEV_FILL["warning"]))
+    ws.cell(row=end + 2, column=1, value="Percent checks are in points of gross potential rent. A CHECK is a gap for a human to look at, not an error: rents move and units turn during a year.").font = _font(GREY, italic=True)
+    ws.freeze_panes = "B6"
+    _widths(ws, [52, 13, 13, 11, 11, 9, 80])
+    _print_setup(ws)
+
+
+# ---------- summary ----------
+
+def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
+    rep = ctx.report
+    name, where = _property(rep)
+    book.formula(ws, 1, 1, 'B5&""', name or "").font = _font(NAVY, True, 16)
+    ws.cell(row=2, column=1, value="Underwriting summary").font = _font(NAVY, True, 12)
+    ws.cell(row=3, column=1, value=f"Built by Own Your Underwriting v{__version__} on {date.today().isoformat()}. "
+            "Every number is a formula back to the data tabs, or traced on the Sources tab.").font = _font(GREY, italic=True)
+    for col in range(1, 5):
+        ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+
+    def info(r: int, label: str, v: Any, note: str, fmt: str | None = None, color: str = BLUE) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=True)
+        book.value(ws, r, 2, v, fmt, color)
+        ws.merge_cells(start_row=r, start_column=2, end_row=r, end_column=3)
+        ws.cell(row=r, column=2).alignment = Alignment(horizontal="left")
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+
+    info(5, "Property", name, where)
+    ws["B5"].fill = INPUT_FILL
+    rr = rep.rent_roll
+    if rr and rr.as_of:
+        info(6, "Rent roll as of", rr.as_of, rr.as_of_source[:1].upper() + rr.as_of_source[1:])
+    else:
+        info(6, "Rent roll as of", None, "No rent roll uploaded")
+    info(7, "T-12 period", _period(rep) or None, f"Month columns in the T-12 header, {rep.t12.header_ref}" if rep.t12 else "No T-12 uploaded")
+    errs, warns = len(rep.errors), sum(f.severity == "warning" for f in rep.flags)
+    info(8, "Flags", f"{errs} error(s), {warns} warning(s)", "Review the Flags tab before relying on these numbers", color=BLACK)
+    if errs:
+        ws["B8"].font = _font("B91C1C", True)
+    ws.cell(row=9, column=1, value="Blue = read from your files or typed in.  Black = formula.  Green = link to another tab.  Yellow cell = fill in if blank.").font = _font(GREY, size=9)
+    ws.merge_cells("A9:D9")
+
+    # Lay out the metric rows first, so formulas can point at each other.
+    header = 11
+    r = header + 1
+    last_sec = None
+    pos: dict[int, int] = {}
+    for i, (sec, m) in enumerate(rep.metrics):
+        if sec != last_sec:
+            r += 1
+            last_sec = sec
+        pos[i] = r
+        ctx.summary_cell[m.name] = f"'Summary'!$C${r}"
+        ctx.summary_local[m.name] = f"$C${r}"
+        r += 1
+    ctx._summary_pos = pos  # type: ignore[attr-defined]
+    ctx._summary_ws = ws  # type: ignore[attr-defined]
+
+
+def _fill_summary_metrics(book: Book, ctx: Ctx) -> None:
+    rep = ctx.report
+    ws = ctx._summary_ws  # type: ignore[attr-defined]
+    pos = ctx._summary_pos  # type: ignore[attr-defined]
+    header = 11
+    _header_row(ws, header, ["Section", "Metric", "Value", "How it is computed"], {1, 2, 4})
+    ws.cell(row=header, column=4).alignment = Alignment(horizontal="left", vertical="center", indent=1)
+    formulas = {**_rr_formulas(ctx), **_t12_formulas(ctx)}
+    cross = ctx.recon_diff
+    ci = 0
+    last_sec = None
+    for i, (sec, m) in enumerate(rep.metrics):
+        r = pos[i]
+        if sec != last_sec:
+            c = ws.cell(row=r - 1, column=1, value=sec)
+            c.font, c.fill = _font(NAVY, True), SECTION_FILL
+            for col in range(2, 5):
+                ws.cell(row=r - 1, column=col).fill = SECTION_FILL
+            last_sec = sec
+        ws.cell(row=r, column=2, value=m.name)
+        fmt = _fmt_for(m.name)
+        f = formulas.get(m.name)
+        if sec == "Cross-check":
+            f = cross[ci] if ci < len(cross) else None
+            ci += 1
+            fmt = PCT_DIFF
+        bold = m.name in ("NOI (T-12)", "NOI (T-3 annualized)", "Total units", "Physical occupancy")
+        if f:
+            book.formula(ws, r, 3, f, m.value if m.value is not None else "", fmt, bold=bold)
+        else:
+            book.value(ws, r, 3, m.value, fmt, bold=bold)
+        ws.cell(row=r, column=2).font = _font(bold=bold)
+        c = ws.cell(row=r, column=4, value=m.basis)
+        c.font, c.alignment = _font(GREY), Alignment(indent=1)
+    ws.freeze_panes = f"A{header + 1}"
+    _widths(ws, [16, 62, 16, 90])
+    _print_setup(ws)
+
+
+def _fmt_for(name: str) -> str:
+    n = name.lower()
+    if "%" in n or "occupancy" in n or "ratio" in n or " vs " in n:
+        return PCT
+    if "units" in n and "per unit" not in n or "sq ft" in n:
+        return COUNT
+    return MONEY
+
+
+# ---------- flags, sources, model link ----------
+
+def _flags_tab(book: Book, ctx: Ctx) -> None:
+    ws = book.sheet("Flags")
+    _header_row(ws, 1, ["Severity", "File", "What to check", "Cell"])
+    for r, f in enumerate(ctx.report.flags, start=2):
+        for c, v in enumerate([f.severity, "Rent roll" if f.source == "rent_roll" else "T-12", f.message, f.ref], start=1):
+            cell = book.value(ws, r, c, v, color=BLACK)
+            cell.fill = SEV_FILL.get(f.severity, PatternFill())
+            cell.alignment = Alignment(wrap_text=c == 3, vertical="top")
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:D{max(len(ctx.report.flags) + 1, 2)}"
+    _widths(ws, [10, 10, 100, 24])
+
+
+def _sources_tab(book: Book, ctx: Ctx) -> None:
+    ws = book.sheet("Sources")
+    _header_row(ws, 1, ["Section", "Metric", "How it was computed and from which cells", "In this workbook"])
+    for r, (sec, m) in enumerate(ctx.report.metrics, start=2):
+        book.value(ws, r, 1, sec, color=BLACK)
+        book.value(ws, r, 2, m.name, color=BLACK)
+        book.value(ws, r, 3, m.basis, color=BLACK)
+        book.value(ws, r, 4, ctx.summary_cell.get(m.name, "").replace("$", ""), color=GREY)
+    ws.freeze_panes = "A2"
+    _widths(ws, [14, 48, 100, 18])
+
+
+# Category keys on the Model Link tab, frozen so rows never move. A new category goes at the END of the tab
+# (after the T-3 rows), never into this tuple's middle, or templates built on the old rows would break.
+LINK_CATEGORIES = ("gpr", "loss_to_lease", "vacancy", "concessions", "bad_debt", "non_revenue_units", "other_income", "unmapped_income",
+                   "payroll", "repairs", "turnover", "contract_services", "utilities", "marketing", "general_admin", "management_fee",
+                   "taxes", "insurance", "unmapped_expense", "below_line")
+
+
+# (key, description, where the value comes from) -- fixed order: same row on every deal.
+def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, Any, str | None]]]]:
+    rep = ctx.report
+    metric = {m.name: m.value for _, m in rep.metrics}
+
+    def summary(name: str, fmt: str):
+        def get():
+            ref = ctx.summary_cell.get(name)
+            return (ref, metric.get(name), fmt) if ref else (None, None, fmt)
+        return get
+
+    def os(key: str, col_attr: str):
+        def get():
+            if key not in ctx.os_row:
+                return None, None, MONEY
+            t12, t3 = ctx.os_vals[key]
+            return f"{q(OS_SHEET)}!${getattr(ctx, col_attr)}${ctx.os_row[key]}", t12 if col_attr == "os_t12_col" else t3, MONEY
+        return get
+
+    rows = [
+        ("property_name", "Property name", lambda: ("'Summary'!$B$5&\"\"", _property(rep)[0] or "", None)),
+        ("rent_roll_as_of", "Rent roll as-of date", lambda: ("IF('Summary'!$B$6=\"\",\"\",'Summary'!$B$6)", rep.rent_roll.as_of if rep.rent_roll and rep.rent_roll.as_of else "", DATE)),
+        ("t12_first_month", "First month of the T-12", lambda: (None, rep.t12.month_labels[0] if rep.t12 else None, None)),
+        ("t12_last_month", "Last month of the T-12", lambda: (None, rep.t12.month_labels[-1] if rep.t12 else None, None)),
+    ]
+    for key, name, fmt in (
+        ("units", "Total units", COUNT), ("occupied_units", "Occupied units", COUNT), ("vacant_units", "Vacant units", COUNT),
+        ("non_revenue_units", "Non-revenue units (model/down)", COUNT), ("physical_occupancy", "Physical occupancy", PCT),
+        ("total_sqft", "Total rentable sq ft", COUNT), ("avg_sqft", "Average unit size (sq ft)", COUNT),
+        ("market_rent_monthly", "Market rent, all units (monthly)", MONEY), ("market_rent_annual", "Market rent, all units (annual GPR)", MONEY),
+        ("avg_market_rent", "Average market rent", MONEY), ("in_place_rent_monthly", "In-place rent, occupied units (monthly)", MONEY),
+        ("avg_in_place_rent", "Average in-place rent (occupied)", MONEY), ("loss_to_lease_monthly", "Loss-to-lease (monthly)", MONEY),
+        ("loss_to_lease_pct", "Loss-to-lease %", PCT), ("economic_occupancy", "Economic occupancy (rent roll)", PCT),
+        ("subsidized_units", "Subsidized / affordable units", COUNT),
+    ):
+        rows.append((key, name, summary(name, fmt)))
+    for k in LINK_CATEGORIES:
+        rows.append((f"t12_{k}", f"{CATEGORY_NAMES[k]}, T-12", os(k, "os_t12_col")))
+    rows += [
+        ("t12_total_income", "Total income, T-12", os("income", "os_t12_col")),
+        ("t12_total_opex", "Total operating expenses, T-12", os("expense", "os_t12_col")),
+        ("t12_noi", "NOI, T-12", os("noi", "os_t12_col")),
+        ("expense_ratio", "Expense ratio (T-12)", summary("Expense ratio (T-12)", PCT)),
+        ("noi_per_unit", "NOI per unit (T-12)", summary("NOI per unit (T-12)", MONEY)),
+        ("opex_per_unit", "Operating expenses per unit (T-12)", summary("Operating expenses per unit (T-12)", MONEY)),
+    ]
+    for k in LINK_CATEGORIES[:-1]:  # no T-3 for below-NOI items
+        rows.append((f"t3a_{k}", f"{CATEGORY_NAMES[k]}, T-3 annualized", os(k, "os_t3_col")))
+    rows += [
+        ("t3a_total_income", "Total income, T-3 annualized", os("income", "os_t3_col")),
+        ("t3a_total_opex", "Total operating expenses, T-3 annualized", os("expense", "os_t3_col")),
+        ("t3a_noi", "NOI, T-3 annualized", os("noi", "os_t3_col")),
+    ]
+    return rows
+
+
+def _model_link_tab(book: Book, ctx: Ctx) -> None:
+    ws = book.sheet("Model Link")
+    _header_row(ws, 1, ["Key", "What it is", "Value", "Name to use in your model"])
+    for r, (key, desc, get) in enumerate(_link_rows(ctx), start=2):
+        ref, v, fmt = get()
+        book.value(ws, r, 1, key, color=GREY)
+        book.value(ws, r, 2, desc, color=BLACK)
+        if ref:
+            book.formula(ws, r, 3, ref, v if v is not None else "", fmt)
+        elif v is not None:
+            book.value(ws, r, 3, v, fmt)
+        else:
+            ws.cell(row=r, column=3).font = _font(GREY)
+        name = f"oyu_{key}"
+        book.wb.defined_names[name] = DefinedName(name, attr_text=f"'Model Link'!$C${r}")
+        book.value(ws, r, 4, name, color=GREY)
+    ws.cell(row=1, column=6, value="Same row on every deal. Point your own model at these names (e.g. =oyu_t12_noi) or cells; blank = not in these files.").font = _font(GREY, italic=True)
+    ws.freeze_panes = "A2"
+    _widths(ws, [30, 48, 16, 30])
+
+
+# ---------- entry point ----------
+
+def build(report: Report) -> Book:
+    book = Book()
+    ctx = Ctx(report)
+    summary = book.sheet("Summary", grid=False)
+    _summary_tab(book, ctx, summary)  # reserves the metric rows so other tabs can link to them
+    # Data tabs first (the other tabs' formulas point at them); sheets are put in reading order at the end.
+    if report.rent_roll:
+        _rent_roll_tab(book, ctx)
+        _unit_mix_tab(book, ctx)
+        if report.rent_roll.expirations:
+            _expirations_tab(book, ctx)
+    if report.t12:
+        _mapped_tab(book, ctx)
+        _operating_statement_tab(book, ctx)
+    if report.checks and report.rent_roll and report.t12:
+        _reconciliation_tab(book, ctx)
+    _fill_summary_metrics(book, ctx)
+    _flags_tab(book, ctx)
+    _sources_tab(book, ctx)
+    _model_link_tab(book, ctx)
+    order = ["Summary", "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
+    book.wb.active = 0
+    return book
+
+
+def to_workbook(report: Report, cached_values: bool = True) -> bytes:
+    """The .xlsx bytes. cached_values=False leaves formulas without stored results (used by the recalculation test)."""
+    return build(report).save(with_cache=cached_values)
