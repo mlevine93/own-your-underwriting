@@ -1060,6 +1060,95 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
     _print_setup(ws, landscape=False)
 
 
+PF_SHEET = "Pro Forma"
+PF_INPUTS = [
+    (6, "Income growth per year", '0.00%', "Blank = flat (no growth)"),
+    (7, "Expense growth per year", '0.00%', "Blank = flat (no growth)"),
+    (8, "Exit cap rate (on year-6 NOI)", '0.00%', "Blank = no sale, so no IRR"),
+    (9, "Selling costs (% of sale price)", '0.00%', "Blank = none"),
+    (10, "Closing costs at purchase ($)", MONEY, "Blank = none"),
+    (11, "Capital spending by year ($)", MONEY, "Years 1 to 5 across (B to F). Blank = none. Below NOI"),
+]
+
+
+def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
+    """Five years from the Quick Underwrite year 1, a sale at the end of year 5, and IRR. Price, loan, rate and amortization
+    come from the Quick Underwrite inputs; growth, exit cap and costs are typed here. Nothing is assumed: blank growth is
+    flat, and with no price or no exit cap the returns stay blank."""
+    ws = book.sheet(PF_SHEET, grid=False)
+    _title_block(book, ws, ctx, "5-year pro forma (your inputs, our cleaned T-12)", 8)
+    ws.cell(row=5, column=1, value="Inputs (yellow cells; blank until you type). Price and loan are on the Quick Underwrite tab.").font = _font(NAVY, True)
+    for r, label, fmt, note in PF_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        for col in range(2, 7 if r == 11 else 3):
+            c = ws.cell(row=r, column=col)
+            c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=7 if r == 11 else 4, value=note).font = _font(GREY, italic=True)
+    u = f"{q(UW_SHEET)}!"
+    price, loan, rate, amort = f"{u}$B$6", f"{u}$B$7", f"{u}$B$8", f"{u}$B$9"
+    inc0, exp0 = ctx.os_vals["income"][0], ctx.os_vals["expense"][0]
+    years = ["C", "D", "E", "F", "G", "H"]  # years 1-6 (year 6 only for the exit NOI)
+    _header_row(ws, 13, ["", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6 (exit NOI)"], {1})
+
+    def row(r: int, label: str, cells: dict[str, tuple[str, Any]], fmt: str = MONEY, bold: bool = False, border=None) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        for col, (f, v) in cells.items():
+            book.formula(ws, r, ord(col) - 64, f, v, fmt, bold=bold)
+            if border is not None:
+                ws.cell(row=r, column=ord(col) - 64).border = border
+        if border is not None:
+            ws.cell(row=r, column=1).border = border
+
+    grow = lambda first, r, g: {c: (f"{first}" if i == 0 else f"{years[i - 1]}{r}*(1+N($B${g}))", None) for i, c in enumerate(years)}  # noqa: E731
+    inc = grow(f"{u}$B$17", 14, 6)
+    exp = grow(f"{u}$B$22", 15, 7)
+    for c in years:
+        inc[c], exp[c] = (inc[c][0], inc0), (exp[c][0], exp0)  # blank growth: every year equals year 1
+    row(14, "Total income", inc)
+    row(15, "Operating expenses", exp)
+    row(16, "Net operating income", {c: (f"{c}14-{c}15", inc0 - exp0) for c in years}, bold=True, border=NOI_BORDER)
+    five = years[:5]
+    row(17, "Replacement reserves", {c: (f"N({u}$B$24)", 0.0) for c in five})
+    row(18, "Capital spending", {c: (f"N({chr(ord('B') + i)}11)", 0.0) for i, c in enumerate(five)})
+    row(19, "Cash flow before debt service", {c: (f"{c}16-{c}17-{c}18", inc0 - exp0) for c in five}, bold=True)
+    row(20, "Debt service", {c: (f"N({u}$B$33)", 0.0) for c in five})
+    row(21, "Cash flow after debt service", {c: (f"{c}19-{c}20", inc0 - exp0) for c in five}, bold=True)
+
+    ws.cell(row=23, column=1, value="Sale at the end of year 5").font = _font(NAVY, True)
+    bal = (f"IF(N({loan})=0,0,IF(N({amort})=0,{loan},-FV({rate}/12,60,PMT({rate}/12,{amort}*12,{loan}),{loan})))")
+    row(24, "Sale price (year-6 NOI / exit cap)", {"G": ('IF(N($B$8)=0,"",H16/$B$8)', "")})
+    row(25, "Selling costs", {"G": ('IF(G24="","",-G24*N($B$9))', "")})
+    row(26, "Loan payoff", {"G": (f'IF(G24="","",-{bal})', "")})
+    row(27, "Net sale proceeds", {"G": ('IF(G24="","",G24+G25+G26)', "")}, bold=True)
+
+    ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
+    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)))', "")}
+    lev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)-N({loan})))', "")}
+    for c in five:
+        last = c == "G"
+        unlev[c] = (f"{c}19" + ('+IF(G24="",0,G24+G25)' if last else ""), inc0 - exp0)
+        lev[c] = (f"{c}21" + ("+N(G27)" if last else ""), inc0 - exp0)
+    row(30, "Unlevered cash flows", unlev)
+    row(31, "Levered cash flows", lev)
+    outs = [
+        (32, "Unlevered IRR", 'IF(OR(B30="",G24=""),"",IRR(B30:G30))', PCT, "Price + closing costs in; cash flow before debt service and the sale, net of selling costs, out"),
+        (33, "Levered IRR", 'IF(OR(B31="",G24=""),"",IRR(B31:G31))', PCT, "Equity in; cash flow after debt service and net sale proceeds out"),
+        (34, "Equity multiple", 'IF(OR(B31="",G24="",N(B31)>=0),"",SUM(C31:G31)/-B31)', '0.00"x"', "Everything back / equity in"),
+        (35, "Cash-on-cash, year 1", 'IF(OR(B31="",N(B31)>=0),"",C21/-B31)', PCT, "Year-1 cash flow after debt service / equity"),
+    ]
+    for r, label, f, fmt, how in outs:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=True)
+        book.formula(ws, r, 2, f, "", fmt, bold=True)
+        ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
+    ws.cell(row=37, column=1, value=(
+        "Year 1 is the Quick Underwrite T-12 column, with your tax, insurance and management changes. Each later year grows by the rates above. "
+        "Reserves and debt service come from the Quick Underwrite tab and stay flat. Sale price uses year-6 NOI (the buyer's first year). "
+        "No assumption is made for you: blank growth means flat, and returns stay blank until there's a price and an exit cap.")).font = _font(GREY, italic=True)
+    ws.freeze_panes = "B14"
+    _widths(ws, [40, 15, 15, 15, 15, 15, 15, 17])
+    _print_setup(ws)
+
+
 # ---------- summary ----------
 
 def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
@@ -1362,11 +1451,12 @@ def build(report: Report) -> Book:
         _reconciliation_tab(book, ctx)
     if report.t12:
         _quick_underwrite_tab(book, ctx)
+        _pro_forma_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", UW_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", UW_SHEET, PF_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
