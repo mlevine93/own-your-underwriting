@@ -80,6 +80,11 @@ def rr_expected(units: list[dict]) -> dict:
     }
 
 
+def entrata_concession(u: dict) -> float:
+    """The Entrata-shaped file's monthly concession column: $25 off on every sixth occupied unit, printed in parentheses."""
+    return -25.0 if u["idx"] % 6 == 4 and u["rent"] else 0.0
+
+
 def fmt_money(v: float) -> str:
     return f"(${abs(v):,.2f})" if v < 0 else f"${v:,.2f}"
 
@@ -143,7 +148,7 @@ def rr_entrata(units: list[dict]) -> None:
     code = {"occupied": "Current", "notice": "Notice", "vacant": "Vacant", "vacant_leased": "Vacant - Pre-leased", "model": "Model", "down": "Admin/Down"}
     rows = [[PROPERTY], ["Rent Roll"], [], ["Bldg-Unit", "Unit Type", "Sq. Ft.", "Resident", "Status", "Market Rent", "Rent", "Concession", "Lease Start", "Lease End"]]
     for u in units:
-        conc = -25.0 if u["idx"] % 6 == 4 and u["rent"] else 0.0
+        conc = entrata_concession(u)
         rows.append([
             f"01-{u['unit']}", u["plan"], str(u["sqft"]), u["tenant"], code[u["status"]], fmt_money(u["market"]),
             fmt_money(u["rent"]), fmt_money(conc), f"{u['start']:%m/%d/%y}" if u["start"] else "", f"{u['end']:%m/%d/%y}" if u["end"] else "",
@@ -474,14 +479,20 @@ def main() -> None:
     rr_exp = rr_expected(units)
     for fn in (rr_yardi, rr_realpage, rr_entrata, rr_appfolio, rr_resman):
         fn(units)
+    occ = [u for u in units if u["status"] in ("occupied", "notice")]
+    rent_rolls = {
+        name: dict(rr_exp) for name in (
+            "yardi-rent-roll.xlsx", "realpage-rent-roll.xlsx", "entrata-rent-roll.csv",
+            "appfolio-rent-roll.xlsx", "resman-rent-roll.xlsx",
+        )
+    }
+    # Monthly concessions (shown as a positive discount) and charges that aren't rent, from the same made-up units.
+    rent_rolls["entrata-rent-roll.csv"]["concessions_monthly"] = -sum(entrata_concession(u) for u in occ)
+    rent_rolls["entrata-rent-roll.csv"]["concession_units"] = sum(entrata_concession(u) != 0 for u in occ)
+    rent_rolls["yardi-rent-roll.xlsx"]["other_charges_occupied"] = sum(v for u in occ for k, v in u["charges"].items() if k != "rent")
     expected = {
         "as_of": AS_OF.isoformat(),
-        "rent_rolls": {
-            name: rr_exp for name in (
-                "yardi-rent-roll.xlsx", "realpage-rent-roll.xlsx", "entrata-rent-roll.csv",
-                "appfolio-rent-roll.xlsx", "resman-rent-roll.xlsx",
-            )
-        },
+        "rent_rolls": rent_rolls,
         "t12s": {
             "yardi-t12.xlsx": t12_yardi(),
             "realpage-t12.xlsx": t12_realpage(),
