@@ -76,6 +76,10 @@ It's a live model, not pasted values. Every total, subtotal, average, NOI, T-3 a
 
 ## Run it
 
+On Windows without Python: download the installer (`OwnYourUnderwriting-Setup-<version>.exe`), double-click it, then open "Own Your Underwriting" from the Start menu. It installs for your user only (no admin rights) and opens the web app in your browser, running on your computer. See [docs/WINDOWS.md](docs/WINDOWS.md). Until releases are published, the installer is a build artifact of the "windows app" workflow.
+
+With Python:
+
 ```bash
 pip install .
 oyu --rent-roll rent-roll.xlsx --t12 t12.xlsx --as-of 2026-11-30 --out underwriting.xlsx
@@ -100,6 +104,10 @@ docker run --rm -p 127.0.0.1:8000:8000 oyu
 `127.0.0.1` keeps the app reachable only from your own computer, not from others on your network.
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
+
+## Share a file safely
+
+`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
 
 ## Review and re-map
 
