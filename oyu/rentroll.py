@@ -20,6 +20,8 @@ from .readers import Cell, Grid, excel_serial_date, parse_date
 # Field -> header names. Exact matches win over "contains" matches.
 FIELDS: dict[str, list[str]] = {
     "unit": ["unit", "unit #", "unit no", "unit number", "unit id", "apt", "apartment", "apt #", "bldg unit"],
+    # Garden deals number units per building (Bldg 1 #101 and Bldg 2 #101), so the building is part of the unit's key.
+    "building": ["building", "bldg", "bldg #", "building #", "building number", "building no", "bldg no", "bldg id", "building id"],
     "floorplan": ["floorplan", "floor plan", "unit type", "plan", "type", "bed bath", "bd ba", "unit style"],
     "sqft": ["sqft", "sq ft", "sf", "square feet", "rentable sf", "unit sf", "area", "size"],
     "market_rent": ["market rent", "market", "asking rent", "potential rent", "gross potential rent"],
@@ -44,7 +46,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "subsidy", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Subsidy / affordable programs, matched as whole words or phrases in a subsidy column, a status, or a charge code.
@@ -520,6 +522,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
     unreadable_refs: set[str] = set()
+    prefixed: dict[str, str] = {}  # "2-101" -> "101", units named with their building
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -551,6 +554,12 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
         uid = unit_cell.text
+        bldg_cell = _get(row, cols, "building")
+        if bldg_cell is not None and not bldg_cell.is_empty and not _is_heading_row(row, cols, unit_cell):
+            b = bldg_cell.text
+            if not _norm(uid).startswith(_norm(b)):
+                prefixed[f"{b}-{uid}"] = uid
+                uid = f"{b}-{uid}"  # "2-101": Building 2, unit 101
         if _is_heading_row(row, cols, unit_cell):
             in_future = any(w in _norm(uid) for w in FUTURE_WORDS)
             flags.append(Flag("info", "rent_roll", f"Skipped a heading row, not a unit: '{uid}'." + (" Rows under it are future residents and aren't counted." if in_future else ""), unit_cell.ref))
@@ -675,6 +684,12 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
     if not units:
         raise ValueError("Found the header row but no unit rows under it.")
+    if prefixed:
+        if len({u.unit[: -len(prefixed[u.unit]) - 1] for u in units if u.unit in prefixed}) == 1:
+            for u in units:  # one building only: the building column adds nothing to the unit name
+                u.unit = prefixed.get(u.unit, u.unit)
+        else:
+            flags.append(Flag("info", "rent_roll", f"Units are numbered per building ({columns['building']} column), so each unit is named building-unit, e.g. '{next(u.unit for u in units if u.unit in prefixed)}'.", header_row[cols['building']].ref))
 
     first_ref, last_ref = units[0].row_ref, units[-1].row_ref
     span = f"{len(units)} unit rows, {first_ref} to {last_ref}"

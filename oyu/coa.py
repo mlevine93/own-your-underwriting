@@ -39,7 +39,7 @@ DEDUCTIONS = {"loss_to_lease", "vacancy", "concessions", "bad_debt", "non_revenu
 # Checked first, in any section: these never belong in NOI.
 BELOW_LINE = [
     "capital", "capex", "cap ex", "replacement reserve", "reserves", "reserve",
-    "debt service", "mortgage", "interest expense", "loan interest", "principal",
+    "debt service", "mortgage", "interest expense", "loan interest", "loan payment", "loan fee", "principal",
     "depreciation", "amortization", "partnership", "asset management", "distribution",
     "income tax", "refinanc", "acquisition", "owner expense", "non operating", "nonoperating",
 ]
