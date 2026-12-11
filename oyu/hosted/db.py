@@ -85,7 +85,7 @@ stats = Table(
     Column("day", String(10), nullable=False),
     Column("event", String(30), nullable=False),      # run | unreadable | limit_hit | server_error
     Column("plan", String(20)),
-    Column("rent_roll_type", String(10)),             # xlsx | csv | none
+    Column("rent_roll_type", String(10)),             # xlsx | csv | pdf | none
     Column("t12_type", String(10)),
     Column("rent_roll_rows", Integer),
     Column("t12_lines", Integer),
