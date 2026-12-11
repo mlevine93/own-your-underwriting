@@ -15,13 +15,67 @@ from datetime import date
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.formparsers import MultiPartParser
 
 from . import __version__
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
 from .pipeline import Report, process, to_workbook
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
+# A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
+MAX_REQUEST_BYTES = 3 * MAX_BYTES + 1024 * 1024
+
+# Starlette writes any uploaded file over 1 MB to a temp file on disk. Raise that line above the
+# largest request we accept, so an upload always stays in memory (UploadLimit below enforces the cap).
+MultiPartParser.spool_max_size = MAX_REQUEST_BYTES + 1
+
+
+class UploadLimit:
+    """Refuse any request body over MAX_REQUEST_BYTES with a plain 413, before the form is parsed.
+
+    Reads the body into memory as it arrives (counting bytes, so a missing or false Content-Length
+    can't get around the cap), then hands it to the app. Together with the spool size above, this is
+    what keeps uploads off disk: nothing larger than the cap is ever accepted, and nothing under it rolls over."""
+
+    def __init__(self, app, max_bytes: int | None = None):
+        self.app = app
+        self.max_bytes = max_bytes or MAX_REQUEST_BYTES
+
+    def _too_big(self) -> JSONResponse:
+        mb = MAX_BYTES // (1024 * 1024)
+        return JSONResponse({"detail": f"That upload is too large. Each file can be up to {mb} MB."}, status_code=413)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            return await self.app(scope, receive, send)
+        length = dict(scope.get("headers") or []).get(b"content-length")
+        if length is not None and length.isdigit() and int(length) > self.max_bytes:
+            return await self._too_big()(scope, receive, send)
+        chunks, total, more = [], 0, True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body = message.get("body", b"")
+            total += len(body)
+            if total > self.max_bytes:
+                return await self._too_big()(scope, receive, send)
+            chunks.append(body)
+            more = message.get("more_body", False)
+        body, sent = b"".join(chunks), False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+
 app = FastAPI(title="Own Your Underwriting", version=__version__)
+app.add_middleware(UploadLimit)
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>

@@ -78,6 +78,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Own Your Underwriting (hosted)", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings, app.state.store, app.state.mailer, app.state.billing = s, store, mailer, billing
 
+    app.add_middleware(core.UploadLimit)  # uploads stay in memory, with a size cap and a plain error
     base_origin = "{0.scheme}://{0.netloc}".format(urlsplit(s.base_url))
 
     @app.middleware("http")

@@ -79,7 +79,7 @@
     </article>
     <article class="card">
       <h3>Every number traced</h3>
-      <p>The Sources tab says how each summary number was computed and from which cells. Nothing in the output exists without a cell behind it.</p>
+      <p>Every number from your file keeps its cell reference. The Sources tab shows how each summary number was computed and from which cells.</p>
     </article>
     <article class="card">
       <h3>Flags, never guesses</h3>
@@ -181,11 +181,12 @@ uvicorn oyu.web:app
         <tr><th scope="row">T&#8209;12 lines mapped right, no flag</th><td data-label="First run"><span>114 of 145 (78.6%)</span></td><td data-label="Today"><span>145 of 145</span></td></tr>
         <tr><th scope="row">Rent roll headline numbers right</th><td data-label="First run"><span>23 of 35</span></td><td data-label="Today"><span>35 of 35</span></td></tr>
         <tr><th scope="row">T&#8209;12s with income, opex and NOI right</th><td data-label="First run"><span>3 of 5</span></td><td data-label="Today"><span>5 of 5</span></td></tr>
-        <tr><th scope="row">Wrong numbers with no flag</th><td data-label="First run"><span>2 rent rolls</span></td><td data-label="Today"><span>0</span></td></tr>
+        <tr><th scope="row">Wrong numbers with no flag</th><td data-label="First run"><span>2 rent rolls</span></td><td data-label="Today"><span>0 on these files</span></td></tr>
         <tr><th scope="row">Real property files tested</th><td data-label="First run"><span>0</span></td><td data-label="Today"><span>0 (the beta is next)</span></td></tr>
       </tbody>
     </table>
   </div>
+  <p class="aside">New files find new misses. In December a review on fresh made-up files found six more kinds of wrong number with no flag, like T&#8209;12 months printed newest-first and &ldquo;Pre-Leased&rdquo; units counted as occupied. All six are fixed and each is now a test. When the next one turns up, it gets listed here too.</p>
   <p class="aside">The honest catch: I built these test files to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, and I wrote the fixes. A perfect score proves the fixes work on my versions, not on yours. Real files from the beta will be scored the same way, and the numbers go here whether they're good or bad. Re-run it yourself with <code>python scripts/coverage.py</code>, or read the <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/ACCURACY.md">full scorecard</a>.</p>
 </section>
 

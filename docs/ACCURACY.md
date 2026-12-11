@@ -17,7 +17,7 @@ The ten files are one made-up 24-unit property, saved in five shapes that look l
 | T-12s with income, opex and NOI all right | 3 of 5 | 5 of 5 |
 | Rent roll headline numbers right | 23 of 35 (65.7%) | 35 of 35 |
 | Rent rolls fully right | 2 of 5 | 5 of 5 |
-| Wrong numbers with no flag (silent errors) | 2 rent rolls | 0 |
+| Wrong numbers with no flag (silent errors) | 2 rent rolls | 0 on these 10 files |
 
 What failed on the first run:
 
@@ -27,6 +27,8 @@ What failed on the first run:
 - Entrata-style T-12 with no section headers: two lines were ambiguous and left out. Flagged.
 - AppFolio-style T-12 with 24 months plus a Total column: every line got a false "doesn't add up" error.
 - ResMan-style T-12 with losses printed as positive numbers under "Less:": income overstated, caught by the tie-out.
+
+A score on these 10 files only covers these 10 files. Each time new files turn up a wrong number with no flag, it gets listed here with its fix.
 
 Found later, in a Dec 8, 2026 audit with new synthetic files (all fixed, tests in `tests/test_silent_errors.py`):
 
