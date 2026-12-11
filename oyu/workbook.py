@@ -803,6 +803,95 @@ def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
     _print_setup(ws)
 
 
+# ---------- quick underwrite ----------
+
+UW_SHEET = "Quick Underwrite"
+# (row, label, number format, note). Inputs start blank: nothing here is assumed for you.
+UW_INPUTS = [
+    (6, "Purchase price", MONEY, "Your number"),
+    (7, "Loan amount", MONEY, "Your number"),
+    (8, "Interest rate (annual)", '0.00%', "e.g. 6.25%"),
+    (9, "Amortization (years)", '0', "Blank or 0 = interest-only"),
+    (10, "Management fee (% of total income)", '0.00%', "Blank = keep the T-12 management fee"),
+    (11, "Real estate taxes, year 1 ($)", MONEY, "Blank = keep the T-12 taxes (taxes are often reassessed on a sale)"),
+    (12, "Insurance, year 1 ($)", MONEY, "Blank = keep the T-12 insurance (use your quote)"),
+    (13, "Replacement reserves ($ per unit per year)", MONEY, "Blank = none. Taken below NOI, before debt service"),
+]
+
+
+def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
+    """Going-in check on the cleaned numbers: the user's price, loan and a few standard adjustments in, cap rate, debt yield
+    and DSCR out. Every input starts blank, so nothing is assumed; with blank inputs the NOI equals the T-12's."""
+    ws = book.sheet(UW_SHEET, grid=False)
+    _title_block(book, ws, ctx, "Quick underwrite (your inputs, our cleaned T-12)", 4)
+    ws.cell(row=5, column=1, value="Inputs (yellow cells; blank until you type)").font = _font(NAVY, True)
+    for r, label, fmt, note in UW_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    o = f"{q(OS_SHEET)}!"
+    T, T3 = ctx.os_t12_col, ctx.os_t3_col
+    row = ctx.os_row
+    units = ctx.summary_cell.get("Total units")
+    sqft = ctx.summary_cell.get("Total rentable sq ft")
+
+    head = 16
+    _header_row(ws, head, ["Underwritten NOI", "T-12", "T-3 income, T-12 expenses", "How"], {1, 4})
+    v_inc = (ctx.os_vals["income"][0], ctx.os_vals["income"][1])
+    v_exp = ctx.os_vals["expense"][0]
+    cat = lambda k: f"{o}${T}${row[k]}" if k in row else "0"  # noqa: E731
+
+    lines = [
+        ("Total income", lambda col: f"{o}${T if col == 'B' else T3}${row['income']}", lambda i: v_inc[i], "T-12, or last 3 months x 4 (Operating Statement)"),
+        ("Operating expenses, T-12", lambda col: f"{o}${T}${row['expense']}", lambda i: v_exp, "Operating Statement"),
+        ("Management fee: swap T-12 for your %", lambda col: f'IF($B$10="",0,$B$10*{col}17-{cat("management_fee")})', lambda i: 0.0, "Your % x total income, less the T-12 fee"),
+        ("Real estate taxes: swap T-12 for yours", lambda col: f'IF($B$11="",0,$B$11-{cat("taxes")})', lambda i: 0.0, "Your year-1 taxes, less the T-12 taxes"),
+        ("Insurance: swap T-12 for yours", lambda col: f'IF($B$12="",0,$B$12-{cat("insurance")})', lambda i: 0.0, "Your quote, less the T-12 insurance"),
+        ("Underwritten operating expenses", lambda col: f"SUM({col}18:{col}21)", lambda i: v_exp, ""),
+        ("Underwritten NOI", lambda col: f"{col}17-{col}22", lambda i: v_inc[i] - v_exp, "Total income - underwritten expenses"),
+        ("Replacement reserves", lambda col: f'IF($B$13="",0,$B$13*{units or 0})', lambda i: 0.0, "Your $ per unit x units" if units else "Needs a rent roll for the unit count"),
+        ("Net cash flow before debt service", lambda col: f"{col}23-{col}24", lambda i: v_inc[i] - v_exp, "NOI - reserves"),
+    ]
+    for i, (label, f, v, how) in enumerate(lines):
+        r = head + 1 + i
+        bold = label in ("Underwritten NOI", "Net cash flow before debt service", "Total income")
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        for j, col in enumerate(("B", "C")):
+            book.formula(ws, r, 2 + j, f(col), v(j), MONEY, bold=bold)
+        ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
+        if label in ("Underwritten NOI",):
+            for c in range(1, 4):
+                ws.cell(row=r, column=c).border = NOI_BORDER
+
+    r0 = head + len(lines) + 2  # 27
+    _header_row(ws, r0, ["Pricing and debt", "T-12", "T-3 income, T-12 expenses", "How"], {1, 4})
+    blank = ""
+    out = [
+        ("Cap rate on price", lambda c: f'IF(OR($B$6="",$B$6=0),"",{c}23/$B$6)', '0.00%', "Underwritten NOI / price"),
+        ("Price per unit", lambda c: f'IF(OR($B$6="",{units or 0}=0),"",$B$6/{units or 0})', MONEY, "Price / units"),
+        ("Price per sq ft", lambda c: f'IF(OR($B$6="",{sqft or 0}=0),"",$B$6/{sqft or 0})', MONEY2, "Price / rentable sq ft"),
+        ("Loan-to-value", lambda c: 'IF(OR($B$6="",$B$6=0,$B$7=""),"",$B$7/$B$6)', PCT, "Loan / price"),
+        ("Debt yield", lambda c: f'IF(OR($B$7="",$B$7=0),"",{c}23/$B$7)', '0.00%', "Underwritten NOI / loan"),
+        ("Annual debt service", lambda c: 'IF(OR($B$7="",$B$8=""),"",IF(OR($B$9="",$B$9=0),$B$7*$B$8,-PMT($B$8/12,$B$9*12,$B$7)*12))', MONEY,
+         "Interest-only: loan x rate. Amortizing: 12 monthly payments"),
+        ("DSCR (net cash flow / debt service)", lambda c: f'IF(OR(B{r0 + 6}="",B{r0 + 6}=0),"",{c}25/B{r0 + 6})', '0.00"x"', "After reserves, before debt service"),
+        ("Cash flow after debt service", lambda c: f'IF(B{r0 + 6}="","",{c}25-B{r0 + 6})', MONEY, "Net cash flow - debt service"),
+    ]
+    for i, (label, f, fmt, how) in enumerate(out):
+        r = r0 + 1 + i
+        ws.cell(row=r, column=1, value=label)
+        for j, col in enumerate(("B", "C")):
+            book.formula(ws, r, 2 + j, f(col), blank, fmt)
+        ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
+    ws.cell(row=r0 + len(out) + 2, column=1, value=(
+        "Nothing on this tab is assumed: with the inputs blank, underwritten NOI is the T-12 NOI (or T-3 income with T-12 expenses). "
+        "This is a first look, not a full model: no growth, no capex budget, no closing costs. Reserves stay below NOI.")).font = _font(GREY, italic=True)
+    ws.freeze_panes = "A5"
+    _widths(ws, [44, 16, 24, 70])
+    _print_setup(ws, landscape=False)
+
+
 # ---------- summary ----------
 
 def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
@@ -925,6 +1014,16 @@ def _sources_tab(book: Book, ctx: Ctx) -> None:
         book.value(ws, r, 2, m.name, color=BLACK)
         book.value(ws, r, 3, m.basis, color=BLACK)
         book.value(ws, r, 4, ctx.summary_cell.get(m.name, "").replace("$", ""), color=GREY)
+    if ctx.report.inputs:
+        r = len(ctx.report.metrics) + 3
+        c = ws.cell(row=r, column=1, value="Input files")
+        c.font, c.fill = _font(NAVY, True), SECTION_FILL
+        ws.cell(row=r, column=3, value="SHA-256 fingerprint: run the same file again and it matches; change one cell and it doesn't. The files themselves are not kept.").font = _font(GREY, italic=True)
+        for i, (role, name, digest, size) in enumerate(ctx.report.inputs, start=1):
+            book.value(ws, r + i, 1, role, color=BLACK)
+            book.value(ws, r + i, 2, name, color=BLACK)
+            book.value(ws, r + i, 3, digest, color=GREY)
+            book.value(ws, r + i, 4, f"{size:,} bytes", color=GREY)
     ws.freeze_panes = "A2"
     _widths(ws, [14, 48, 100, 18])
 
@@ -989,6 +1088,21 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         ("t3a_total_opex", "Total operating expenses, T-3 annualized", os("expense", "os_t3_col")),
         ("t3a_noi", "NOI, T-3 annualized", os("noi", "os_t3_col")),
     ]
+    # Added Dec 2026 (expert panel audit). New rows go here, at the end, so older templates keep pointing at the right rows.
+    rows += [
+        ("t12_net_rental_income", "Net rental income, T-12", os("net_rental_income", "os_t12_col")),
+        ("t3a_net_rental_income", "Net rental income, T-3 annualized", os("net_rental_income", "os_t3_col")),
+    ]
+    from .rentroll import RECENT
+    for key, name, fmt in (
+        ("leased_pct", "Leased %", PCT), ("exposure_pct", "Exposure %", PCT),
+        ("notice_units", "Units on notice, not re-leased", COUNT), ("preleased_units", "Vacant units, pre-leased", COUNT),
+        ("month_to_month_leases", "Month-to-month leases", COUNT), ("holdover_leases", "Leases past their end date (holdover)", COUNT),
+        ("market_rent_psf", "Average market rent per sq ft", MONEY2), ("in_place_rent_psf", "Average in-place rent per sq ft (occupied)", MONEY2),
+        ("recent_leases", RECENT["count"], COUNT), ("recent_lease_avg_rent", RECENT["avg"], MONEY),
+        ("balances_owed", "Balances owed (total)", MONEY),
+    ):
+        rows.append((key, name, summary(name, fmt)))
     return rows
 
 
@@ -1031,11 +1145,13 @@ def build(report: Report) -> Book:
         _operating_statement_tab(book, ctx)
     if report.checks and report.rent_roll and report.t12:
         _reconciliation_tab(book, ctx)
+    if report.t12:
+        _quick_underwrite_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", UW_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     return book

@@ -296,10 +296,17 @@ def test_classification_edge_cases(label, section, expected):
 def test_workbook_has_every_tab_and_traces_numbers():
     report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), t12=load("larkspur-flats-t12.xlsx"), as_of=AS_OF)
     wb = load_workbook(io.BytesIO(to_workbook(report)))
-    assert wb.sheetnames == ["Summary", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "Operating Statement", "T-12 (mapped)", "Reconciliation", "Flags", "Sources", "Model Link"]
+    assert wb.sheetnames == ["Summary", "Quick Underwrite", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "Operating Statement", "T-12 (mapped)", "Reconciliation", "Flags", "Sources", "Model Link"]
     src = wb["Sources"]
-    assert src.max_row - 1 == len(report.metrics)
-    assert all(src.cell(row=r, column=3).value for r in range(2, src.max_row + 1))
+    n = len(report.metrics)
+    assert all(src.cell(row=r, column=3).value for r in range(2, n + 2))
+    # Then the input files, each with a SHA-256 fingerprint of its exact bytes (the files themselves aren't kept).
+    assert src.cell(row=n + 3, column=1).value == "Input files"
+    import hashlib
+    for i, name in enumerate(("larkspur-flats-rent-roll.xlsx", "larkspur-flats-t12.xlsx"), start=1):
+        assert src.cell(row=n + 3 + i, column=2).value == name
+        assert src.cell(row=n + 3 + i, column=3).value == hashlib.sha256(load(name)[0]).hexdigest()
+    assert src.max_row == n + 5
     mapped = wb["T-12 (mapped)"]
     assert mapped.cell(row=2, column=19).value.startswith("T12!")  # source row ref
 

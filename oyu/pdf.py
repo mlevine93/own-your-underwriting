@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 from openpyxl.utils import get_column_letter
 
-from .readers import Cell, Grid, _normalize, parse_number
+from .readers import Cell, _normalize, parse_number
 
 # A gap wider than this many font-sizes starts a new segment. A word space is about 0.25-0.3 of the font size;
 # report columns are separated by several spaces.

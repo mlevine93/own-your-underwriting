@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date
@@ -21,6 +22,8 @@ class Report:
     flags: list[Flag]
     metrics: list[tuple[str, Metric]]  # (section, metric)
     checks: list[Check] = field(default_factory=list)  # rent roll vs T-12 reconciliation
+    # (which file, file name, SHA-256, size in bytes): proves which exact files a workbook came from. The files are not kept.
+    inputs: list[tuple[str, str, str, int]] = field(default_factory=list)
 
     @property
     def errors(self) -> list[Flag]:
@@ -62,7 +65,8 @@ def process(
         flags.append(Flag("warning", "t12", f"The rent roll says '{rr.property_name[0]}' ({rr.property_name[1]}) but the T-12 says '{tt.property_name[0]}'. Check both files are for the same property.", tt.property_name[1]))
     order = {"error": 0, "warning": 1, "info": 2}
     flags.sort(key=lambda f: order.get(f.severity, 3))
-    return Report(rr, tt, flags, metrics, checks)
+    inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
+    return Report(rr, tt, flags, metrics, checks, inputs)
 
 
 def _same_name(name: str) -> str:

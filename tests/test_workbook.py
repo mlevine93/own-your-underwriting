@@ -151,7 +151,11 @@ def test_model_link_has_the_same_rows_on_every_deal():
     assert keys(a) == keys(b) and len(keys(a)) > 40
     # Rows never move: templates point at them. Append new keys at the end only.
     assert keys(a)[:6] == ["property_name", "rent_roll_as_of", "t12_first_month", "t12_last_month", "units", "occupied_units"]
-    assert keys(a).index("t12_noi") == 42 and keys(a)[-1] == "t3a_noi"
+    assert keys(a).index("t12_noi") == 42 and keys(a).index("t3a_noi") == 67
+    # Rows added by the Dec 2026 expert panel audit come after t3a_noi, never in between.
+    assert keys(a)[68:] == ["t12_net_rental_income", "t3a_net_rental_income", "leased_pct", "exposure_pct", "notice_units", "preleased_units",
+                            "month_to_month_leases", "holdover_leases", "market_rent_psf", "in_place_rent_psf", "recent_leases",
+                            "recent_lease_avg_rent", "balances_owed"]
     rows = {r[0].value: r[2].value for r in a["Model Link"].iter_rows(min_row=2)}
     assert rows["t12_noi"] == pytest.approx(EXPECTED["t12"]["noi"])
     assert rows["units"] == EXPECTED["rent_roll"]["total_units"]
