@@ -90,3 +90,64 @@ def test_pro_forma_by_hand():
     assert out["B33"].value == pytest.approx(irr(lev), abs=1e-6)
     assert out["B34"].value == pytest.approx(sum(lev[1:]) / -lev[0])
     assert out["B35"].value == pytest.approx(cf_after[0] / -lev[0])
+
+
+def test_blank_renovations_add_nothing():
+    ws = load_workbook(io.BytesIO(to_workbook(larkspur())), data_only=True)["Pro Forma"]
+    assert ws["A39"].value.startswith("Value-add renovations")
+    for r in (44, 45, 46):
+        assert [ws.cell(row=r, column=c).value for c in range(3, 8)] == pytest.approx([0.0] * 5)
+    assert ws["B47"].value == "OK"
+
+
+@needs_lo
+def test_renovations_by_hand():
+    """Units renovated, cost and premium worked by hand: cost goes to capital spending, premium to income, and the
+    year-6 NOI behind the sale carries every renovated unit for the full year."""
+    wb = load_workbook(io.BytesIO(to_workbook(larkspur(), cached_values=False)))
+    qu, pf = wb["Quick Underwrite"], wb["Pro Forma"]
+    price, loan, rate, amort = 10_000_000, 6_500_000, 0.06, 30
+    for r, v in zip((6, 7, 8, 9), (price, loan, rate, amort)):
+        qu.cell(row=r, column=2, value=v)
+    g_inc, g_exp, exit_cap = 0.03, 0.025, 0.055
+    for r, v in zip((6, 7, 8), (g_inc, g_exp, exit_cap)):
+        pf.cell(row=r, column=2, value=v)
+    capex = [20_000, 0, 0, 0, 0]
+    pf.cell(row=11, column=2, value=capex[0])
+    did = [12, 12, 12, 0, 0]
+    cost, prem, months = 9_000, 175, 6
+    for i, v in enumerate(did):
+        pf.cell(row=40, column=2 + i, value=v)
+    for r, v in zip((41, 42, 43), (cost, prem, months)):
+        pf.cell(row=r, column=2, value=v)
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = recalculated(buf.getvalue())["Pro Forma"]
+
+    t = EXPECTED["t12"]
+    did6 = did + [0]
+    prev = [sum(did6[:n]) for n in range(6)]
+    add = [prem * (prev[n] * 12 + did6[n] * months) for n in range(6)]
+    inc = [t["total_income"] * (1 + g_inc) ** n + add[n] for n in range(6)]
+    exp = [t["total_expenses"] * (1 + g_exp) ** n for n in range(6)]
+    noi = [a - b for a, b in zip(inc, exp)]
+    spend = [capex[n] + did[n] * cost for n in range(5)]
+
+    assert [out.cell(row=44, column=c).value for c in range(3, 9)] == pytest.approx([prev[n] + did6[n] for n in range(6)])
+    assert [out.cell(row=46, column=c).value for c in range(3, 9)] == pytest.approx(add, abs=0.01)
+    assert [out.cell(row=14, column=c).value for c in range(3, 9)] == pytest.approx(inc, abs=0.01)
+    assert [out.cell(row=16, column=c).value for c in range(3, 9)] == pytest.approx(noi, abs=0.01)
+    assert [out.cell(row=18, column=c).value for c in range(3, 8)] == pytest.approx(spend, abs=0.01)
+    assert out["G24"].value == pytest.approx(noi[5] / exit_cap, abs=0.01)
+    assert out["B47"].value == "OK"  # 36 of 48 units
+
+
+@needs_lo
+def test_more_renovations_than_units_is_called_out():
+    wb = load_workbook(io.BytesIO(to_workbook(larkspur(), cached_values=False)))
+    for i in range(5):
+        wb["Pro Forma"].cell(row=40, column=2 + i, value=10)  # 50 > the sample's units
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert EXPECTED["rent_roll"]["total_units"] < 50
+    assert recalculated(buf.getvalue())["Pro Forma"]["B47"].value == "More units renovated than the rent roll has"
