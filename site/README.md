@@ -3,7 +3,7 @@
 A static page plus one serverless function for the waitlist. Deployed on Vercel with this folder as the project root.
 
 - `index.html`, `styles.css`, `waitlist.js`: the page. Same design system as ownyouremail.io/welcome; only the accent color and the mark differ.
-- `shots/`: screenshots of the real web app (v0.2.0) run on the synthetic Larkspur Flats sample. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".
+- `shots/`: screenshots of the real web app (retaken Dec 11, 2026) run on the synthetic Larkspur Flats sample. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".
 - `api/waitlist.js`: `POST /api/waitlist`. Stores name, email, company and role (plus the date) as one JSON file per email in a **private** Vercel Blob store. Nothing else: no IP, no user agent, and the body is never logged. Free on Vercel's Hobby plan (you're never billed there; Blob pauses if the monthly allowance runs out).
 - `scripts/export-waitlist.mjs`: download the list as CSV (`BLOB_READ_WRITE_TOKEN=... npm run export-waitlist > waitlist.csv`). Don't commit the CSV.
 - `npm test` runs the waitlist validation tests.
