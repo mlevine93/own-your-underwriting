@@ -33,6 +33,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)
 - `oyu/fill.py` fill the user's own template (`--fill`, web `/api/fill`): zip-level edit of mapped cells only, keys from the Model Link tab; tested in `tests/test_fill.py`
 - `oyu/t12.py` also reads 3-11 month statements: `T12.period` ("T-6"), `T12.annual` ("T-6 annualized"), `T12.factor` (12/n). Metric names use these, so never hard-code "(T-12)" for a statement's own numbers; `t12_*` Model Link keys stay blank on short statements. Tested in `tests/test_partial_t12.py`
+- `tests/test_concessions.py` concession column / codes, effective rent, other charges (`rentroll.CONC` metric names, `Unit.concession`, `is_concession_code`)
 - `oyu/scrub.py` `oyu-scrub` and web `/api/scrub` (self-host only; `render_page(scrub=False)` on hosted): header-word rules for personal columns, stand-ins, regex for emails/phones/SSNs, property name, file metadata; re-reads and compares every metric. Tested in `tests/test_scrub.py`
 - `oyu/desktop.py` the double-click app (`oyu-app`): web app on 127.0.0.1 + browser; file paths go to the CLI. `packaging/windows/` builds it (PyInstaller `build.py`, Inno Setup `installer.iss`, `smoke_test.py`); `.github/workflows/windows.yml` builds, installs, smoke-tests and uninstalls on Windows. See docs/WINDOWS.md
 - `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)

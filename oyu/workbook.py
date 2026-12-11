@@ -250,10 +250,12 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     subsidy = any(u.subsidized for u in rr.units)
     states = any(u.lease_state for u in rr.units) or any(m.name == "Leased %" for _, m in ctx.report.metrics)
     balance = "balance" in rr.columns
+    conc = "concession" in rr.columns or any(u.concession for u in rr.units)
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
     cols += ["Notice / pre-lease"] if states else []
     cols += ["Balance owed"] if balance else []
+    cols += ["Concession (monthly)", "Effective rent", "Concession cell"] if conc else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
@@ -262,7 +264,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     last = n + 1
     for key, name in (("unit", "Unit"), ("floorplan", "Floorplan"), ("sqft", "Sq ft"), ("market", "Market rent"), ("rent", "In-place rent"),
                       ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_start", "Lease start"), ("lease_end", "Lease end"),
-                      ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed")):
+                      ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
+                      ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -278,6 +281,9 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Notice / pre-lease"] = u.lease_state or None
         if balance:
             vals["Balance owed"] = u.balance
+        if conc:
+            vals["Concession (monthly)"] = u.concession
+            vals["Concession cell"] = u.concession_ref or None
         if charges:
             vals["Other charges"] = u.other_charges
             vals["Charge detail (code: amount @ cell)"] = "; ".join(f"{c}: {a:,.2f} @ {ref}" for c, a, ref in u.charges)
@@ -285,17 +291,21 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
         for name, v in vals.items():
-            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed") else ("#,##0" if name == "Sq ft" else None)
-            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)") else BLUE
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else ("#,##0" if name == "Sq ft" else None)
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell") else BLUE
             if name == "Status":
                 color = BLACK  # our reading of the status word
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
         ltl = (u.market_rent - u.rent) if u.status == "occupied" and u.rent and u.market_rent else ""
         book.formula(ws, r, cols.index("Loss-to-lease") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0,{D}{r}<>0),{D}{r}-{E}{r},"")', ltl, MONEY2)
+        if conc:
+            K = letter["Concession (monthly)"]
+            eff = u.effective_rent if u.status == "occupied" and u.rent else ""
+            book.formula(ws, r, cols.index("Effective rent") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0),{E}{r}-N({K}{r}),"")', eff, MONEY2)
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -333,6 +343,19 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
     if (ltl := S.get("Loss-to-lease (monthly)")):
         out["Loss-to-lease %"] = f'IFERROR({ltl}/SUMPRODUCT({paid}*({D}<>0),{D}),"")'
     out.update(_leasing_formulas(ctx, paid))
+    from .rentroll import CONC
+    if (K := r.get("concession")):
+        out[CONC["count"]] = f"SUMPRODUCT({paid}*({K}>0))"
+        out[CONC["total"]] = f"SUMPRODUCT({paid},{K})"
+        if (ip := S.get("In-place rent, occupied units (monthly)")) and (c := S.get(CONC["total"])):
+            out[CONC["effective"]] = f"{ip}-{c}"
+            out[CONC["pct"]] = f'IFERROR({c}/{ip},"")'
+        if (eff := S.get(CONC["effective"])):
+            out[CONC["avg_effective"]] = f'IFERROR({eff}/SUMPRODUCT({paid}),"")'
+    if (OC := r.get("other")):
+        out[CONC["other"]] = f'SUMIF({G},"Occupied",{OC})'
+        if (o := S.get(CONC["other"])):
+            out[CONC["other_per_unit"]] = f'IFERROR({o}/COUNTIF({G},"Occupied"),"")'
     if "subsidy" in r:
         sub = r["subsidy"]
         mr_both = f'({sub}="")*{paid}*({D}<>0)'
@@ -1145,6 +1168,15 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         ("annualized_noi", "NOI, annualized", os("noi", "os_t12_col")),
         ("annualized_net_rental_income", "Net rental income, annualized", os("net_rental_income", "os_t12_col")),
     ]
+    # Added Dec 2026 (concessions and other charges on the rent roll). Blank when the rent roll has neither.
+    from .rentroll import CONC
+    for key, name, fmt in (
+        ("concession_units", CONC["count"], COUNT), ("concessions_monthly", CONC["total"], MONEY),
+        ("effective_rent_monthly", CONC["effective"], MONEY), ("avg_effective_rent", CONC["avg_effective"], MONEY),
+        ("concessions_pct", CONC["pct"], PCT), ("other_charges_monthly", CONC["other"], MONEY),
+        ("other_charges_per_unit", CONC["other_per_unit"], MONEY),
+    ):
+        rows.append((key, name, summary(name, fmt)))
     return rows
 
 

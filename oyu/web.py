@@ -408,7 +408,7 @@ def review_payload(report: Report) -> dict:
     """What the review screen needs: summary, flags, T-12 lines and the category list."""
     P = report.t12.period if report.t12 else "T-12"
     A = report.t12.annual if report.t12 else "T-12"
-    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", f"Total income ({P})", f"Total operating expenses ({P})", f"NOI ({P})",
+    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Concessions, occupied units (monthly)", f"Total income ({P})", f"Total operating expenses ({P})", f"NOI ({P})",
               f"NOI ({A})", "NOI (T-3 annualized)")
     summary = []
     for _, m in report.metrics:

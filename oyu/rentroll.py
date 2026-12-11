@@ -37,6 +37,13 @@ FIELDS: dict[str, list[str]] = {
     # What the resident owes (or has prepaid) on the rent roll's date. Never a deposit column (see _match_columns).
     "balance": ["balance", "current balance", "balance due", "amount due", "total balance", "outstanding balance", "ar balance",
                 "rent balance", "resident balance", "past due", "delinquent", "delinquency", "receivable", "receivables"],
+    # Recurring monthly concession per unit, as the rent roll prints it. Exact header matches only (see _match_columns),
+    # so "Concession End Date" or "Concession Type" is never read as a dollar column.
+    "concession": [
+        "concession", "concessions", "concession amount", "concession amt", "monthly concession", "monthly concessions",
+        "recurring concession", "recurring concessions", "rent concession", "rent concessions", "concession monthly",
+        "concession per month", "discount", "rent discount", "monthly discount", "recurring discount", "concession discount",
+    ],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -49,9 +56,20 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "building", "subsidy", "balance", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
+# Charge codes for concessions in a multi-line charge rent roll: whole words or phrases in the code. They lower
+# effective rent; they are not rent and not other charges.
+CONCESSION_CODE_WORDS = ("concession", "concessions", "concess", "conc", "special", "specials", "discount", "free rent",
+                         "rent credit", "promo", "promotion", "move in special", "look and lease")
+
+
+def is_concession_code(code: str) -> bool:
+    padded = f" {_norm(code)} "
+    return any(f" {w} " in padded for w in CONCESSION_CODE_WORDS)
+
+
 # Subsidy / affordable programs, matched as whole words or phrases in a subsidy column, a status, or a charge code.
 # Plain rules, no guessing: a label that matches none of these and none of MARKET_RATE_WORDS gets a warning flag.
 SUBSIDY_WORDS = (
@@ -90,7 +108,7 @@ PRINTED_LABELS = {
     "rent": ("total rent", "total actual rent", "total in place rent", "total lease rent", "total scheduled rent",
              "total contract rent", "actual rent", "scheduled rent", "contract rent", "in place rent"),
 }
-NUMBER_LABELS = {"sqft": "sq ft", "market_rent": "market rent", "rent": "in-place rent"}
+NUMBER_LABELS = {"sqft": "sq ft", "market_rent": "market rent", "rent": "in-place rent", "concession": "concession"}
 TOTAL_WORDS = ("total", "summary", "average", "grand total", "subtotal")
 
 
@@ -145,6 +163,8 @@ class Unit:
     lease_state: str = ""  # "Notice", "Notice, re-leased", "Pre-leased", "Eviction" or "" (from the status words)
     balance: float | None = None  # what the resident owes (+) or has prepaid (-), as printed
     balance_ref: str = ""
+    concession: float | None = None  # recurring monthly concession, as a positive discount off rent (sign as printed ignored)
+    concession_ref: str = ""
 
     @property
     def subsidized(self) -> bool:
@@ -152,7 +172,13 @@ class Unit:
 
     @property
     def other_charges(self) -> float:
-        return sum(a for c, a, _ in self.charges if _norm(c) not in RENT_CHARGE_CODES and _norm(c) not in SUBSIDY_CHARGE_CODES)
+        return sum(a for c, a, _ in self.charges
+                   if _norm(c) not in RENT_CHARGE_CODES and _norm(c) not in SUBSIDY_CHARGE_CODES and not is_concession_code(c))
+
+    @property
+    def effective_rent(self) -> float | None:
+        """In-place rent less the recurring concession. None when there's no rent."""
+        return None if not self.rent else self.rent - (self.concession or 0)
 
 
 @dataclass
@@ -176,6 +202,8 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
         for f in FIELD_ORDER:
             if f in found:
                 continue
+            if f == "concession" and not exact:
+                continue
             for name in FIELDS[f]:
                 n = _norm(name)
                 hits = [
@@ -183,7 +211,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
                     if i not in used and (h == n if exact else (n in h.split(" ") if " " not in n else n in h))
                 ]
                 if f == "rent" and not exact:
-                    hits = [i for i in hits if "market" not in headers[i]]
+                    hits = [i for i in hits if not any(w in headers[i] for w in ("market", "concession", "discount"))]
                 if f == "balance":
                     hits = [i for i in hits if not any(w in headers[i] for w in ("deposit", "prepaid", "concession"))]
                 if hits:
@@ -493,6 +521,16 @@ def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags:
 
 
 FIELD_NAMES = {"lease_start": "lease start", "lease_end": "lease end"}
+# Concession and other-charge metric names (shared with workbook.py and the Model Link tab).
+CONC = {
+    "count": "Units with a concession (occupied)",
+    "total": "Concessions, occupied units (monthly)",
+    "effective": "Effective rent, occupied units (monthly)",
+    "avg_effective": "Average effective rent (occupied)",
+    "pct": "Concessions % of in-place rent",
+    "other": "Other monthly charges, occupied units",
+    "other_per_unit": "Other monthly charges per occupied unit",
+}
 RECENT_DAYS = 90  # "recent leases" window for the trade-out read
 RECENT = {
     "count": f"Leases starting in the last {RECENT_DAYS} days",
@@ -569,6 +607,27 @@ def _leasing_metrics(units: list[Unit], occ: list[Unit], vac: list[Unit], cols: 
             flags.append(Flag("info", "rent_roll", f"{len(owe)} unit(s) owe a total of {sum(u.balance for u in owe):,.2f} as of the rent roll date. The rent roll doesn't age it; ask for the delinquency / aged receivables report.", header_ref_balance(owe)))
 
 
+def _concession_flags(units: list[Unit], cols: dict[str, int], columns: dict[str, str], header_row: list[Cell],
+                      signs: set[bool], flags: list[Flag]) -> None:
+    if "concession" in cols:
+        ref = header_row[cols["concession"]].ref
+        flags.append(Flag("info", "rent_roll", f"'{columns['concession']}' read as a recurring monthly concession per unit: effective rent = in-place rent less it. "
+                          "If your system prints a one-time or whole-lease concession here, the effective rent numbers are wrong; check a few units.", ref))
+        if len(signs) > 1:
+            flags.append(Flag("warning", "rent_roll", f"'{columns['concession']}' has both positive and negative amounts. Each is read as a discount off rent; "
+                              "check whether some are reversals or charges.", ref))
+    for u in units:
+        if not u.concession:
+            continue
+        if u.status != "occupied":
+            flags.append(Flag("info", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} on a unit that isn't occupied; left out of the concession totals.", u.concession_ref))
+        elif u.rent and u.concession > 0.5 * u.rent:
+            flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} is more than half the rent ({u.rent:,.2f}). "
+                              "It may be a one-time or whole-lease amount, not monthly; check it.", u.concession_ref))
+        elif not u.rent:
+            flags.append(Flag("info", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} with no in-place rent; left out of the concession totals.", u.concession_ref))
+
+
 def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell]]) -> date | None:
     """A lease date from a date cell, date text, or an Excel date number (recorded so it can be flagged)."""
     if cell is None:
@@ -630,6 +689,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     unreadable_dates: list[Cell] = []
     seen: dict[str, str] = {}
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
+    conc_signs: set[bool] = set()  # signs seen in the concession column (True = positive)
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
@@ -714,6 +774,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         sqft, sqft_ref = num("sqft")
         mkt, mkt_ref = num("market_rent")
         rent, rent_ref = num("rent")
+        conc, conc_ref = num("concession")
         st_cell = _get(row, cols, "status")
         raw_status = st_cell.text if st_cell else ""
         tenant_cell = _get(row, cols, "tenant")
@@ -757,6 +818,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         )
         units.append(u)
         u.lease_state = _lease_state(raw_status, status)
+        if conc:
+            u.concession, u.concession_ref = abs(conc), conc_ref
+            conc_signs.add(conc > 0)
         bal_cell = _get(row, cols, "balance")
         if bal_cell is not None and not bal_cell.is_empty:
             if _unreadable(bal_cell):
@@ -804,6 +868,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                     u.subsidy, u.subsidy_ref = f"Charge code: {sub_charges[0][0]}", sub_charges[0][1]
             rent_charges = [a for c, a, _ in u.charges if _norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES]
             u.rent = sum(rent_charges) if rent_charges else None
+            conc_charges = [(a, ref) for c, a, ref in u.charges if is_concession_code(c)]
+            if conc_charges and sum(a for a, _ in conc_charges):
+                u.concession, u.concession_ref = abs(sum(a for a, _ in conc_charges)), conc_charges[0][1]
             if u.charges:
                 u.refs["rent"] = u.charges[0][2]
             if "market_rent" in cols and u.market_rent is None:
@@ -812,9 +879,13 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                 flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
         if hap_units:
             flags.append(Flag("info", "rent_roll", f"Housing-program charges (HAP / subsidy codes) counted as rent, added to the resident's rent charge, on {len(hap_units)} unit(s): {', '.join(hap_units)}."))
-        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges} - RENT_CHARGE_CODES - SUBSIDY_CHARGE_CODES)
+        conc_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if is_concession_code(c)})
+        if conc_codes:
+            flags.append(Flag("info", "rent_roll", f"Charge codes read as concessions (a discount off rent, not rent and not other charges): {', '.join(conc_codes)}."))
+        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if not is_concession_code(c)} - RENT_CHARGE_CODES - SUBSIDY_CHARGE_CODES)
         if other_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
+    _concession_flags(units, cols, columns, header_row, conc_signs, flags)
     if "status" not in cols:
         flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
     if not units:
@@ -866,6 +937,19 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             m.append(Metric("Loss-to-lease %", ltl / mkt_both if mkt_both else None, "Loss-to-lease / market rent of those same units"))
         if mk:
             m.append(Metric("Economic occupancy (rent roll)", total_rent / sum(u.market_rent for u in mk), "In-place rent of occupied units / market rent of all units"))
+        if "concession" in cols or any(u.concession for u in paid):
+            given = [u for u in paid if u.concession]
+            conc = sum(u.concession for u in given)
+            where = f"'{columns['concession']}' column" if "concession" in cols else "concession charge codes"
+            m.append(Metric(CONC["count"], len(given), f"Occupied units with rent and a concession in the {where}"))
+            m.append(Metric(CONC["total"], conc, f"Sum of the {where} over {len(given)} occupied units with rent, read as monthly"))
+            m.append(Metric(CONC["effective"], total_rent - conc, "In-place rent of occupied units less their monthly concessions"))
+            m.append(Metric(CONC["avg_effective"], (total_rent - conc) / len(paid), "Effective rent / occupied units with rent"))
+            m.append(Metric(CONC["pct"], conc / total_rent, "Monthly concessions / in-place rent of occupied units"))
+    if any(u.charges for u in units) and occ:
+        other = sum(u.other_charges for u in occ)
+        m.append(Metric(CONC["other"], other, f"Sum of charges that aren't rent, subsidy or concession codes, over {len(occ)} occupied units"))
+        m.append(Metric(CONC["other_per_unit"], other / len(occ), "Other monthly charges / occupied units"))
 
     _subsidy_metrics(units, occ, m, flags)
     _leasing_metrics(units, occ, vac, cols, columns, as_of, m, flags)

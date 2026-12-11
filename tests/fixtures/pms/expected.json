@@ -8,7 +8,8 @@
       "non_revenue": 2,
       "market_rent_monthly": 39400.0,
       "inplace_rent_occupied": 31300.0,
-      "total_sqft": 20300
+      "total_sqft": 20300,
+      "other_charges_occupied": 1550.0
     },
     "realpage-rent-roll.xlsx": {
       "total_units": 24,
@@ -26,7 +27,9 @@
       "non_revenue": 2,
       "market_rent_monthly": 39400.0,
       "inplace_rent_occupied": 31300.0,
-      "total_sqft": 20300
+      "total_sqft": 20300,
+      "concessions_monthly": 100.0,
+      "concession_units": 4
     },
     "appfolio-rent-roll.xlsx": {
       "total_units": 24,
