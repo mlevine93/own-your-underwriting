@@ -528,9 +528,34 @@ def test_reconciliation_flags_vacancy_gap():
     assert vac.rent_roll == pytest.approx(0.5)
     assert vac.t12 == pytest.approx(0.1)
     assert vac.result == "check"
-    assert any("Vacancy loss" in f.message and f.severity == "warning" for f in flags)
+    # 50% vs 10% is 40 points, more than 3x the 5-point tolerance: an error, not just a warning
+    assert any("Vacancy loss" in f.message and f.severity == "error" and "3x the tolerance" in f.message for f in flags)
     gpr = [c for c in checks if c.name.startswith("Gross potential rent")]
     assert all(c.result == "ok" for c in gpr)
+
+
+def test_reconciliation_moderate_gap_stays_a_warning():
+    # Rent roll: 4 units at 1,000, 1 vacant (25%). T-12 last month: vacancy 10%. Gap 15 points = exactly 3x the tolerance:
+    # a warning (only a gap OVER 3x is an error).
+    rr = grid([
+        ["Unit", "Status", "Market Rent", "Rent"],
+        ["1", "Occupied", 1000, 1000], ["2", "Occupied", 1000, 1000],
+        ["3", "Occupied", 1000, 1000], ["4", "Vacant", 1000, 0],
+    ])
+    t = grid([
+        ["Account"] + M12,
+        ["Income"],
+        ["Gross Potential Rent"] + [4000] * 12,
+        ["Vacancy Loss"] + [-400] * 12,
+        ["Total Income"] + [3600] * 12,
+    ])
+    from oyu.reconcile import reconcile
+
+    checks, flags = reconcile(parse_rent_roll(rr, as_of=date(2026, 12, 31)), parse_t12(t))
+    vac = next(c for c in checks if c.name.startswith("Vacancy"))
+    assert (vac.rent_roll, vac.t12, vac.result) == (pytest.approx(0.25), pytest.approx(0.1), "check")
+    vflags = [f for f in flags if "Vacancy loss" in f.message]
+    assert vflags and all(f.severity == "warning" for f in vflags)
 
 
 # ---------- editable chart of accounts ----------

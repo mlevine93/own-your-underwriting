@@ -3,8 +3,10 @@
 A rent roll is a snapshot on one day; a T-12 is twelve months of history. They should tell a
 consistent story. Each check compares a rent roll number with the matching T-12 number, states
 both sources, and flags when they're further apart than the tolerance. A failed check is a
-warning, not an error: rents move and units turn during a year, so a gap needs a human look,
-not an automatic fix.
+warning: rents move and units turn during a year, so a gap needs a human look, not an automatic
+fix. A gap more than BIG_GAP_MULTIPLE times the tolerance is an error: that size usually means
+the two files don't describe the same property, units or period, and the numbers built on them
+shouldn't be trusted until someone looks.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ GPR_TOLERANCE = 0.05  # 5% relative difference
 VACANCY_TOLERANCE_PTS = 0.05  # 5 percentage points
 NON_REVENUE_TOLERANCE_PTS = 0.03  # 3 percentage points
 NET_RENT_TOLERANCE = 0.05  # 5% relative difference
+BIG_GAP_MULTIPLE = 3  # a gap over 3x its tolerance (e.g. GPR off by more than 15%) is an error, not a warning
 CLOSE_SHARE = 0.8  # a pass that uses more than 80% of its tolerance is shown as "close", so near-misses get a look
 
 
@@ -54,14 +57,20 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     last = t.month_labels[-1]
 
     def add(c: Check, message: str) -> None:
+        tol = {"Gross": GPR_TOLERANCE, "Vacancy": VACANCY_TOLERANCE_PTS, "Non-revenue": NON_REVENUE_TOLERANCE_PTS, "Net rental": NET_RENT_TOLERANCE}
+        t = next((v for k, v in tol.items() if c.name.startswith(k)), None)
         if c.result == "ok" and c.difference is not None:
-            tol = {"Gross": GPR_TOLERANCE, "Vacancy": VACANCY_TOLERANCE_PTS, "Non-revenue": NON_REVENUE_TOLERANCE_PTS, "Net rental": NET_RENT_TOLERANCE}
-            t = next((v for k, v in tol.items() if c.name.startswith(k)), None)
             if t is not None and round(abs(c.difference), 6) > CLOSE_SHARE * t:
                 c.result = "close"
         checks.append(c)
         if c.result == "check":
-            flags.append(Flag("warning", "t12", message))
+            if t is not None and c.difference is not None and round(abs(c.difference), 6) > BIG_GAP_MULTIPLE * t:
+                gap = f"{abs(c.difference):.1%}" + (" points" if c.is_pct else "")
+                flags.append(Flag("error", "t12", f"{message} The gap ({gap}) is more than {BIG_GAP_MULTIPLE}x the tolerance. That usually means the "
+                                  "rent roll and T-12 aren't the same property, the same units or the same period (or a big lease-up or "
+                                  "renovation happened). Check that before relying on numbers that use both."))
+            else:
+                flags.append(Flag("warning", "t12", message))
 
     if not mkt:
         checks.append(Check("Rent roll has market rents", None, None, None, "", "n/a", "No market rent column on the rent roll, so the reconciliation can't run."))
