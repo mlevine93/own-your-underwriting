@@ -181,7 +181,12 @@ def recon_expected(units: list[dict]) -> dict:
     nr_rr = sum(u["market"] for u in units if u["status"] == "Model") / mkt
     vac_t = -month_value(base["Vacancy Loss"], 11) / gpr_last
     nr_t = -month_value(base["Model Unit"], 11) / gpr_last
+    in_place = sum(u["rent"] for u in units if u["status"].startswith("Occupied") and u["rent"])
+    nri_last = sum(month_value(base[n], 11) for n in ("Gross Potential Rent", "Loss to Lease", "Vacancy Loss", "Concessions", "Bad Debt Write-Off", "Model Unit"))
     return {
+        "net_rent_rent_roll": in_place,
+        "net_rent_t12_last_month": nri_last,
+        "net_rent_diff": (nri_last - in_place) / in_place,
         "gpr_annual_diff": (gpr_year - mkt * 12) / (mkt * 12),
         "gpr_last_month_diff": (gpr_last - mkt) / mkt,
         "vacancy_rent_roll_pct": vac_rr,
@@ -221,6 +226,8 @@ def main() -> None:
             "loss_to_lease_monthly": sum(u["market"] - u["rent"] for u in occ),
             "total_sqft": sum(u["sqft"] for u in units),
             "expired_mtm": sum(1 for u in occ if u["end"] and u["end"] < AS_OF),
+            "on_notice": sum(u["status"] == "Occupied - NTV" for u in units),
+            "market_rent_per_sqft": mkt_total / sum(u["sqft"] for u in units),
         },
         "t12": t12_expected,
         "reconciliation": recon_expected(units),

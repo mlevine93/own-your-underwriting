@@ -9,7 +9,9 @@
     "inplace_rent_occupied": 75450.0,
     "loss_to_lease_monthly": 1700.0,
     "total_sqft": 45200,
-    "expired_mtm": 3
+    "expired_mtm": 3,
+    "on_notice": 4,
+    "market_rent_per_sqft": 1.8938053097345133
   },
   "t12": {
     "total_income": 965367.2,
@@ -41,6 +43,9 @@
     "line_items": 28
   },
   "reconciliation": {
+    "net_rent_rent_roll": 75450.0,
+    "net_rent_t12_last_month": 79642.5,
+    "net_rent_diff": 0.05556660039761432,
     "gpr_annual_diff": 0.0033333333333333335,
     "gpr_last_month_diff": 0.05,
     "vacancy_rent_roll_pct": 0.08177570093457943,

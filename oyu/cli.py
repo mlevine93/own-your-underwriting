@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -13,6 +14,7 @@ from .pipeline import process, to_workbook
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="oyu", description="Standardize a multifamily rent roll and T-12 into one traceable workbook.")
+    p.add_argument("files", nargs="*", type=Path, help="Or just the files: oyu rent-roll.xlsx t12.xlsx (a file is read as the T-12 when its name says t12, t-12, ttm, operating or statement)")
     p.add_argument("--rent-roll", type=Path, help="Rent roll (.xlsx, .csv or text-based .pdf)")
     p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx, .csv or text-based .pdf)")
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
@@ -25,14 +27,27 @@ def main(argv: list[str] | None = None) -> int:
         a.export_mapping.write_text(mapping.to_csv())
         print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
         return 0
+    for f in a.files:
+        is_t12 = bool(re.search(r"t[\s_-]?12|ttm|operating|statement|p\s?&\s?l", f.name.lower()))
+        if is_t12 and not a.t12:
+            a.t12 = f
+        elif not is_t12 and not a.rent_roll:
+            a.rent_roll = f
+        else:
+            p.error(f"can't tell whether {f.name} is the rent roll or the T-12; use --rent-roll and --t12")
     if not a.rent_roll and not a.t12:
         p.error("give --rent-roll, --t12, or both")
-    report = process(
-        rent_roll=(a.rent_roll.read_bytes(), a.rent_roll.name) if a.rent_roll else None,
-        t12=(a.t12.read_bytes(), a.t12.name) if a.t12 else None,
-        as_of=a.as_of,
-        mapping=mapping,
-    )
+    try:
+        report = process(
+            rent_roll=(a.rent_roll.read_bytes(), a.rent_roll.name) if a.rent_roll else None,
+            t12=(a.t12.read_bytes(), a.t12.name) if a.t12 else None,
+            as_of=a.as_of,
+            mapping=mapping,
+        )
+    except (ValueError, OSError) as e:
+        # A plain message, not a Python traceback: most users aren't developers.
+        print(f"oyu: {e}", file=sys.stderr)
+        return 2
     a.out.write_bytes(to_workbook(report))
     for section, m in report.metrics:
         if m.value is None:

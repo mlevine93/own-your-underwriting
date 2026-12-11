@@ -89,7 +89,7 @@ button.secondary{background:#fff;color:#111;border:1px solid #111}
 small,.muted{color:#666;font-weight:400} footer{margin-top:28px;color:#777;font-size:14px}
 table{border-collapse:collapse;width:100%;font-size:14px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
 th{background:#f6f6f6} td.num{text-align:right;font-variant-numeric:tabular-nums}
-tr.review{background:#fef3c7} .sev-error{color:#b91c1c;font-weight:600} .sev-warning{color:#92400e;font-weight:600}
+tr.review{background:#fef3c7} .res-ok{color:#166534;font-weight:600} .res-close{color:#1e40af;font-weight:600} .res-check{color:#92400e;font-weight:600} .sev-error{color:#b91c1c;font-weight:600} .sev-warning{color:#92400e;font-weight:600}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0} #status{margin:10px 0;color:#555} .hidden{display:none}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .kpi{border:1px solid #eee;border-radius:10px;padding:10px}
 .kpi b{display:block;font-size:18px}
@@ -109,6 +109,7 @@ and a Sources tab that traces every number to its cell.</p>
 <div id="out" class="hidden">
 <h2>Summary</h2><div class="kpis" id="kpis"></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><table id="flags"></table>
+<h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><table id="checks"></table>
 <div id="t12-block">
 <h2>T-12 line items</h2>
 <p class="muted">Highlighted lines weren't mapped with confidence. Pick a category, press Recheck to see the new tie-outs, then download.</p>
@@ -140,6 +141,10 @@ function render(d) {
   const fh = el('tr'); ['Severity', 'File', 'What to check', 'Cell'].forEach(h => fh.append(el('th', h))); ft.append(fh);
   d.flags.forEach(x => { const tr = el('tr'); tr.append(el('td', x.severity, 'sev-' + x.severity), el('td', x.file), el('td', x.message), el('td', x.ref)); ft.append(tr); });
   if (!d.flags.length) { const tr = el('tr'); tr.append(el('td', 'No errors or warnings.')); ft.append(tr); }
+  const ct = document.getElementById('checks'); ct.replaceChildren();
+  const ch = el('tr'); ['Check', 'Result', 'Detail'].forEach(h => ch.append(el('th', h))); ct.append(ch);
+  (d.checks || []).forEach(x => { const tr = el('tr'); tr.append(el('td', x.name), el('td', x.result, 'res-' + x.result.toLowerCase()), el('td', x.detail)); ct.append(tr); });
+  if (!(d.checks || []).length) { const tr = el('tr'); tr.append(el('td', 'The files print no totals to tie out to.')); ct.append(tr); }
   document.getElementById('t12-block').classList.toggle('hidden', !d.lines.length);
   drawLines();
 }
@@ -258,11 +263,12 @@ async def process_upload(
 
 def review_payload(report: Report) -> dict:
     """What the review screen needs: summary, flags, T-12 lines and the category list."""
-    wanted = ("Total units", "Physical occupancy", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)")
+    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Total income (T-12)", "Total operating expenses (T-12)", "NOI (T-12)",
+              "NOI (T-3 annualized)")
     summary = []
     for _, m in report.metrics:
         if m.name in wanted and m.value is not None:
-            pct = "occupancy" in m.name.lower()
+            pct = "occupancy" in m.name.lower() or "%" in m.name
             summary.append({"name": m.name, "value": m.value, "text": f"{m.value:.1%}" if pct else f"{m.value:,.0f}"})
     if report.rent_roll and report.rent_roll.as_of:
         summary.insert(0, {"name": "Rent roll as of", "value": None, "text": report.rent_roll.as_of.isoformat()})
@@ -278,10 +284,29 @@ def review_payload(report: Report) -> dict:
             })
     return {
         "summary": summary,
-        "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": f.message, "ref": f.ref} for f in report.flags if f.severity != "info"],
+        "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": _for_web(f.message), "ref": f.ref}
+                  for f in report.flags if f.severity != "info"],
+        # The good news too: a user starts trusting the tool when they see it tie out.
+        "checks": [{"name": ("Rent roll: " if f.source == "rent_roll" else "T-12: ") + f.message.split(" ties to ")[0], "result": "OK",
+                    "detail": f"Ties to {f.message.split(' ties to ', 1)[1].rstrip('.')}" + (f" ({f.ref})" if f.ref else "")}
+                   for f in report.flags if f.severity == "info" and " ties to " in f.message]
+                  + [{"name": c.name, "result": c.result.upper(), "detail": _check_detail(c)} for c in report.checks],
         "lines": lines,
         "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
     }
+
+
+def _for_web(message: str) -> str:
+    """Flag text written for the command line, reworded for the web page."""
+    return message.replace("in a mapping file (oyu --export-mapping)", "with \"Download my mapping file\" to reuse your choices")
+
+
+def _check_detail(c) -> str:
+    if c.difference is None:
+        return c.basis
+    fmt = (lambda v: f"{v:.1%}") if c.is_pct else (lambda v: f"{v:,.0f}")
+    diff = f"{c.difference * 100:+.1f} pts" if c.is_pct else f"{c.difference:+.1%}"
+    return f"Rent roll {fmt(c.rent_roll)}, T-12 {fmt(c.t12)}: {diff} (OK if {c.tolerance})"
 
 
 @app.post("/api/review")
