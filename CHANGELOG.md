@@ -21,6 +21,10 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 ### Fill your own template (Dec 11, 2026)
 - `oyu ... --fill my-model.xlsx --fill-map map.csv`, or "Fill your own model" on the web page: our numbers go into a copy of your own underwriting template, in the cells your map names (or cells you've named `oyu_<key>`). Only those cells change; charts, macros, validation and every other part of the file are copied unchanged. Formula cells are skipped unless you say otherwise; blank keys stay blank. See docs/TEMPLATES.md.
 
+### Windows app (Dec 11, 2026)
+- A Windows installer: double-click, no Python, no admin rights. The Start menu shortcut opens the web app in your browser, running on your computer only (127.0.0.1), files never saved. Drop a rent roll and T-12 on the icon to get the workbook without the browser. Built and tested on a clean Windows machine in CI: install, run the sample deal, uninstall. Not code-signed yet, so Windows shows a SmartScreen warning. See docs/WINDOWS.md.
+- `oyu-app` starts the same thing on any computer with Python.
+
 ### Review screen: fix a unit's status (Dec 11, 2026)
 - The review screen lists rent roll units it wasn't sure about (tick "Show all units" for every one). Set a unit to occupied, vacant, non-revenue or the like, press Recheck, and occupancy, rents and the reconciliation update. Each change is listed on the Flags tab with the status the file printed.
 

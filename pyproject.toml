@@ -23,6 +23,7 @@ hosted = ["sqlalchemy>=2.0", "stripe>=12", "psycopg[binary]>=3.1"]
 
 [project.scripts]
 oyu = "oyu.cli:main"
+oyu-app = "oyu.desktop:main"
 oyu-admin = "oyu.hosted.admin:main"
 
 [tool.setuptools]
