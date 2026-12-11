@@ -131,7 +131,7 @@ and a Sources tab that traces every number to its cell.</p>
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
-<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
+{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
@@ -218,14 +218,40 @@ document.getElementById('fill').onclick = async () => {
   const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
   fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
 };
+const scrubBtn = document.getElementById('scrub');
+if (scrubBtn) scrubBtn.onclick = async () => {
+  const file = document.getElementById('scrub-file').files[0], st = document.getElementById('scrub-status');
+  if (!file) { st.textContent = 'Pick a file first.'; return; }
+  const d = new FormData(); d.append('file', file); const extra = document.getElementById('scrub-names').value; if (extra) d.append('names', extra);
+  st.textContent = 'Working...';
+  const r = await fetch('/api/scrub', {method: 'POST', body: d});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
+  const notes = JSON.parse(r.headers.get('X-OYU-Scrub') || '{}');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/(\.[a-z]+)$/i, ' (scrubbed)$1'); a.click();
+  st.replaceChildren(); (notes.notes || []).forEach(n => st.append(el('div', n))); if (notes.kept && notes.kept.length) st.append(el('div', 'Left as they were (look before you share): ' + notes.kept.join(', ')));
+  st.append(el('div', 'Open the scrubbed file and look it over before you send it: no tool catches every name.'));
+};
 document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
 </script>
 </body></html>"""
 
 
-def render_page(topbar: str = "", extra_form: str = "") -> str:
-    """The tool page. The hosted app adds a top bar (account, usage) and extra form fields."""
-    return PAGE.replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
+SCRUB_SECTION = """<div class="card" style="margin-top:24px"><h2>Scrub a file before you share it</h2>
+<p class="muted">Takes out tenant names, emails, phone numbers, IDs, notes and the property name. Every number stays exactly as it was,
+and the tool checks that by reading the file before and after. Runs on this computer only.</p>
+<div style="display:grid;gap:10px">
+<label>Rent roll or T-12 <small>.xlsx or .csv</small><input type="file" id="scrub-file" accept=".xlsx,.xlsm,.csv"></label>
+<label>Other text to take out <small>optional: property name, address, owner, separated by commas</small><input type="text" id="scrub-names"></label>
+</div>
+<div class="actions"><button id="scrub" type="button">Download scrubbed copy</button></div><div id="scrub-status" class="muted"></div></div>
+"""
+
+
+def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True) -> str:
+    """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
+    tool: the point of scrubbing is that the real file never leaves the user's computer."""
+    return (PAGE.replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
+            .replace("{scrub}", SCRUB_SECTION if scrub else ""))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -317,6 +343,27 @@ async def process_upload(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="underwriting.xlsx"'},
     )
+
+
+@app.post("/api/scrub")
+async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None)) -> Response:
+    """One file in, its scrubbed copy out (in memory, never stored). Notes ride in the X-OYU-Scrub header."""
+    from .scrub import scrub_file, scrubbed_name
+
+    got = await _read(file)
+    if not got:
+        raise HTTPException(422, "Pick a rent roll or T-12 to scrub.")
+    data, name = got
+    try:
+        res = scrub_file(data, name, [n.strip() for n in (names or "").split(",") if n.strip()])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    media = "text/csv" if name.lower().endswith(".csv") else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    info = {"notes": res.notes, "numbers_ok": res.numbers_ok, "kept": res.kept_text_columns[:20]}
+    safe = scrubbed_name(os.path.basename(name)).replace('"', "")
+    return Response(res.data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{safe}"',
+        "X-OYU-Scrub": json.dumps(info, ensure_ascii=True)})
 
 
 @app.post("/api/fill")
