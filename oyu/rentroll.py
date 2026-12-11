@@ -44,6 +44,10 @@ FIELDS: dict[str, list[str]] = {
         "recurring concession", "recurring concessions", "rent concession", "rent concessions", "concession monthly",
         "concession per month", "discount", "rent discount", "monthly discount", "recurring discount", "concession discount",
     ],
+    # Bedroom / bathroom count columns. Exact header matches only, so "BD/BA" stays a floorplan column and
+    # "Bath Fee" is never read as a bathroom count.
+    "beds": ["beds", "bedrooms", "bedroom", "bed", "br", "bd", "# beds", "# bedrooms", "no of bedrooms", "bedroom count"],
+    "baths": ["baths", "bathrooms", "bathroom", "bath", "ba", "# baths", "# bathrooms", "no of bathrooms", "bathroom count"],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -56,7 +60,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Charge codes for concessions in a multi-line charge rent roll: whole words or phrases in the code. They lower
@@ -165,6 +169,9 @@ class Unit:
     balance_ref: str = ""
     concession: float | None = None  # recurring monthly concession, as a positive discount off rent (sign as printed ignored)
     concession_ref: str = ""
+    beds: float | None = None  # bedrooms (0 = studio), from a beds column or the floorplan name; None = not shown
+    baths: float | None = None
+    beds_ref: str = ""  # cell the bedroom count was read from
 
     @property
     def subsidized(self) -> bool:
@@ -192,6 +199,7 @@ class RentRoll:
     as_of: date | None = None
     as_of_source: str = ""  # plain English: where the as-of date came from
     property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
+    bed_mix: list[dict] = field(default_factory=list)  # units by bedroom count (empty when no unit shows one)
 
 
 def _match_columns(row: list[Cell]) -> dict[str, int]:
@@ -202,7 +210,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
         for f in FIELD_ORDER:
             if f in found:
                 continue
-            if f == "concession" and not exact:
+            if f in ("concession", "beds", "baths") and not exact:
                 continue
             for name in FIELDS[f]:
                 n = _norm(name)
@@ -531,6 +539,27 @@ CONC = {
     "other": "Other monthly charges, occupied units",
     "other_per_unit": "Other monthly charges per occupied unit",
 }
+# Rollover metric names (shared with workbook.py and the Model Link tab).
+EXP = {
+    "count": "Leases expiring in the next 12 months",
+    "rent": "In-place rent expiring in the next 12 months (monthly)",
+    "pct": "% of in-place rent expiring in the next 12 months",
+    "mtm_pct": "% of in-place rent month-to-month or past lease end",
+}
+
+
+def _expiration_bucket(u: "Unit", as_of: date) -> str:
+    """'mtm' (month-to-month or past its end), 'YYYY-MM' (next 12 months), '12+ months', or 'none' (no end date)."""
+    if u.month_to_month:
+        return "mtm"
+    if u.lease_end is None:
+        return "none"
+    if u.lease_end < as_of:
+        return "mtm"
+    months = (u.lease_end.year - as_of.year) * 12 + (u.lease_end.month - as_of.month)
+    return f"{u.lease_end.year}-{u.lease_end.month:02d}" if months < 12 else "12+ months"
+
+
 RECENT_DAYS = 90  # "recent leases" window for the trade-out read
 RECENT = {
     "count": f"Leases starting in the last {RECENT_DAYS} days",
@@ -605,6 +634,90 @@ def _leasing_metrics(units: list[Unit], occ: list[Unit], vac: list[Unit], cols: 
         m.append(Metric("Units owing more than one month's rent", len(big), "Balance owed > that unit's in-place rent"))
         if owe:
             flags.append(Flag("info", "rent_roll", f"{len(owe)} unit(s) owe a total of {sum(u.balance for u in owe):,.2f} as of the rent roll date. The rent roll doesn't age it; ask for the delinquency / aged receivables report.", header_ref_balance(owe)))
+
+
+_BB_PATTERNS = (
+    # 1x1, 2 x 2, 2x2.5 (bedrooms x bathrooms), as a word of its own so "A1x" or "12x40" plan codes don't match
+    re.compile(r"(?<![\d.])([0-6])\s*x\s*([1-5](?:\.5)?)(?![\d.])"),
+    # 2 BR / 2 BA, 2 Bed 1 Bath, 2bd2ba, 1 Bedroom 1 Bathroom
+    re.compile(r"(?<![\d.])([0-6])\s*(?:br|bd|bed|beds|bedroom|bedrooms)\b[^\d]{0,6}([1-5](?:\.5)?)\s*(?:ba|bath|baths|bathroom|bathrooms)\b"),
+    re.compile(r"(?<![\d.])([0-6])\s*(?:br|bd|bed|beds|bedroom|bedrooms)(?:\b|(?=\d))[^\d]{0,6}([1-5](?:\.5)?)\s*(?:ba|bath|baths|bathroom|bathrooms)\b"),
+    # 1/1 or 2/1.5, only when that is the whole label (a BD/BA column)
+    re.compile(r"^([0-6])\s*/\s*([1-5](?:\.5)?)$"),
+)
+_BEDS_ONLY = re.compile(r"(?<![\d.])([0-6])\s*(?:br|bd|bed|beds|bedroom|bedrooms)\b")
+_STUDIO = re.compile(r"\b(studio|efficiency|eff)\b")
+
+
+def bed_bath(text: str) -> tuple[float | None, float | None] | None:
+    """Bedrooms and bathrooms from a floorplan label, by plain patterns. None when the label doesn't say."""
+    t = re.sub(r"\s+", " ", (text or "").lower().replace("-", " ").replace("_", " ")).strip()
+    if not t or re.search(r"\b(jr|junior)\b", t):
+        return None  # a junior one-bedroom is a studio to some and a 1 bed to others: not ours to pick
+    for p in _BB_PATTERNS:
+        if (mt := p.search(t)):
+            return float(mt.group(1)), float(mt.group(2))
+    if _STUDIO.search(t):
+        mt = re.search(r"([1-5](?:\.5)?)\s*(?:ba|bath|baths)\b", t)
+        return 0.0, float(mt.group(1)) if mt else None
+    if (mt := _BEDS_ONLY.search(t)):
+        return float(mt.group(1)), None
+    return None
+
+
+def bed_label(beds: float | None) -> str:
+    if beds is None:
+        return "Not shown"
+    if beds == 0:
+        return "Studio"
+    return "4+ bed" if beds >= 4 else f"{int(beds)} bed"
+
+
+BED_GROUPS = ("Studio", "1 bed", "2 bed", "3 bed", "4+ bed", "Not shown")
+
+
+def _bed_mix(units: list[Unit]) -> list[dict]:
+    rows = []
+    total = len(units)
+    for label in BED_GROUPS:
+        us = [u for u in units if bed_label(u.beds) == label]
+        if not us:
+            continue
+        o = [u for u in us if u.status == "occupied"]
+        s = [u.sqft for u in us if u.sqft]
+        mr = [u.market_rent for u in us if u.market_rent is not None]
+        ip = [u.rent for u in o if u.rent]
+        rows.append({
+            "Bedrooms": label,
+            "Units": len(us),
+            "% of units": len(us) / total,
+            "Occupied": len(o),
+            "Occupancy": len(o) / len(us),
+            "Avg sq ft": sum(s) / len(s) if s else None,
+            "Avg market rent": sum(mr) / len(mr) if mr else None,
+            "Avg in-place rent (occupied)": sum(ip) / len(ip) if ip else None,
+        })
+    return rows
+
+
+def _read_beds(u: Unit, row: list[Cell], cols: dict[str, int], fp_cell: Cell | None, flags: list[Flag]) -> None:
+    """Beds/baths columns win; otherwise the floorplan label. A count that can't be read is flagged, never guessed."""
+    for f in ("beds", "baths"):
+        c = _get(row, cols, f)
+        if c is None or c.is_empty:
+            continue
+        n = c.number
+        if n is None or n < 0 or n > 10 or (n * 2) % 1:
+            flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: {f} '{c.text}' isn't a count we can read; left blank.", c.ref))
+            continue
+        if f == "beds":
+            u.beds, u.beds_ref = n, c.ref
+        else:
+            u.baths = n
+    if u.beds is None and fp_cell is not None and (bb := bed_bath(fp_cell.text)):
+        u.beds, u.beds_ref = bb[0], fp_cell.ref
+        if u.baths is None:
+            u.baths = bb[1]
 
 
 def _concession_flags(units: list[Unit], cols: dict[str, int], columns: dict[str, str], header_row: list[Cell],
@@ -818,6 +931,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         )
         units.append(u)
         u.lease_state = _lease_state(raw_status, status)
+        _read_beds(u, row, cols, fp_cell, flags)
         if conc:
             u.concession, u.concession_ref = abs(conc), conc_ref
             conc_signs.add(conc > 0)
@@ -986,34 +1100,57 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     # Lease expirations, next 12 months from as_of
     expirations = []
     if "lease_end" in cols:
-        buckets: dict[str, int] = defaultdict(int)
-        mtm = 0
-        no_date = 0
+        buckets: dict[str, list[Unit]] = defaultdict(list)
         for u in occ:
-            if u.month_to_month:
-                mtm += 1
-            elif u.lease_end is None:
-                no_date += 1
-            elif u.lease_end < as_of:
-                mtm += 1
-            else:
-                months = (u.lease_end.year - as_of.year) * 12 + (u.lease_end.month - as_of.month)
-                if months < 12:
-                    buckets[f"{u.lease_end.year}-{u.lease_end.month:02d}"] += 1
-                else:
-                    buckets["12+ months"] += 1
-        expirations.append({"Period": "Expired / month-to-month", "Leases": mtm})
+            buckets[_expiration_bucket(u, as_of)].append(u)
+
+        def row(period: str, key: str) -> dict:
+            us = buckets.get(key, [])
+            return {"Period": period, "Leases": len(us), "Rent": sum(u.rent or 0 for u in us)}
+
+        mtm_rows = row("Expired / month-to-month", "mtm")
+        mtm_rows["Month-to-month"] = sum(u.month_to_month for u in buckets.get("mtm", []))
+        mtm_rows["Holdover"] = mtm_rows["Leases"] - mtm_rows["Month-to-month"]
+        mtm_rows["Month-to-month rent"] = sum(u.rent or 0 for u in buckets.get("mtm", []) if u.month_to_month)
+        mtm_rows["Holdover rent"] = mtm_rows["Rent"] - mtm_rows["Month-to-month rent"]
+        expirations.append(mtm_rows)
         y, mo = as_of.year, as_of.month
         for _ in range(12):
             key = f"{y}-{mo:02d}"
-            expirations.append({"Period": key, "Leases": buckets.get(key, 0)})
+            expirations.append(row(key, key))
             mo += 1
             if mo > 12:
                 y, mo = y + 1, 1
-        expirations.append({"Period": "12+ months", "Leases": buckets.get("12+ months", 0)})
+        expirations.append(row("12+ months", "12+ months"))
+        no_date = len(buckets.get("none", []))
         if no_date:
-            expirations.append({"Period": "No lease end date", "Leases": no_date})
+            expirations.append(row("No lease end date", "none"))
             flags.append(Flag("warning", "rent_roll", f"{no_date} occupied units have no lease end date."))
+        paid_rent = sum(u.rent for u in occ if u.rent)
+        soon = [u for k, us in buckets.items() if re.fullmatch(r"\d{4}-\d{2}", k) for u in us]
+        held = buckets.get("mtm", [])
+        m.append(Metric(EXP["count"], len(soon), f"Occupied leases ending from the as-of date ({as_of.isoformat()}) through the end of the 12th month, not month-to-month"))
+        if paid_rent:
+            m.append(Metric(EXP["rent"], sum(u.rent or 0 for u in soon), "In-place rent of those leases"))
+            m.append(Metric(EXP["pct"], sum(u.rent or 0 for u in soon) / paid_rent, "That rent / in-place rent of occupied units"))
+            m.append(Metric(EXP["mtm_pct"], sum(u.rent or 0 for u in held) / paid_rent,
+                            "In-place rent of month-to-month leases and leases past their end date / in-place rent of occupied units"))
+
+    bed_mix: list[dict] = []
+    known = [u for u in units if u.beds is not None]
+    if known:
+        bed_mix = _bed_mix(units)
+        src = f"the '{columns['beds']}' column" if "beds" in cols else f"the '{columns.get('floorplan', 'floorplan')}' names (e.g. '{known[0].floorplan}')"
+        flags.append(Flag("info", "rent_roll", f"Bedroom counts read from {src} for {len(known)} of {len(units)} units.", known[0].beds_ref))
+        if len(known) < len(units):
+            miss = [u for u in units if u.beds is None]
+            flags.append(Flag("info", "rent_roll", f"{len(miss)} unit(s) don't show a bedroom count (e.g. floorplan '{miss[0].floorplan}'); they're under 'Not shown' in the bedroom mix.", miss[0].row_ref))
+        if len(known) == len(units):
+            m.append(Metric("Total bedrooms", sum(u.beds for u in units), "Sum of bedrooms over all units (studio = 0)"))
+            if mk and (beds := sum(max(u.beds, 1) for u in mk)):
+                m.append(Metric("Average market rent per bedroom", total_mkt / beds, "Market rent of all units / their bedrooms (a studio counts as 1)"))
+    elif "floorplan" in cols:
+        flags.append(Flag("info", "rent_roll", "No bedroom count in the floorplan names or a beds column, so there's no bedroom mix. The floorplan mix is still on the Unit Mix tab."))
 
     return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations, as_of, as_of_source,
-                    find_property_name(grid, h_idx))
+                    find_property_name(grid, h_idx), bed_mix)

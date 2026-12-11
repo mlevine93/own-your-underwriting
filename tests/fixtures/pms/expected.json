@@ -38,7 +38,13 @@
       "non_revenue": 2,
       "market_rent_monthly": 39400.0,
       "inplace_rent_occupied": 31300.0,
-      "total_sqft": 20300
+      "total_sqft": 20300,
+      "units_by_bedrooms": {
+        "1 bed": 10,
+        "2 bed": 10,
+        "3 bed": 4
+      },
+      "total_bedrooms": 42
     },
     "resman-rent-roll.xlsx": {
       "total_units": 24,

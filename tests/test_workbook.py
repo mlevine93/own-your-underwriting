@@ -159,8 +159,13 @@ def test_model_link_has_the_same_rows_on_every_deal():
     # Then the short-statement rows (Dec 2026).
     assert keys(a)[81:86] == ["statement_months", "annualized_total_income", "annualized_total_opex", "annualized_noi", "annualized_net_rental_income"]
     # Then concessions and other charges on the rent roll (Dec 2026).
-    assert keys(a)[86:] == ["concession_units", "concessions_monthly", "effective_rent_monthly", "avg_effective_rent", "concessions_pct",
+    assert keys(a)[86:93] == ["concession_units", "concessions_monthly", "effective_rent_monthly", "avg_effective_rent", "concessions_pct",
                             "other_charges_monthly", "other_charges_per_unit"]
+    # Then the bedroom mix (Dec 2026).
+    assert keys(a)[93:95] == ["total_bedrooms", "market_rent_per_bedroom"]
+    assert keys(a)[95:110] == [f"{k}_{b}" for b in ("studio", "1bed", "2bed", "3bed", "4bed_plus") for k in ("units", "avg_market_rent", "avg_in_place_rent")]
+    # Then rollover in dollars (Dec 2026).
+    assert keys(a)[110:] == ["leases_expiring_12m", "rent_expiring_12m", "rent_expiring_12m_pct", "rent_mtm_holdover_pct"]
     rows = {r[0].value: r[2].value for r in a["Model Link"].iter_rows(min_row=2)}
     assert rows["t12_noi"] == pytest.approx(EXPECTED["t12"]["noi"])
     assert rows["annualized_noi"] == pytest.approx(EXPECTED["t12"]["noi"]) and rows["statement_months"] == 12  # a full T-12: same number
@@ -230,7 +235,12 @@ def test_changing_the_as_of_date_rebuckets_lease_expirations():
     buf = io.BytesIO()
     wb.save(buf)
     out = recalculated(buf.getvalue())["Lease Expirations"]
-    got = [r[1].value for r in out.iter_rows(min_row=6) if r[0].value and r[0].value != "Total (equals occupied units)" and r[1].value is not None]
+    rows = []
+    for r in out.iter_rows(min_row=6):
+        if r[0].value == "Total (equals occupied units)":
+            break
+        rows.append(r)
     want = process(rent_roll=_file(SAMPLES / "larkspur-flats-rent-roll.xlsx"), as_of=later).rent_roll.expirations
-    assert got == [e["Leases"] for e in want]
+    assert [r[1].value for r in rows] == [e["Leases"] for e in want]
+    assert [r[4].value for r in rows] == pytest.approx([e["Rent"] for e in want])  # rent rolling each month follows too
     assert out["A7"].value.date() == date(2026, 12, 1)

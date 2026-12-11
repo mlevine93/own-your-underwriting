@@ -200,6 +200,7 @@ class Ctx:
         self.os_total_col = ""  # sum of the statement's months (same as os_t12_col on a full T-12)
         self.os_vals: dict[str, tuple[float, float]] = {}  # same keys as os_row -> (T-12, T-3 annualized)
         self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
+        self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -251,11 +252,13 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     states = any(u.lease_state for u in rr.units) or any(m.name == "Leased %" for _, m in ctx.report.metrics)
     balance = "balance" in rr.columns
     conc = "concession" in rr.columns or any(u.concession for u in rr.units)
+    beds = bool(rr.bed_mix)
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
     cols += ["Notice / pre-lease"] if states else []
     cols += ["Balance owed"] if balance else []
     cols += ["Concession (monthly)", "Effective rent", "Concession cell"] if conc else []
+    cols += ["Beds", "Baths", "Beds read from"] if beds else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
@@ -265,7 +268,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     for key, name in (("unit", "Unit"), ("floorplan", "Floorplan"), ("sqft", "Sq ft"), ("market", "Market rent"), ("rent", "In-place rent"),
                       ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_start", "Lease start"), ("lease_end", "Lease end"),
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
-                      ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges")):
+                      ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
+                      ("beds", "Beds")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -281,6 +285,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Notice / pre-lease"] = u.lease_state or None
         if balance:
             vals["Balance owed"] = u.balance
+        if beds:
+            vals["Beds"], vals["Baths"], vals["Beds read from"] = u.beds, u.baths, u.beds_ref or None
         if conc:
             vals["Concession (monthly)"] = u.concession
             vals["Concession cell"] = u.concession_ref or None
@@ -291,8 +297,9 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
         for name, v in vals.items():
-            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else ("#,##0" if name == "Sq ft" else None)
-            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell") else BLUE
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else (
+                "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
             if name == "Status":
                 color = BLACK  # our reading of the status word
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
@@ -305,7 +312,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -352,6 +359,10 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
             out[CONC["pct"]] = f'IFERROR({c}/{ip},"")'
         if (eff := S.get(CONC["effective"])):
             out[CONC["avg_effective"]] = f'IFERROR({eff}/SUMPRODUCT({paid}),"")'
+    if (Bd := r.get("beds")):
+        out["Total bedrooms"] = f"SUM({Bd})"
+        if (m := S.get("Market rent, all units (monthly)")):
+            out["Average market rent per bedroom"] = f'IFERROR({m}/SUMPRODUCT(({D}<>"")*(({Bd}<1)+({Bd}>=1)*{Bd})),"")'
     if (OC := r.get("other")):
         out[CONC["other"]] = f'SUMIF({G},"Occupied",{OC})'
         if (o := S.get(CONC["other"])):
@@ -400,6 +411,17 @@ def _leasing_formulas(ctx: Ctx, paid: str) -> dict[str, str]:
             out[RECENT["vs_market"]] = f'IFERROR(SUMPRODUCT({mask}*({D}<>0),{E})/SUMPRODUCT({mask}*({D}<>0),{D})-1,"")'
             if avg in S and (ip := S.get("In-place rent, occupied units (monthly)")):
                 out[RECENT["vs_others"]] = f'IFERROR({S[avg]}/(({ip}-SUMPRODUCT({mask},{E}))/(SUMPRODUCT({paid})-{S[cnt]}))-1,"")'
+    if (MT := r.get("mtm")) and (LE := r.get("lease_end")):
+        from .rentroll import EXP
+        live = f'({G}="Occupied")*({MT}<>"Yes")'
+        soon = f"{live}*({LE}>={asof})*({LE}<DATE(YEAR({asof}),MONTH({asof})+12,1))"
+        out[EXP["count"]] = f"SUMPRODUCT({soon})"
+        out[EXP["rent"]] = f"SUMPRODUCT({soon},{E})"
+        if (ip := S.get("In-place rent, occupied units (monthly)")):
+            if (x := S.get(EXP["rent"])):
+                out[EXP["pct"]] = f'IFERROR({x}/{ip},"")'
+            held = f'SUMIFS({E},{G},"Occupied",{MT},"Yes")+SUMPRODUCT({live}*({LE}<>"")*({LE}<{asof}),{E})'
+            out[EXP["mtm_pct"]] = f'IFERROR(({held})/{ip},"")'
     if (B := r.get("balance")):
         out["Units with a balance owed"] = f'COUNTIF({B},">0")'
         out["Balances owed (total)"] = f'SUMIF({B},">0")'
@@ -459,8 +481,41 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     _per_sf_cells(book, ws, r, x, ctx, "1", rr.units, bold=True)
     for col in range(1, len(cols) + 1):
         ws.cell(row=r, column=col).border = NOI_BORDER
+    if rr.bed_mix:
+        _bed_mix_table(book, ws, ctx, r + 3)
     ws.freeze_panes = "B6"
     _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []) + [13, 15, 14])
+
+
+BED_MASKS = {"Studio": '({B}<>"")*({B}=0)', "1 bed": "({B}=1)", "2 bed": "({B}=2)", "3 bed": "({B}=3)", "4+ bed": "({B}>=4)",
+             "Not shown": '({U}<>"")*({B}="")'}
+
+
+def _bed_mix_table(book: Book, ws, ctx: Ctx, top: int) -> None:
+    """Units by bedroom count, from the Beds column on the rent roll tab (read from a beds column or the floorplan names)."""
+    rr = ctx.report.rent_roll
+    ws.cell(row=top, column=1, value="By bedrooms").font = _font(NAVY, True, 12)
+    cols = ["Bedrooms", "Units", "% of units", "Occupied", "Occupancy", "Avg sq ft", "Avg market rent", "Avg in-place rent (occupied)"]
+    _header_row(ws, top + 1, cols, {1})
+    U, Bd, C, D, E, G = ctx.rr["unit"], ctx.rr["beds"], ctx.rr["sqft"], ctx.rr["market"], ctx.rr["rent"], ctx.rr["status"]
+    occ = f'({G}="Occupied")'
+    r = top + 2
+    for row in rr.bed_mix:
+        mask = BED_MASKS[row["Bedrooms"]].format(B=Bd, U=U)
+        book.value(ws, r, 1, row["Bedrooms"], color=BLACK)
+        book.formula(ws, r, 2, f"SUMPRODUCT({mask})", row["Units"], COUNT)
+        book.formula(ws, r, 3, f'IFERROR(B{r}/COUNTA({U}),"")', row["% of units"], PCT)
+        book.formula(ws, r, 4, f"SUMPRODUCT({mask}*{occ})", row["Occupied"], COUNT)
+        book.formula(ws, r, 5, f'IFERROR(D{r}/B{r},"")', row["Occupancy"], PCT)
+        blank = lambda v: "" if v is None else v  # noqa: E731
+        book.formula(ws, r, 6, f'IFERROR(SUMPRODUCT({mask}*({C}>0),{C})/SUMPRODUCT({mask}*({C}>0)),"")', blank(row["Avg sq ft"]), COUNT)
+        book.formula(ws, r, 7, f'IFERROR(SUMPRODUCT({mask}*({D}<>""),{D})/SUMPRODUCT({mask}*({D}<>"")),"")', blank(row["Avg market rent"]), MONEY)
+        ip = f"{mask}*{occ}*({E}<>0)"
+        book.formula(ws, r, 8, f'IFERROR(SUMPRODUCT({ip},{E})/SUMPRODUCT({ip}),"")', blank(row["Avg in-place rent (occupied)"]), MONEY)
+        ctx.bed_cells[row["Bedrooms"]] = (r, row)
+        r += 1
+    ws.cell(row=r, column=1, value="Bedrooms come from a beds column or the floorplan names (1x1, 2 BR / 2 BA, Studio). "
+            "'Not shown' = the file doesn't say; see Flags.").font = _font(GREY, italic=True, size=9)
     _print_setup(ws, landscape=True)
 
 
@@ -485,9 +540,13 @@ def _expirations_tab(book: Book, ctx: Ctx) -> None:
     Summary. Change the as-of date there and the schedule re-buckets."""
     rr = ctx.report.rent_roll
     ws = book.sheet("Lease Expirations", grid=False)
-    _title_block(book, ws, ctx, "Lease expirations (occupied units, from the as-of date)", 4)
-    _header_row(ws, 5, ["Period", "Leases expiring", "% of occupied", "Cumulative %"], {1})
-    G, J, M = ctx.rr["status"], ctx.rr["lease_end"], ctx.rr["mtm"]
+    _title_block(book, ws, ctx, "Lease expirations (occupied units, from the as-of date)", 7)
+    _header_row(ws, 5, ["Period", "Leases expiring", "% of occupied", "Cumulative %", "In-place rent expiring (monthly)",
+                        "% of in-place rent", "Cumulative % of rent"], {1})
+    G, J, M, E = ctx.rr["status"], ctx.rr["lease_end"], ctx.rr["mtm"], ctx.rr["rent"]
+    ip_ref = ctx.summary_cell.get("In-place rent, occupied units (monthly)")
+    total_rent = sum(e["Rent"] for e in rr.expirations)
+    rent_running = 0.0
     asof = "'Summary'!$B$6"
     live = f'{G},"Occupied",{M},"<>Yes"'  # occupied, not marked month-to-month
     first = 6
@@ -502,20 +561,29 @@ def _expirations_tab(book: Book, ctx: Ctx) -> None:
         if p == "Expired / month-to-month":
             book.value(ws, r, 1, p, color=BLACK)
             f = f'COUNTIFS({G},"Occupied",{M},"Yes")+COUNTIFS({live},{J},"<"&{asof})'
+            fr = f'SUMIFS({E},{G},"Occupied",{M},"Yes")+SUMIFS({E},{live},{J},"<"&{asof})'
         elif p == "12+ months":
             book.value(ws, r, 1, p, color=BLACK)
             f = f'COUNTIFS({live},{J},">="&DATE(YEAR({asof}),MONTH({asof})+12,1))'
+            fr = f'SUMIFS({E},{live},{J},">="&DATE(YEAR({asof}),MONTH({asof})+12,1))'
         elif p == "No lease end date":
             book.value(ws, r, 1, p, color=BLACK)
             f = f'COUNTIFS({live},{J},"")'
+            fr = f'SUMIFS({E},{live},{J},"")'
         else:
             yy, mm = y + (mo - 1 + month_i) // 12, (mo - 1 + month_i) % 12 + 1
             assert p == f"{yy}-{mm:02d}", p
             book.formula(ws, r, 1, f"DATE(YEAR({asof}),MONTH({asof})+{month_i},1)", date(yy, mm, 1), "mmm yyyy").alignment = Alignment(horizontal="left")
             lower = asof if month_i == 0 else f"A{r}"
             f = f'COUNTIFS({live},{J},">="&{lower},{J},"<"&DATE(YEAR(A{r}),MONTH(A{r})+1,1))'
+            fr = f'SUMIFS({E},{live},{J},">="&{lower},{J},"<"&DATE(YEAR(A{r}),MONTH(A{r})+1,1))'
             month_i += 1
         book.formula(ws, r, 2, f, e["Leases"], COUNT)
+        book.formula(ws, r, 5, fr, e["Rent"], MONEY)
+        rent_running += e["Rent"]
+        if ip_ref:
+            book.formula(ws, r, 6, f'IFERROR(E{r}/{ip_ref},"")', e["Rent"] / total_rent if total_rent else "", PCT)
+            book.formula(ws, r, 7, f'IFERROR(SUM(E${first}:E{r})/{ip_ref},"")', rent_running / total_rent if total_rent else "", PCT)
         running += e["Leases"]
         if occ_ref:
             book.formula(ws, r, 3, f'IFERROR(B{r}/{occ_ref},"")', e["Leases"] / occupied if occupied else "", PCT)
@@ -525,11 +593,27 @@ def _expirations_tab(book: Book, ctx: Ctx) -> None:
     book.formula(ws, r, 2, f"SUM(B{first}:B{r - 1})", occupied, COUNT, bold=True)
     if occ_ref:
         book.formula(ws, r, 3, f'IF(B{r}={occ_ref},"Ties to occupied units","CHECK: differs from occupied units")', "Ties to occupied units" if occupied == rr.result.metric("Occupied units") else "CHECK: differs from occupied units")
-    for col in range(1, 5):
+    book.formula(ws, r, 5, f"SUM(E{first}:E{r - 1})", total_rent, MONEY, bold=True)
+    if ip_ref:
+        ip = rr.result.metric("In-place rent, occupied units (monthly)") or 0
+        book.formula(ws, r, 6, f'IF(ABS(E{r}-{ip_ref})<0.01,"Ties to in-place rent","CHECK: differs from in-place rent")',
+                     "Ties to in-place rent" if abs(total_rent - ip) < 0.01 else "CHECK: differs from in-place rent")
+    for col in range(1, 8):
         ws.cell(row=r, column=col).border = TOTAL_BORDER
-    ws.cell(row=r + 2, column=1, value="Counted from the lease end dates on the rent roll tab, from the as-of date on the Summary tab. Expired and month-to-month leases come first.").font = _font(GREY, italic=True)
+    # The first row split: marked month-to-month vs past the lease end date (holdover).
+    split = rr.expirations[0]
+    s0 = r + 2
+    ws.cell(row=s0, column=1, value="Expired / month-to-month, split").font = _font(NAVY, True)
+    book.value(ws, s0 + 1, 1, "Marked month-to-month", color=BLACK)
+    book.formula(ws, s0 + 1, 2, f'COUNTIFS({G},"Occupied",{M},"Yes")', split.get("Month-to-month", 0), COUNT)
+    book.formula(ws, s0 + 1, 5, f'SUMIFS({E},{G},"Occupied",{M},"Yes")', split.get("Month-to-month rent", 0), MONEY)
+    book.value(ws, s0 + 2, 1, "Past lease end (holdover)", color=BLACK)
+    book.formula(ws, s0 + 2, 2, f'COUNTIFS({live},{J},"<"&{asof})', split.get("Holdover", 0), COUNT)
+    book.formula(ws, s0 + 2, 5, f'SUMIFS({E},{live},{J},"<"&{asof})', split.get("Holdover rent", 0), MONEY)
+    ws.cell(row=s0 + 4, column=1, value="Counted from the lease end dates on the rent roll tab, from the as-of date on the Summary tab. Expired and month-to-month leases come first. "
+            "Rent is each lease's in-place rent (monthly), so the rent column shows how much rent rolls each month.").font = _font(GREY, italic=True)
     ws.freeze_panes = "A6"
-    _widths(ws, [30, 16, 15, 15])
+    _widths(ws, [30, 16, 15, 15, 18, 16, 16])
     _print_setup(ws, landscape=False)
 
 
@@ -1176,6 +1260,27 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         ("concessions_pct", CONC["pct"], PCT), ("other_charges_monthly", CONC["other"], MONEY),
         ("other_charges_per_unit", CONC["other_per_unit"], MONEY),
     ):
+        rows.append((key, name, summary(name, fmt)))
+
+    # Added Dec 2026 (bedroom mix). Blank when no unit shows a bedroom count, or the deal has none of that size.
+    def bed(label: str, col: int, field: str, fmt: str):
+        def get():
+            if label not in ctx.bed_cells:
+                return None, None, fmt
+            r, row = ctx.bed_cells[label]
+            return f"'Unit Mix'!${get_column_letter(col)}${r}", row[field], fmt
+        return get
+
+    rows += [("total_bedrooms", "Total bedrooms (studio = 0)", summary("Total bedrooms", COUNT)),
+             ("market_rent_per_bedroom", "Average market rent per bedroom", summary("Average market rent per bedroom", MONEY))]
+    for label, key in (("Studio", "studio"), ("1 bed", "1bed"), ("2 bed", "2bed"), ("3 bed", "3bed"), ("4+ bed", "4bed_plus")):
+        rows += [(f"units_{key}", f"Units, {label}", bed(label, 2, "Units", COUNT)),
+                 (f"avg_market_rent_{key}", f"Average market rent, {label}", bed(label, 7, "Avg market rent", MONEY)),
+                 (f"avg_in_place_rent_{key}", f"Average in-place rent (occupied), {label}", bed(label, 8, "Avg in-place rent (occupied)", MONEY))]
+    # Added Dec 2026 (rollover in dollars).
+    from .rentroll import EXP
+    for key, name, fmt in (("leases_expiring_12m", EXP["count"], COUNT), ("rent_expiring_12m", EXP["rent"], MONEY),
+                           ("rent_expiring_12m_pct", EXP["pct"], PCT), ("rent_mtm_holdover_pct", EXP["mtm_pct"], PCT)):
         rows.append((key, name, summary(name, fmt)))
     return rows
 
