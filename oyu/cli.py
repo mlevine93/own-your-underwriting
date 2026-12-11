@@ -20,6 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="Rent roll as-of date, YYYY-MM-DD (default: the date printed on the rent roll, else today)")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
+    p.add_argument("--fill", type=Path, metavar="TEMPLATE", help="Your own model (.xlsx/.xlsm): write our numbers into a copy of it (see docs/TEMPLATES.md)")
+    p.add_argument("--fill-map", type=Path, metavar="CSV", help="Which cell gets which number: sheet,cell,key. Not needed if your template names its input cells oyu_<key>")
+    p.add_argument("--overwrite-formulas", action="store_true", help="With --fill: also write into mapped cells that hold a formula (default: skip them)")
     p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
     a = p.parse_args(argv)
     mapping = load_mapping(a.mapping.read_bytes(), a.mapping.name) if a.mapping else DEFAULT_MAPPING
@@ -48,7 +51,27 @@ def main(argv: list[str] | None = None) -> int:
         # A plain message, not a Python traceback: most users aren't developers.
         print(f"oyu: {e}", file=sys.stderr)
         return 2
-    a.out.write_bytes(to_workbook(report))
+    if a.fill:
+        from .fill import fill_template, link_values, load_fill_map
+
+        out = a.out if a.out != Path("underwriting.xlsx") else a.fill.with_name(f"{a.fill.stem} (filled){a.fill.suffix}")
+        if out.resolve() == a.fill.resolve():
+            print("oyu: --out must be a new file; the template is never overwritten.", file=sys.stderr)
+            return 2
+        if out.suffix.lower() != a.fill.suffix.lower():
+            print(f"oyu: --out should end in {a.fill.suffix} like the template.", file=sys.stderr)
+            return 2
+        try:
+            fmap = load_fill_map(a.fill_map.read_bytes(), a.fill_map.name) if a.fill_map else None
+            res = fill_template(a.fill.read_bytes(), link_values(report), fmap, a.overwrite_formulas)
+        except (ValueError, OSError) as e:
+            print(f"oyu: {e}", file=sys.stderr)
+            return 2
+        out.write_bytes(res.data)
+        print(res.report())
+        a.out = out
+    else:
+        a.out.write_bytes(to_workbook(report))
     for section, m in report.metrics:
         if m.value is None:
             continue

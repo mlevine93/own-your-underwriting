@@ -196,7 +196,8 @@ class Ctx:
         self.rr: dict[str, str] = {}  # field -> absolute range on the rent roll tab
         self.os_row: dict[str, int] = {}  # category key or "income"/"expense"/"noi" -> row on the Operating Statement
         self.os_month_cols: list[str] = []
-        self.os_t12_col = self.os_t3_col = ""
+        self.os_t12_col = self.os_t3_col = ""  # os_t12_col = the yearly column (the T-12, or "T-6 annualized" on a short statement)
+        self.os_total_col = ""  # sum of the statement's months (same as os_t12_col on a full T-12)
         self.os_vals: dict[str, tuple[float, float]] = {}  # same keys as os_row -> (T-12, T-3 annualized)
         self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
 
@@ -227,7 +228,8 @@ def _period(rep: Report) -> str:
     if not rep.t12:
         return ""
     labels = rep.t12.month_labels
-    return f"{labels[0]} to {labels[-1]}"
+    span = f"{labels[0]} to {labels[-1]}"
+    return span if not rep.t12.partial else f"{span} ({len(labels)} months, not a full T-12)"
 
 
 def _dates_line(rep: Report) -> str:
@@ -235,7 +237,7 @@ def _dates_line(rep: Report) -> str:
     if rep.rent_roll and rep.rent_roll.as_of:
         parts.append(f"Rent roll as of {rep.rent_roll.as_of.isoformat()}")
     if rep.t12:
-        parts.append(f"T-12 {_period(rep)}")
+        parts.append(f"{rep.t12.period} {_period(rep)}")
     return "   |   ".join(parts)
 
 
@@ -513,9 +515,13 @@ def _expirations_tab(book: Book, ctx: Ctx) -> None:
 def _mapped_tab(book: Book, ctx: Ctx) -> None:
     t = ctx.report.t12
     ws = book.sheet(MAP_SHEET)
-    cols = ["Line item (as in file)", "Account", "Category", "Section"] + t.month_labels + ["T-12 (sum of months)", "File total", "Source row", "Mapped because", "T-12 minus file total"]
+    n = len(t.month_labels)
+    P = t.period
+    cols = ["Line item (as in file)", "Account", "Category", "Section"] + t.month_labels + [f"{P} (sum of months)", "File total", "Source row", "Mapped because", f"{P} minus file total"]
     _header_row(ws, 1, cols)
-    m_first, m_last = get_column_letter(5), get_column_letter(16)
+    m_first, m_last = get_column_letter(5), get_column_letter(4 + n)
+    TC, FC = 5 + n, 6 + n  # sum of months, file total (17 and 18 on a T-12)
+    tl, fl = get_column_letter(TC), get_column_letter(FC)
     for r, it in enumerate(t.items, start=2):
         cat = CATEGORY_NAMES[it.category] if it.category else "NOT MAPPED"
         book.value(ws, r, 1, it.label, color=BLACK)
@@ -524,18 +530,18 @@ def _mapped_tab(book: Book, ctx: Ctx) -> None:
         book.value(ws, r, 4, it.section or "", color=GREY)
         for i, v in enumerate(it.months):
             book.value(ws, r, 5 + i, v, MONEY)
-        book.formula(ws, r, 17, f"SUM({m_first}{r}:{m_last}{r})", it.total, MONEY)
-        book.value(ws, r, 18, it.file_total, MONEY)
-        book.value(ws, r, 19, it.row_ref, color=GREY)
-        book.value(ws, r, 20, it.reason, color=GREY)
-        book.formula(ws, r, 21, f'IF(R{r}="","",Q{r}-R{r})', "" if it.file_total is None else it.total - it.file_total, MONEY)
+        book.formula(ws, r, TC, f"SUM({m_first}{r}:{m_last}{r})", it.total, MONEY)
+        book.value(ws, r, FC, it.file_total, MONEY)
+        book.value(ws, r, TC + 2, it.row_ref, color=GREY)
+        book.value(ws, r, TC + 3, it.reason, color=GREY)
+        book.formula(ws, r, TC + 4, f'IF({fl}{r}="","",{tl}{r}-{fl}{r})', "" if it.file_total is None else it.total - it.file_total, MONEY)
         if it.category is None or it.category.startswith("unmapped"):
             for c in range(1, len(cols) + 1):
                 ws.cell(row=r, column=c).fill = SEV_FILL["warning"]
     last = len(t.items) + 1
     ws.freeze_panes = "E2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
-    _widths(ws, [34, 10, 30, 9] + [11] * 12 + [14, 13, 18, 30, 12])
+    _widths(ws, [34, 10, 30, 9] + [11] * n + [14, 13, 18, 30, 12])
     _print_setup(ws)
 
 
@@ -553,16 +559,25 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet(OS_SHEET, grid=False)
     units = len(rep.rent_roll.units) if rep.rent_roll else None
     units_ref = ctx.summary_cell.get("Total units")
-    cols = ["Category", "Lines"] + t.month_labels + ["T-12", "T-3 annualized"] + (["Per unit (T-12)"] if units_ref else []) + ["% of total income"]
+    n = len(t.month_labels)
+    P, A, factor = t.period, t.annual, t.factor
+    partial = n != 12
+    # Short statements get one more column: the months x 12/n, labeled as annualized. A T-12 keeps its columns where they always were.
+    cols = ["Category", "Lines"] + t.month_labels + [P] + ([f"{A} (x 12/{n})"] if partial else []) + ["T-3 annualized"] + ([f"Per unit ({A})"] if units_ref else []) + ["% of total income"]
     ncols = len(cols)
-    cols += ["% of GPR (T-12)", "% of GPR (T-3)"]  # income lines only: losses and other income measured against GPR
+    cols += [f"% of GPR ({P})", "% of GPR (T-3)"]  # income lines only: losses and other income measured against GPR
     GP, GP3 = ncols + 1, ncols + 2
-    _title_block(book, ws, ctx, "Operating statement (T-12, mapped to standard categories)", ncols)
+    _title_block(book, ws, ctx, f"Operating statement ({P}, mapped to standard categories)", ncols)
     _header_row(ws, 5, cols, {1})
-    month_cols = [get_column_letter(3 + i) for i in range(12)]
-    T12C, T3C = get_column_letter(15), get_column_letter(16)
-    PUC = get_column_letter(17) if units_ref else None
-    ctx.os_month_cols, ctx.os_t12_col, ctx.os_t3_col = month_cols, T12C, T3C
+    month_cols = [get_column_letter(3 + i) for i in range(n)]
+    TOTI = 3 + n
+    ANNI = TOTI + 1 if partial else TOTI
+    T3I = ANNI + 1
+    PUI = T3I + 1
+    T12C, ANNC, T3C = get_column_letter(TOTI), get_column_letter(ANNI), get_column_letter(T3I)
+    PUC = get_column_letter(PUI) if units_ref else None
+    last3 = f"{month_cols[max(0, n - 3)]}{{r}}:{month_cols[-1]}{{r}}"
+    ctx.os_month_cols, ctx.os_t12_col, ctx.os_t3_col, ctx.os_total_col = month_cols, ANNC, T3C, T12C
     last = len(t.items) + 1
     cat_rng = f"{q(MAP_SHEET)}!$C$2:$C${last}"
 
@@ -570,9 +585,9 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     for it in t.items:
         if it.category:
             by_cat.setdefault(it.category, []).append(it)
-    month_sum = {k: [sum(it.months[i] for it in its) for i in range(12)] for k, its in by_cat.items()}
-    zero = [0.0] * 12
-    row_values: dict[int, tuple[float, float]] = {}  # row -> (T-12, T-3 annualized)
+    month_sum = {k: [sum(it.months[i] for it in its) for i in range(n)] for k, its in by_cat.items()}
+    zero = [0.0] * n
+    row_values: dict[int, tuple[float, float]] = {}  # row -> (yearly figure: T-12 or annualized, T-3 annualized)
     income_t12 = sum(sum(month_sum.get(k, zero)) for k, _, g in CATEGORIES if g == "income")
     gpr = month_sum.get("gpr", zero)
     gpr_t12, gpr_t3 = sum(gpr), sum(gpr[-3:]) * 4
@@ -585,11 +600,13 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         for i, col in enumerate(month_cols):
             book.formula(ws, r, 3 + i, fmls[i], months[i], MONEY, bold=bold)
         total = sum(months)
-        row_values[r] = (total, sum(months[-3:]) * 4)
-        book.formula(ws, r, 15, f"SUM(C{r}:N{r})", total, MONEY, bold=bold)
-        book.formula(ws, r, 16, f"SUM(L{r}:N{r})*4", sum(months[-3:]) * 4, MONEY, bold=bold)
+        row_values[r] = (total * factor, sum(months[-3:]) * 4)
+        book.formula(ws, r, TOTI, f"SUM({month_cols[0]}{r}:{month_cols[-1]}{r})", total, MONEY, bold=bold)
+        if partial:
+            book.formula(ws, r, ANNI, f"{T12C}{r}*12/{n}", total * factor, MONEY, bold=bold)
+        book.formula(ws, r, T3I, f"SUM({last3.format(r=r)})*4", sum(months[-3:]) * 4, MONEY, bold=bold)
         if PUC:
-            book.formula(ws, r, 17, f'IFERROR({T12C}{r}/{units_ref},"")', total / units if units else "", MONEY, bold=bold)
+            book.formula(ws, r, PUI, f'IFERROR({ANNC}{r}/{units_ref},"")', total * factor / units if units else "", MONEY, bold=bold)
         if pct_of:
             ref, base = pct_of
             book.formula(ws, r, ncols, f'IFERROR({T12C}{r}/{ref},"")', total / base if base else "", PCT, bold=bold)
@@ -616,7 +633,7 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         for k in keys:
             ctx.os_row[k] = r
             a = f"$A{r}"
-            fmls = [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(12)]
+            fmls = [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(n)]
             line(r, CATEGORY_NAMES[k], month_sum.get(k, zero), fmls, (f"COUNTIF({cat_rng},{a})", len(by_cat.get(k, []))),
                  pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=income)
             cat_rows.append(r)
@@ -625,12 +642,12 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
                 # Net rental income: rent actually earned after losses, before other income.
                 nri_rows = [ctx.os_row[x] for x in nri_keys]
                 ctx.os_row["net_rental_income"] = r
-                line(r, "Net rental income", [sum(month_sum.get(x, zero)[i] for x in nri_keys) for i in range(12)],
+                line(r, "Net rental income", [sum(month_sum.get(x, zero)[i] for x in nri_keys) for i in range(n)],
                      [f"SUM({','.join(f'{col}{n}' for n in nri_rows)})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
                      pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=True)
                 ws.cell(row=r, column=1).font = _font(bold=True, italic=True)
                 r += 1
-        tot = [sum(month_sum.get(k, zero)[i] for k in keys) for i in range(12)]
+        tot = [sum(month_sum.get(k, zero)[i] for k in keys) for i in range(n)]
         ctx.os_row[total_key] = r
         line(r, total_label, tot, [f"SUM({','.join(f'{col}{n}' for n in cat_rows)})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
              pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=income)
@@ -639,11 +656,11 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
 
     section("Income", inc_keys, "Total income", "income")
     section("Operating expenses", exp_keys, "Total operating expenses", "expense")
-    inc_m = [sum(month_sum.get(k, zero)[i] for k in inc_keys) for i in range(12)]
-    exp_m = [sum(month_sum.get(k, zero)[i] for k in exp_keys) for i in range(12)]
+    inc_m = [sum(month_sum.get(k, zero)[i] for k in inc_keys) for i in range(n)]
+    exp_m = [sum(month_sum.get(k, zero)[i] for k in exp_keys) for i in range(n)]
     ctx.os_row["noi"] = r
     ir, er = ctx.os_row["income"], ctx.os_row["expense"]
-    line(r, "Net operating income", [inc_m[i] - exp_m[i] for i in range(12)], [f"{col}{ir}-{col}{er}" for col in month_cols], None, bold=True,
+    line(r, "Net operating income", [inc_m[i] - exp_m[i] for i in range(n)], [f"{col}{ir}-{col}{er}" for col in month_cols], None, bold=True,
          border=NOI_BORDER, pct_of=(f"${T12C}$__INC__", income_t12))
     r += 2
     c = ws.cell(row=r, column=1, value="Below NOI (not in NOI)")
@@ -654,14 +671,15 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     ctx.os_row["below_line"] = r
     a = f"$A{r}"
     line(r, CATEGORY_NAMES["below_line"], month_sum.get("below_line", zero),
-         [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(12)],
+         [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(n)],
          (f"COUNTIF({cat_rng},{a})", len(by_cat.get("below_line", []))))
     r += 1
     not_mapped = [it for it in t.items if it.category is None]
     if not_mapped:
         ws.cell(row=r, column=1, value="Not mapped (left out of NOI; see Flags)").font = _font(bold=False, color="B91C1C")
         book.formula(ws, r, 2, f'COUNTIF({cat_rng},"NOT MAPPED")', len(not_mapped), COUNT)
-        book.formula(ws, r, 15, f'SUMIF({cat_rng},"NOT MAPPED",{q(MAP_SHEET)}!$Q$2:$Q${last})', sum(it.total for it in not_mapped), MONEY)
+        mq = get_column_letter(5 + n)  # sum-of-months column on the mapped tab
+        book.formula(ws, r, TOTI, f'SUMIF({cat_rng},"NOT MAPPED",{q(MAP_SHEET)}!${mq}$2:${mq}${last})', sum(it.total for it in not_mapped), MONEY)
         r += 1
 
     ctx.os_vals = {k: row_values[row] for k, row in ctx.os_row.items()}
@@ -706,9 +724,13 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
             ws.cell(row=r, column=3, value="Not printed in the file").font = _font(GREY, italic=True)
         r += 1
     ws.conditional_formatting.add(f"I{r - 3}:I{r - 1}", CellIsRule(operator="equal", formula=['"DOES NOT TIE"'], fill=SEV_FILL["error"], font=Font(color="B91C1C", bold=True)))
-    ws.cell(row=r + 1, column=1, value="T-3 annualized = last 3 months x 4. Months run oldest to newest. Category totals are SUMIFs over the 'T-12 (mapped)' tab: re-categorize a line there and this statement updates.").font = _font(GREY, italic=True)
+    note = "T-3 annualized = last 3 months x 4. Months run oldest to newest. Category totals are SUMIFs over the 'T-12 (mapped)' tab: re-categorize a line there and this statement updates."
+    if partial:
+        note = (f"This is a {n}-month statement, not a full T-12. {A} = the {n} months x 12/{n}: seasonal lines (utilities, snow, turnover, "
+                "taxes and insurance paid in lumps) can make it wrong. Get the full 12 months before relying on it. ") + note
+    ws.cell(row=r + 1, column=1, value=note).font = _font(GREY, italic=True)
     ws.freeze_panes = "C6"
-    _widths(ws, [40, 7] + [11] * 12 + [13, 14] + ([13] if PUC else []) + [11, 11, 11])
+    _widths(ws, [40, 7] + [11] * n + [13] + ([15] if partial else []) + [14] + ([13] if PUC else []) + [11, 11, 11])
     _print_setup(ws)
 
 
@@ -716,28 +738,36 @@ def _t12_formulas(ctx: Ctx) -> dict[str, str]:
     if not ctx.os_row:
         return {}
     S = ctx.summary_local
+    t = ctx.report.t12
+    P, A = t.period, t.annual
     o = f"{q(OS_SHEET)}!"
     ir, er, nr = ctx.os_row["income"], ctx.os_row["expense"], ctx.os_row["noi"]
-    T, T3 = ctx.os_t12_col, ctx.os_t3_col
+    T, ANN, T3 = ctx.os_total_col, ctx.os_t12_col, ctx.os_t3_col
     out = {
-        "Total income (T-12)": f"{o}${T}${ir}",
-        "Total operating expenses (T-12)": f"{o}${T}${er}",
-        "NOI (T-12)": f"{o}${T}${nr}",
+        f"Total income ({P})": f"{o}${T}${ir}",
+        f"Total operating expenses ({P})": f"{o}${T}${er}",
+        f"NOI ({P})": f"{o}${T}${nr}",
+        f"Total income ({A})": f"{o}${ANN}${ir}",
+        f"Total operating expenses ({A})": f"{o}${ANN}${er}",
+        f"NOI ({A})": f"{o}${ANN}${nr}",
         "Total income (T-3 annualized)": f"{o}${T3}${ir}",
         "Total operating expenses (T-3 annualized)": f"{o}${T3}${er}",
         "NOI (T-3 annualized)": f"{o}${T3}${nr}",
-        "Below-NOI items (T-12)": f"{o}${T}${ctx.os_row['below_line']}",
+        f"Below-NOI items ({P})": f"{o}${T}${ctx.os_row['below_line']}",
     }
     if "net_rental_income" in ctx.os_row:
-        out["Net rental income (T-12)"] = f"{o}${T}${ctx.os_row['net_rental_income']}"
-        out["Net rental income (T-3 annualized)"] = f"{o}${T3}${ctx.os_row['net_rental_income']}"
-    if "Total income (T-12)" in S and "Total operating expenses (T-12)" in S:
-        out["Expense ratio (T-12)"] = f'IF({S["Total income (T-12)"]}=0,"",{S["Total operating expenses (T-12)"]}/{S["Total income (T-12)"]})'
+        nri = ctx.os_row["net_rental_income"]
+        out[f"Net rental income ({P})"] = f"{o}${T}${nri}"
+        out[f"Net rental income ({A})"] = f"{o}${ANN}${nri}"
+        out["Net rental income (T-3 annualized)"] = f"{o}${T3}${nri}"
+    inc, opx = f"Total income ({P})", f"Total operating expenses ({P})"
+    if inc in S and opx in S:
+        out[f"Expense ratio ({P})"] = f'IF({S[inc]}=0,"",{S[opx]}/{S[inc]})'
     if (u := S.get("Total units")):
-        if "NOI (T-12)" in S:
-            out["NOI per unit (T-12)"] = f'IFERROR({S["NOI (T-12)"]}/{u},"")'
-        if "Total operating expenses (T-12)" in S:
-            out["Operating expenses per unit (T-12)"] = f'IFERROR({S["Total operating expenses (T-12)"]}/{u},"")'
+        if f"NOI ({A})" in S:
+            out[f"NOI per unit ({A})"] = f'IFERROR({S[f"NOI ({A})"]}/{u},"")'
+        if f"Total operating expenses ({A})" in S:
+            out[f"Operating expenses per unit ({A})"] = f'IFERROR({S[f"Total operating expenses ({A})"]}/{u},"")'
     return out
 
 
@@ -761,7 +791,7 @@ def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
         fmt = PCT if c.is_pct else MONEY
         rr_f = t_f = tol = None
         gpr_last = f"{o}${last_m}${ctx.os_row['gpr']}" if last_m else None
-        if c.name.startswith("Gross potential rent: T-12 vs"):
+        if c.name.startswith(f"Gross potential rent: {rep.t12.annual} vs"):
             rr_f, t_f, tol = S.get("Market rent, all units (annual GPR)"), f"{o}${ctx.os_t12_col}${ctx.os_row['gpr']}", GPR_TOLERANCE
             diff_f = f'IFERROR((C{r}-B{r})/B{r},"")'
         elif c.name.startswith(f"Gross potential rent: {last_label} vs"):
@@ -832,22 +862,23 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
     o = f"{q(OS_SHEET)}!"
     T, T3 = ctx.os_t12_col, ctx.os_t3_col
+    A = ctx.report.t12.annual  # "T-12", or "T-6 annualized" on a short statement
     row = ctx.os_row
     units = ctx.summary_cell.get("Total units")
     sqft = ctx.summary_cell.get("Total rentable sq ft")
 
     head = 16
-    _header_row(ws, head, ["Underwritten NOI", "T-12", "T-3 income, T-12 expenses", "How"], {1, 4})
+    _header_row(ws, head, ["Underwritten NOI", A, f"T-3 income, {A} expenses", "How"], {1, 4})
     v_inc = (ctx.os_vals["income"][0], ctx.os_vals["income"][1])
     v_exp = ctx.os_vals["expense"][0]
     cat = lambda k: f"{o}${T}${row[k]}" if k in row else "0"  # noqa: E731
 
     lines = [
-        ("Total income", lambda col: f"{o}${T if col == 'B' else T3}${row['income']}", lambda i: v_inc[i], "T-12, or last 3 months x 4 (Operating Statement)"),
-        ("Operating expenses, T-12", lambda col: f"{o}${T}${row['expense']}", lambda i: v_exp, "Operating Statement"),
-        ("Management fee: swap T-12 for your %", lambda col: f'IF($B$10="",0,$B$10*{col}17-{cat("management_fee")})', lambda i: 0.0, "Your % x total income, less the T-12 fee"),
-        ("Real estate taxes: swap T-12 for yours", lambda col: f'IF($B$11="",0,$B$11-{cat("taxes")})', lambda i: 0.0, "Your year-1 taxes, less the T-12 taxes"),
-        ("Insurance: swap T-12 for yours", lambda col: f'IF($B$12="",0,$B$12-{cat("insurance")})', lambda i: 0.0, "Your quote, less the T-12 insurance"),
+        ("Total income", lambda col: f"{o}${T if col == 'B' else T3}${row['income']}", lambda i: v_inc[i], f"{A}, or last 3 months x 4 (Operating Statement)"),
+        (f"Operating expenses, {A}", lambda col: f"{o}${T}${row['expense']}", lambda i: v_exp, "Operating Statement"),
+        (f"Management fee: swap {A} for your %", lambda col: f'IF($B$10="",0,$B$10*{col}17-{cat("management_fee")})', lambda i: 0.0, f"Your % x total income, less the {A} fee"),
+        (f"Real estate taxes: swap {A} for yours", lambda col: f'IF($B$11="",0,$B$11-{cat("taxes")})', lambda i: 0.0, f"Your year-1 taxes, less the {A} taxes"),
+        (f"Insurance: swap {A} for yours", lambda col: f'IF($B$12="",0,$B$12-{cat("insurance")})', lambda i: 0.0, f"Your quote, less the {A} insurance"),
         ("Underwritten operating expenses", lambda col: f"SUM({col}18:{col}21)", lambda i: v_exp, ""),
         ("Underwritten NOI", lambda col: f"{col}17-{col}22", lambda i: v_inc[i] - v_exp, "Total income - underwritten expenses"),
         ("Replacement reserves", lambda col: f'IF($B$13="",0,$B$13*{units or 0})', lambda i: 0.0, "Your $ per unit x units" if units else "Needs a rent roll for the unit count"),
@@ -865,7 +896,7 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
                 ws.cell(row=r, column=c).border = NOI_BORDER
 
     r0 = head + len(lines) + 2  # 27
-    _header_row(ws, r0, ["Pricing and debt", "T-12", "T-3 income, T-12 expenses", "How"], {1, 4})
+    _header_row(ws, r0, ["Pricing and debt", A, f"T-3 income, {A} expenses", "How"], {1, 4})
     blank = ""
     out = [
         ("Cap rate on price", lambda c: f'IF(OR($B$6="",$B$6=0),"",{c}23/$B$6)', '0.00%', "Underwritten NOI / price"),
@@ -884,8 +915,10 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         for j, col in enumerate(("B", "C")):
             book.formula(ws, r, 2 + j, f(col), blank, fmt)
         ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
+    short = "" if not ctx.report.t12.partial else (
+        f"The statement has {ctx.report.t12.n_months} months, so the {A} column is those months x 12/{ctx.report.t12.n_months}; seasonal lines can make it wrong. ")
     ws.cell(row=r0 + len(out) + 2, column=1, value=(
-        "Nothing on this tab is assumed: with the inputs blank, underwritten NOI is the T-12 NOI (or T-3 income with T-12 expenses). "
+        f"Nothing on this tab is assumed: with the inputs blank, underwritten NOI is the {A} NOI (or T-3 income with {A} expenses). " + short +
         "This is a first look, not a full model: no growth, no capex budget, no closing costs. Reserves stay below NOI.")).font = _font(GREY, italic=True)
     ws.freeze_panes = "A5"
     _widths(ws, [44, 16, 24, 70])
@@ -969,7 +1002,7 @@ def _fill_summary_metrics(book: Book, ctx: Ctx) -> None:
             f = cross[ci] if ci < len(cross) else None
             ci += 1
             fmt = PCT_DIFF
-        bold = m.name in ("NOI (T-12)", "NOI (T-3 annualized)", "Total units", "Physical occupancy")
+        bold = m.name in ("NOI (T-12)", "NOI (T-3 annualized)", "Total units", "Physical occupancy") or (rep.t12 is not None and m.name == f"NOI ({rep.t12.annual})")
         if f:
             book.formula(ws, r, 3, f, m.value if m.value is not None else "", fmt, bold=bold)
         else:
@@ -1046,10 +1079,10 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
             return (ref, metric.get(name), fmt) if ref else (None, None, fmt)
         return get
 
-    def os(key: str, col_attr: str):
+    def os(key: str, col_attr: str, full_year_only: bool = False):
         def get():
-            if key not in ctx.os_row:
-                return None, None, MONEY
+            if key not in ctx.os_row or (full_year_only and rep.t12.partial):
+                return None, None, MONEY  # a short statement has no T-12: those keys stay blank, the annualized_* keys carry it
             t12, t3 = ctx.os_vals[key]
             return f"{q(OS_SHEET)}!${getattr(ctx, col_attr)}${ctx.os_row[key]}", t12 if col_attr == "os_t12_col" else t3, MONEY
         return get
@@ -1072,11 +1105,11 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
     ):
         rows.append((key, name, summary(name, fmt)))
     for k in LINK_CATEGORIES:
-        rows.append((f"t12_{k}", f"{CATEGORY_NAMES[k]}, T-12", os(k, "os_t12_col")))
+        rows.append((f"t12_{k}", f"{CATEGORY_NAMES[k]}, T-12", os(k, "os_t12_col", True)))
     rows += [
-        ("t12_total_income", "Total income, T-12", os("income", "os_t12_col")),
-        ("t12_total_opex", "Total operating expenses, T-12", os("expense", "os_t12_col")),
-        ("t12_noi", "NOI, T-12", os("noi", "os_t12_col")),
+        ("t12_total_income", "Total income, T-12", os("income", "os_t12_col", True)),
+        ("t12_total_opex", "Total operating expenses, T-12", os("expense", "os_t12_col", True)),
+        ("t12_noi", "NOI, T-12", os("noi", "os_t12_col", True)),
         ("expense_ratio", "Expense ratio (T-12)", summary("Expense ratio (T-12)", PCT)),
         ("noi_per_unit", "NOI per unit (T-12)", summary("NOI per unit (T-12)", MONEY)),
         ("opex_per_unit", "Operating expenses per unit (T-12)", summary("Operating expenses per unit (T-12)", MONEY)),
@@ -1090,7 +1123,7 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
     ]
     # Added Dec 2026 (expert panel audit). New rows go here, at the end, so older templates keep pointing at the right rows.
     rows += [
-        ("t12_net_rental_income", "Net rental income, T-12", os("net_rental_income", "os_t12_col")),
+        ("t12_net_rental_income", "Net rental income, T-12", os("net_rental_income", "os_t12_col", True)),
         ("t3a_net_rental_income", "Net rental income, T-3 annualized", os("net_rental_income", "os_t3_col")),
     ]
     from .rentroll import RECENT
@@ -1103,6 +1136,15 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         ("balances_owed", "Balances owed (total)", MONEY),
     ):
         rows.append((key, name, summary(name, fmt)))
+    # Added Dec 2026 (short statements). On a T-12 these equal the t12_* values; on a 3-11 month statement they are
+    # the months x 12/n and the t12_* rows stay blank, so a model pointed at t12_noi never shows a partial year as a full one.
+    rows += [
+        ("statement_months", "Months in the operating statement (12 = full T-12)", lambda: (None, rep.t12.n_months if rep.t12 else None, COUNT)),
+        ("annualized_total_income", "Total income, annualized (T-12, or months x 12/n)", os("income", "os_t12_col")),
+        ("annualized_total_opex", "Total operating expenses, annualized", os("expense", "os_t12_col")),
+        ("annualized_noi", "NOI, annualized", os("noi", "os_t12_col")),
+        ("annualized_net_rental_income", "Net rental income, annualized", os("net_rental_income", "os_t12_col")),
+    ]
     return rows
 
 
@@ -1154,6 +1196,7 @@ def build(report: Report) -> Book:
     order = ["Summary", UW_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
+    book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
     return book
 
 

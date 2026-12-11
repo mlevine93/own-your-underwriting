@@ -20,6 +20,12 @@ Three things make it safe to build on:
 - **Excel names.** Each value cell has a workbook name, `oyu_` plus the key (`oyu_t12_noi`, `oyu_t3a_noi`,
   `oyu_physical_occupancy`, `oyu_t12_payroll` ...).
 - **Live.** The values are formulas back to the Summary and Operating Statement, so a re-mapped line flows through.
+- **Short statements stay honest.** On a 3-11 month statement (year-to-date, short history) every `t12_*` key is
+  blank, so a model pointed at `oyu_t12_noi` never shows six months as a year. The `annualized_*` keys
+  (`annualized_noi`, `annualized_total_income`, `annualized_total_opex`, `annualized_net_rental_income`) carry
+  the months x 12/n, and `statement_months` says how many months there were. On a full T-12 they equal the
+  `t12_*` values, so a template that wants a number either way can point at `annualized_noi` and check
+  `statement_months`.
 
 Two ways to use it:
 
@@ -38,15 +44,17 @@ Keys added Dec 2026, after `t3a_noi`: `t12_net_rental_income`, `t3a_net_rental_i
 The full key list is the first column of the Model Link tab. Keys only get added at the end, never renamed or
 moved, so a template built today keeps working.
 
-## Next: `oyu fill` (designed, not built yet)
+## Fill your own template (`--fill`)
 
-Write our numbers straight into a copy of your template.
+Write our numbers straight into a copy of your model. On the web page it's the "Fill your own model" box under the
+review; on the command line:
 
 ```
-oyu --rent-roll rr.xlsx --t12 t12.xlsx --fill my-model.xlsx --fill-map my-map.csv --out deal-model.xlsx
+oyu rent-roll.xlsx t12.xlsx --fill my-model.xlsx --fill-map my-map.csv
 ```
 
-The map is a small CSV you write once per template:
+That writes `my-model (filled).xlsx` next to the template (or the file you give with `--out`). The map is a small
+CSV you write once per template, with any key from the Model Link tab:
 
 ```
 sheet,cell,key
@@ -57,24 +65,24 @@ Inputs,D20,t12_noi
 Inputs,D21,t3a_noi
 ```
 
-A template that already has names matching ours (`oyu_t12_noi` pointing at an input cell) needs no map at all.
+A template whose input cells already have names matching ours (`oyu_t12_noi` pointing at one cell) needs no map.
 
-How it will work, and why this way:
+What it does, and why this way:
 
-- **Only the mapped cells change.** The writer opens the template's file parts and edits just those cells in the
-  sheet XML; every other part of the file (charts, pivot tables, macros, data validation, formatting, other
-  sheets) is copied byte for byte. Rewriting the whole file with a spreadsheet library would quietly drop some of
-  those, which is not acceptable in someone's model.
-- **Never overwrite a formula.** If a mapped cell holds a formula in the template, it is skipped and flagged
-  (unless `--overwrite-formulas` is given). Inputs get values; your model's logic stays yours.
-- **Never the original.** Output always goes to a new file (`--out`). The template is read, never written.
-- **Flags travel with it.** A map row whose key is blank for this deal is left empty and listed, and the error
-  and warning counts are written to the output's file properties so a reviewer sees them.
-- **Excel recalculates on open** (the file is marked for a full recalculation), so every formula in the
-  template picks up the new inputs.
-- **Tests** will use a synthetic template made by a script (charts, a pivot table, data validation, a macro-free
-  and an `.xlsm` version), fill it, and check that the mapped cells hold the right numbers and every other file
-  part is unchanged.
+- **Only the mapped cells change.** The file is edited as a zip: the mapped sheets' XML is edited at just those
+  cells, and every other part (charts, pivot tables, macros, data validation, other sheets) is copied unchanged.
+  Rewriting the whole file with a spreadsheet library would quietly drop some of those. Tested byte for byte.
+- **Your cell formats stay.** A number goes into the cell with the cell's own format. The one exception: a date
+  going into a cell with no date format gets a date format added (one new entry appended to the styles; nothing
+  existing changes), so it doesn't show as 46356.
+- **Never overwrite a formula.** A mapped cell that holds a formula is skipped and listed, unless you pass
+  `--overwrite-formulas`.
+- **Never the original.** The template is read, never written; `--out` can't be the template.
+- **Blank stays blank.** A key with nothing behind it for this deal (no T-12, no subsidized units) is left as it was
+  and listed, never written as 0. Unknown keys and sheet names that don't exist are listed too.
+- **Excel recalculates on open** (the file is marked for a full recalculation), so your model's own formulas pick
+  up the new inputs. Tested by recalculating a filled template in LibreOffice.
+- **Nothing is kept.** On the web, the template is read in memory like the rent roll and T-12, and never stored.
 
-Later: monthly T-12 keys by category (`t12_m01_payroll` ... `t12_m12_payroll`) for templates that take the
-statement by month, and a "save this map" button on the web app.
+Not yet: templates that store their sheet XML with a namespace prefix (rare; refused with a message, nothing
+written), monthly T-12 keys by category (`t12_m01_payroll` ...), and a "save this map" button on the web app.

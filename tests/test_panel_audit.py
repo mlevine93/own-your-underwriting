@@ -63,9 +63,10 @@ def test_actual_vs_budget_columns_read_the_actuals():
     assert any("left out 24 budget/variance column(s)" in f.message for f in r.flags)
 
 
-def test_a_short_statement_says_why_it_isnt_read():
-    rows = [["Account"] + M[:9] + ["Total"], ["Rental Income"] + [10000] * 9 + [90000]]
-    with pytest.raises(ValueError, match="Found only 9 month columns"):
+def test_a_two_month_statement_says_why_it_isnt_read():
+    # 3 to 11 months are read as a labeled partial statement (tests/test_partial_t12.py); 1-2 months are refused.
+    rows = [["Account"] + M[:2] + ["Total"], ["Rental Income"] + [10000] * 2 + [20000]]
+    with pytest.raises(ValueError, match="Found only 2 month column"):
         process(t12=(csv(rows), "t12.csv"))
 
 

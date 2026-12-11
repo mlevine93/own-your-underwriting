@@ -582,7 +582,16 @@ def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell
     return parse_date(cell.text)
 
 
-def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
+UNIT_STATUSES = ("occupied", "vacant", "non_revenue")
+
+
+def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str, str] | None = None) -> RentRoll:
+    """unit_status: statuses set by hand on the review screen, unit name -> occupied / vacant / non_revenue.
+    They win over the file's status word, and each one is listed on the Flags tab."""
+    unit_status = dict(unit_status or {})
+    for k, v in unit_status.items():
+        if v not in UNIT_STATUSES:
+            raise ValueError(f"Unit {k}: status '{v}' should be one of {', '.join(UNIT_STATUSES)}.")
     result = Result()
     flags = result.flags
     found = _find_header(grid)
@@ -716,7 +725,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         if le_cell is not None and lease_end is None and not le_cell.is_empty and _norm(le_cell.text) not in MTM_WORDS:
             unreadable_dates.append(le_cell)
 
-        if st_cell is not None:
+        if uid in unit_status:
+            status = unit_status.pop(uid)
+            flags.append(Flag("info", "rent_roll", f"Unit {uid}: status set to {status.replace('_', '-')} on the review screen (the file says '{raw_status or 'nothing'}').", st_cell.ref if st_cell else unit_cell.ref))
+        elif st_cell is not None:
             status = _status(raw_status)
             if status == "unknown":
                 flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
@@ -778,6 +790,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None) -> RentRoll:
         elif status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f}; check for a typo.", rent_ref))
 
+    for k in unit_status:  # a hand-set status for a unit that isn't in this file
+        flags.append(Flag("warning", "rent_roll", f"A status was set for unit {k} on the review screen, but this rent roll has no unit {k}; ignored."))
     if skipped_future:
         flags.append(Flag("info", "rent_roll", f"{skipped_future} future resident / applicant row(s) not counted as units."))
     if multi_charge:

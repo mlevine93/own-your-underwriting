@@ -41,8 +41,9 @@ def _last_month(t: T12, cats: set[str]) -> tuple[float, int]:
 
 
 def _annual(t: T12, cats: set[str]) -> tuple[float, int]:
+    """The year's total: the T-12, or a short statement's months x 12/n."""
     its = [i for i in t.items if i.category in cats]
-    return sum(i.total for i in its), len(its)
+    return sum(i.total for i in its) * t.factor, len(its)
 
 
 def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
@@ -72,10 +73,11 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     gpr_last, _ = _last_month(t, {"gpr"})
     if n_gpr:
         diff = (gpr_year - mkt_month * 12) / (mkt_month * 12)
-        add(Check("Gross potential rent: T-12 vs rent roll market rent x 12", mkt_month * 12, gpr_year, diff, f"within {GPR_TOLERANCE:.0%}",
+        months = "12 months" if not t.partial else f"{t.n_months} months x 12/{t.n_months}"
+        add(Check(f"Gross potential rent: {t.annual} vs rent roll market rent x 12", mkt_month * 12, gpr_year, diff, f"within {GPR_TOLERANCE:.0%}",
                   "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",
-                  f"Rent roll: sum of market rent over {len(mkt)} units x 12. T-12: sum of {n_gpr} GPR line(s), 12 months."),
-            f"T-12 gross potential rent ({gpr_year:,.0f}) is {diff:+.1%} off the rent roll's market rent x 12 ({mkt_month * 12:,.0f}). Normal if rents moved during the year; check if large.")
+                  f"Rent roll: sum of market rent over {len(mkt)} units x 12. T-12: sum of {n_gpr} GPR line(s), {months}."),
+            f"{t.annual} gross potential rent ({gpr_year:,.0f}) is {diff:+.1%} off the rent roll's market rent x 12 ({mkt_month * 12:,.0f}). Normal if rents moved during the year; check if large.")
         diff = (gpr_last - mkt_month) / mkt_month
         add(Check(f"Gross potential rent: {last} vs rent roll market rent (monthly)", mkt_month, gpr_last, diff, f"within {GPR_TOLERANCE:.0%}",
                   "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",

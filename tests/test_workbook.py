@@ -153,11 +153,14 @@ def test_model_link_has_the_same_rows_on_every_deal():
     assert keys(a)[:6] == ["property_name", "rent_roll_as_of", "t12_first_month", "t12_last_month", "units", "occupied_units"]
     assert keys(a).index("t12_noi") == 42 and keys(a).index("t3a_noi") == 67
     # Rows added by the Dec 2026 expert panel audit come after t3a_noi, never in between.
-    assert keys(a)[68:] == ["t12_net_rental_income", "t3a_net_rental_income", "leased_pct", "exposure_pct", "notice_units", "preleased_units",
-                            "month_to_month_leases", "holdover_leases", "market_rent_psf", "in_place_rent_psf", "recent_leases",
-                            "recent_lease_avg_rent", "balances_owed"]
+    assert keys(a)[68:81] == ["t12_net_rental_income", "t3a_net_rental_income", "leased_pct", "exposure_pct", "notice_units", "preleased_units",
+                              "month_to_month_leases", "holdover_leases", "market_rent_psf", "in_place_rent_psf", "recent_leases",
+                              "recent_lease_avg_rent", "balances_owed"]
+    # Then the short-statement rows (Dec 2026).
+    assert keys(a)[81:] == ["statement_months", "annualized_total_income", "annualized_total_opex", "annualized_noi", "annualized_net_rental_income"]
     rows = {r[0].value: r[2].value for r in a["Model Link"].iter_rows(min_row=2)}
     assert rows["t12_noi"] == pytest.approx(EXPECTED["t12"]["noi"])
+    assert rows["annualized_noi"] == pytest.approx(EXPECTED["t12"]["noi"]) and rows["statement_months"] == 12  # a full T-12: same number
     assert rows["units"] == EXPECTED["rent_roll"]["total_units"]
     assert "oyu_t12_noi" in a.defined_names
     assert {r[0].value: r[2].value for r in b["Model Link"].iter_rows(min_row=2)}["t12_noi"] is None  # no T-12 uploaded: blank, not 0
