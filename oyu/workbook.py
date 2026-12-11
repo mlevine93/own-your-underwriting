@@ -1050,6 +1050,7 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         for j, col in enumerate(("B", "C")):
             book.formula(ws, r, 2 + j, f(col), blank, fmt)
         ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
+    _debt_sizing_block(book, ws, A)
     short = "" if not ctx.report.t12.partial else (
         f"The statement has {ctx.report.t12.n_months} months, so the {A} column is those months x 12/{ctx.report.t12.n_months}; seasonal lines can make it wrong. ")
     ws.cell(row=r0 + len(out) + 2, column=1, value=(
@@ -1058,6 +1059,40 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "A5"
     _widths(ws, [44, 16, 24, 70])
     _print_setup(ws, landscape=False)
+
+
+DS_HEAD = 39  # debt sizing block on the Quick Underwrite tab; below everything the Pro Forma tab links to
+DS_INPUTS = [
+    (40, "Lender max loan-to-value", PCT, "Blank = no LTV limit"),
+    (41, "Lender min DSCR", '0.00"x"', "Blank = no DSCR limit. Sized on net cash flow (after reserves), at the rate and amortization above"),
+    (42, "Lender min debt yield", '0.00%', "Blank = no debt yield limit. Sized on underwritten NOI"),
+]
+
+
+def _debt_sizing_block(book: Book, ws, A: str) -> None:
+    """The biggest loan each lender limit allows, the lowest of them, and which limit binds. Limits start blank, so no
+    lender terms are assumed; a limit left blank is skipped, and with all three blank the max loan stays blank."""
+    _header_row(ws, DS_HEAD, ["Debt sizing (your lender's limits)", A, f"T-3 income, {A} expenses", "How"], {1, 4})
+    for r, label, fmt, note in DS_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    ds = "{c}25/$B$41"  # most debt service the DSCR allows
+    out = [
+        (43, "Max loan by LTV", 'IF(OR($B$40="",N($B$6)=0),"",$B$40*$B$6)', MONEY, "Max LTV x price"),
+        (44, "Max loan by DSCR", 'IF(OR(N($B$41)<=0,N($B$8)<=0),"",IF(N($B$9)=0,' + ds + '/$B$8,PV($B$8/12,$B$9*12,-' + ds + '/12)))', MONEY,
+         "Net cash flow / min DSCR = most debt service; the loan that payment carries (interest-only if amortization is blank)"),
+        (45, "Max loan by debt yield", 'IF(N($B$42)<=0,"",{c}23/$B$42)', MONEY, "Underwritten NOI / min debt yield"),
+        (46, "Max loan (lowest of the limits you set)", 'IF(COUNT({c}43:{c}45)=0,"",MIN({c}43:{c}45))', MONEY, "Limits left blank are skipped"),
+        (47, "Binding limit", 'IF({c}46="","",IF({c}46={c}43,"LTV",IF({c}46={c}44,"DSCR","Debt yield")))', "General", "The limit that sets the max loan"),
+        (48, "Your loan less the max (+ = over)", 'IF(OR({c}46="",$B$7=""),"",$B$7-{c}46)', MONEY, "Loan on row 7 less the max loan"),
+    ]
+    for r, label, f, fmt, how in out:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=r == 46)
+        for j, col in enumerate(("B", "C")):
+            book.formula(ws, r, 2 + j, f.replace("{c}", col), "", fmt, bold=r == 46)
+        ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
 
 
 PF_SHEET = "Pro Forma"
