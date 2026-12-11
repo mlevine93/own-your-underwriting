@@ -246,17 +246,23 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet(RR_SHEET)
     charges = any(u.charges for u in rr.units)
     subsidy = any(u.subsidized for u in rr.units)
+    states = any(u.lease_state for u in rr.units) or any(m.name == "Leased %" for _, m in ctx.report.metrics)
+    balance = "balance" in rr.columns
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
-    cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []
+    cols += ["Notice / pre-lease"] if states else []
+    cols += ["Balance owed"] if balance else []
+    cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
     letter = {name: get_column_letter(i) for i, name in enumerate(cols, start=1)}
     n = len(rr.units)
     last = n + 1
     for key, name in (("unit", "Unit"), ("floorplan", "Floorplan"), ("sqft", "Sq ft"), ("market", "Market rent"), ("rent", "In-place rent"),
-                      ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_end", "Lease end"), ("mtm", "Month-to-month")):
-        ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
+                      ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_start", "Lease start"), ("lease_end", "Lease end"),
+                      ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed")):
+        if name in letter:
+            ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
         L = letter["Subsidy / program (as in file)"]
         ctx.rr["subsidy"] = f"{q(RR_SHEET)}!${L}$2:${L}${last}"
@@ -266,6 +272,10 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
         vals = {"Unit": u.unit, "Floorplan": u.floorplan, "Sq ft": u.sqft, "Market rent": u.market_rent, "In-place rent": u.rent,
                 "Status": status, "Status in file": u.raw_status, "Lease start": u.lease_start, "Lease end": u.lease_end,
                 "Month-to-month": "Yes" if u.month_to_month else None, "Source row": u.row_ref}
+        if states:
+            vals["Notice / pre-lease"] = u.lease_state or None
+        if balance:
+            vals["Balance owed"] = u.balance
         if charges:
             vals["Other charges"] = u.other_charges
             vals["Charge detail (code: amount @ cell)"] = "; ".join(f"{c}: {a:,.2f} @ {ref}" for c, a, ref in u.charges)
@@ -273,7 +283,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
         for name, v in vals.items():
-            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges") else ("#,##0" if name == "Sq ft" else None)
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed") else ("#,##0" if name == "Sq ft" else None)
             color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)") else BLUE
             if name == "Status":
                 color = BLACK  # our reading of the status word
@@ -282,7 +292,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
         book.formula(ws, r, cols.index("Loss-to-lease") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0,{D}{r}<>0),{D}{r}-{E}{r},"")', ltl, MONEY2)
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
-    _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+    _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
+            + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -319,6 +330,7 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
             out["Economic occupancy (rent roll)"] = f'IFERROR({ip}/{m},"")'
     if (ltl := S.get("Loss-to-lease (monthly)")):
         out["Loss-to-lease %"] = f'IFERROR({ltl}/SUMPRODUCT({paid}*({D}<>0),{D}),"")'
+    out.update(_leasing_formulas(ctx, paid))
     if "subsidy" in r:
         sub = r["subsidy"]
         mr_both = f'({sub}="")*{paid}*({D}<>0)'
@@ -332,11 +344,52 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
     return out
 
 
+def _leasing_formulas(ctx: Ctx, paid: str) -> dict[str, str]:
+    """Formulas for rentroll._leasing_metrics, same names. Only the ones whose columns are on the rent roll tab."""
+    from .rentroll import RECENT, RECENT_DAYS
+
+    r, S, out = ctx.rr, ctx.summary_local, {}
+    C, D, E, G = r["sqft"], r["market"], r["rent"], r["status"]
+    asof = "$B$6"
+    if (LS := r.get("lease_state")):
+        out["Units on notice, not re-leased"] = f'COUNTIF({LS},"Notice")'
+        out["Units on notice, re-leased"] = f'COUNTIF({LS},"Notice, re-leased")'
+        out["Vacant units, pre-leased"] = f'COUNTIF({LS},"Pre-leased")'
+        out["Units in eviction"] = f'COUNTIF({LS},"Eviction")'
+        if all(k in S for k in ("Total units", "Occupied units", "Vacant units", "Units on notice, not re-leased", "Vacant units, pre-leased")):
+            n, p = S["Units on notice, not re-leased"], S["Vacant units, pre-leased"]
+            out["Leased %"] = f'IFERROR(({S["Occupied units"]}-{n}+{p})/{S["Total units"]},"")'
+            out["Exposure %"] = f'IFERROR(({S["Vacant units"]}-{p}+{n})/{S["Total units"]},"")'
+    if (MT := r.get("mtm")) and (LE := r.get("lease_end")):
+        out["Month-to-month leases"] = f'COUNTIFS({G},"Occupied",{MT},"Yes")'
+        out["Leases past their end date (holdover)"] = f'COUNTIFS({G},"Occupied",{MT},"<>Yes",{LE},"<"&{asof})'
+    out["Average market rent per sq ft"] = f'IFERROR(SUMPRODUCT(({C}>0)*({D}<>""),{D})/SUMPRODUCT(({C}>0)*({D}<>""),{C}),"")'
+    occ_sf = f'({G}="Occupied")*({C}>0)*({E}<>0)'
+    out["Average in-place rent per sq ft (occupied)"] = f'IFERROR(SUMPRODUCT({occ_sf},{E})/SUMPRODUCT({occ_sf},{C}),"")'
+    if (LSt := r.get("lease_start")):
+        mask = f'{paid}*({LSt}>{asof}-{RECENT_DAYS})*({LSt}<={asof})'
+        cnt, avg = RECENT["count"], RECENT["avg"]
+        out[cnt] = f"SUMPRODUCT({mask})"
+        if cnt in S:
+            out[avg] = f'IFERROR(SUMPRODUCT({mask},{E})/{S[cnt]},"")'
+            out[RECENT["vs_market"]] = f'IFERROR(SUMPRODUCT({mask}*({D}<>0),{E})/SUMPRODUCT({mask}*({D}<>0),{D})-1,"")'
+            if avg in S and (ip := S.get("In-place rent, occupied units (monthly)")):
+                out[RECENT["vs_others"]] = f'IFERROR({S[avg]}/(({ip}-SUMPRODUCT({mask},{E}))/(SUMPRODUCT({paid})-{S[cnt]}))-1,"")'
+    if (B := r.get("balance")):
+        out["Units with a balance owed"] = f'COUNTIF({B},">0")'
+        out["Balances owed (total)"] = f'SUMIF({B},">0")'
+        out["Prepaid / credit balances (total)"] = f'SUMIF({B},"<0")'
+        out["Units owing more than one month's rent"] = f"SUMPRODUCT(({B}>{E})*({E}<>0)*({B}>0))"
+    return out
+
+
 def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     rr = ctx.report.rent_roll
     ws = book.sheet("Unit Mix", grid=False)
     subsidy = "subsidy" in ctx.rr
     cols = ["Floorplan", "Units", "Occupied", "Occupancy", "Avg sq ft", "Avg market rent", "Avg in-place rent (occupied)"] + (["Subsidized units"] if subsidy else [])
+    cols += ["Market rent / sq ft", "In-place rent / sq ft (occupied)", "Loss-to-lease % (occupied)"]
+    x = len(cols) - 2  # column of "Market rent / sq ft"
     _title_block(book, ws, ctx, "Unit mix", len(cols))
     _header_row(ws, 5, cols, {1})
     B, C, D, E, G = ctx.rr["floorplan"], ctx.rr["sqft"], ctx.rr["market"], ctx.rr["rent"], ctx.rr["status"]
@@ -361,6 +414,7 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
         book.formula(ws, r, 7, f'IFERROR(AVERAGEIFS({E},{B},{a},{G},"Occupied",{E},"<>0"),"")', ip if ip is not None else "", MONEY)
         if subsidy:
             book.formula(ws, r, 8, f'SUMPRODUCT(({B}={a})*({ctx.rr["subsidy"]}<>""))', row.get("Subsidized units", 0), COUNT)
+        _per_sf_cells(book, ws, r, x, ctx, f"({B}={a})", [u for u in rr.units if u.floorplan == fp])
         r += 1
     last = r - 1
     # Total / average row: same definitions as the Summary metrics
@@ -377,11 +431,28 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     book.formula(ws, r, 7, f'IFERROR(SUMIF({G},"Occupied",{E})/SUMPRODUCT(({G}="Occupied")*({E}<>0)),"")', ip if ip is not None else "", MONEY, bold=True)
     if subsidy:
         book.formula(ws, r, 8, f"SUM(H{first}:H{last})", sum(u.subsidized for u in rr.units), COUNT, bold=True)
+    _per_sf_cells(book, ws, r, x, ctx, "1", rr.units, bold=True)
     for col in range(1, len(cols) + 1):
         ws.cell(row=r, column=col).border = NOI_BORDER
     ws.freeze_panes = "B6"
-    _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []))
-    _print_setup(ws, landscape=False)
+    _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []) + [13, 15, 14])
+    _print_setup(ws, landscape=True)
+
+
+def _per_sf_cells(book: Book, ws, r: int, col: int, ctx: Ctx, rows: str, units: list, bold: bool = False) -> None:
+    """Market rent / sq ft, in-place rent / sq ft and loss-to-lease % for the units picked by `rows` (an array test)."""
+    C, D, E, G = ctx.rr["sqft"], ctx.rr["market"], ctx.rr["rent"], ctx.rr["status"]
+    mk = [u for u in units if u.sqft and u.market_rent is not None]
+    ip = [u for u in units if u.status == "occupied" and u.sqft and u.rent]
+    lt = [u for u in units if u.status == "occupied" and u.rent and u.market_rent]
+    ratio = lambda a, b: a / b if b else ""  # noqa: E731
+    m_mask, i_mask, l_mask = f'{rows}*({C}>0)*({D}<>"")', f'{rows}*({G}="Occupied")*({C}>0)*({E}<>0)', f'{rows}*({G}="Occupied")*({E}<>0)*({D}<>0)'
+    book.formula(ws, r, col, f'IFERROR(SUMPRODUCT({m_mask},{D})/SUMPRODUCT({m_mask},{C}),"")',
+                 ratio(sum(u.market_rent for u in mk), sum(u.sqft for u in mk)), MONEY2, bold=bold)
+    book.formula(ws, r, col + 1, f'IFERROR(SUMPRODUCT({i_mask},{E})/SUMPRODUCT({i_mask},{C}),"")',
+                 ratio(sum(u.rent for u in ip), sum(u.sqft for u in ip)), MONEY2, bold=bold)
+    book.formula(ws, r, col + 2, f'IFERROR(SUMPRODUCT({l_mask},{D}-{E})/SUMPRODUCT({l_mask},{D}),"")',
+                 ratio(sum(u.market_rent - u.rent for u in lt), sum(u.market_rent for u in lt)), PCT, bold=bold)
 
 
 def _expirations_tab(book: Book, ctx: Ctx) -> None:

@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
         return 0
     for f in a.files:
-        is_t12 = bool(re.search(r"t[\s_-]?12|ttm|operating|statement|p\s?&\s?l|income", f.name.lower()))
+        is_t12 = bool(re.search(r"t[\s_-]?12|ttm|operating|statement|p\s?&\s?l", f.name.lower()))
         if is_t12 and not a.t12:
             a.t12 = f
         elif not is_t12 and not a.rent_roll:
