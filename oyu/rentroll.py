@@ -48,6 +48,11 @@ FIELDS: dict[str, list[str]] = {
     # "Bath Fee" is never read as a bathroom count.
     "beds": ["beds", "bedrooms", "bedroom", "bed", "br", "bd", "# beds", "# bedrooms", "no of bedrooms", "bedroom count"],
     "baths": ["baths", "bathrooms", "bathroom", "bath", "ba", "# baths", "# bathrooms", "no of bathrooms", "bathroom count"],
+    # Trade-out inputs. Exact header matches only: a "Prior Balance" or "Move In Special" column is never read as these.
+    "prior_rent": ["prior rent", "previous rent", "prior lease rent", "previous lease rent", "old rent", "prior rate",
+                   "previous rate", "prior effective rent", "last rent", "expiring rent", "prior market rent paid"],
+    "move_in": ["move in", "move in date", "movein", "move in dt", "moved in", "mi date", "original move in"],
+    "lease_type": ["lease type", "new renewal", "new or renewal", "lease kind", "new lease renewal", "lease status type"],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -60,7 +65,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "prior_rent", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "move_in", "lease_type", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Charge codes for concessions in a multi-line charge rent roll: whole words or phrases in the code. They lower
@@ -112,7 +117,7 @@ PRINTED_LABELS = {
     "rent": ("total rent", "total actual rent", "total in place rent", "total lease rent", "total scheduled rent",
              "total contract rent", "actual rent", "scheduled rent", "contract rent", "in place rent"),
 }
-NUMBER_LABELS = {"sqft": "sq ft", "market_rent": "market rent", "rent": "in-place rent", "concession": "concession"}
+NUMBER_LABELS = {"sqft": "sq ft", "market_rent": "market rent", "rent": "in-place rent", "concession": "concession", "prior_rent": "prior rent"}
 TOTAL_WORDS = ("total", "summary", "average", "grand total", "subtotal")
 
 
@@ -172,6 +177,11 @@ class Unit:
     beds: float | None = None  # bedrooms (0 = studio), from a beds column or the floorplan name; None = not shown
     baths: float | None = None
     beds_ref: str = ""  # cell the bedroom count was read from
+    prior_rent: float | None = None  # rent on the lease before this one, as printed (trade-outs)
+    prior_rent_ref: str = ""
+    move_in: date | None = None
+    lease_kind: str = ""  # "New" or "Renewal" from a lease type column or move-in vs lease start; "" = not shown
+    lease_kind_ref: str = ""
 
     @property
     def subsidized(self) -> bool:
@@ -210,7 +220,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
         for f in FIELD_ORDER:
             if f in found:
                 continue
-            if f in ("concession", "beds", "baths") and not exact:
+            if f in ("concession", "beds", "baths", "prior_rent", "move_in", "lease_type") and not exact:
                 continue
             for name in FIELDS[f]:
                 n = _norm(name)
@@ -219,7 +229,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
                     if i not in used and (h == n if exact else (n in h.split(" ") if " " not in n else n in h))
                 ]
                 if f == "rent" and not exact:
-                    hits = [i for i in hits if not any(w in headers[i] for w in ("market", "concession", "discount"))]
+                    hits = [i for i in hits if not any(w in headers[i].split() for w in ("market", "concession", "discount", "prior", "previous", "old", "last", "expiring"))]
                 if f == "balance":
                     hits = [i for i in hits if not any(w in headers[i] for w in ("deposit", "prepaid", "concession"))]
                 if hits:
@@ -528,7 +538,7 @@ def _subsidy_metrics(units: list[Unit], occ: list[Unit], m: list[Metric], flags:
                       "Confirm the program, its rent limits and when restrictions end.", sub[0].subsidy_ref))
 
 
-FIELD_NAMES = {"lease_start": "lease start", "lease_end": "lease end"}
+FIELD_NAMES = {"lease_start": "lease start", "lease_end": "lease end", "move_in": "move-in"}
 # Concession and other-charge metric names (shared with workbook.py and the Model Link tab).
 CONC = {
     "count": "Units with a concession (occupied)",
@@ -567,6 +577,48 @@ RECENT = {
     "vs_market": "Recent leases vs their market rent (%)",
     "vs_others": "Recent leases vs all other in-place leases (%)",
 }
+
+
+def trade_name(kind: str, what: str) -> str:
+    """Metric names for trade-outs. kind: "New", "Renewal" or "All"; what: count, avg, dollars, pct."""
+    label = {"New": "new leases", "Renewal": "renewals", "All": "recent leases"}[kind]
+    return {
+        "count": f"{label.capitalize()} in the last {RECENT_DAYS} days",
+        "avg": f"Average rent, {label} in the last {RECENT_DAYS} days",
+        "dollars": f"Trade-out, {label} (average $ per lease)",
+        "pct": f"Trade-out, {label} (%)",
+    }[what]
+
+
+def _trade_out_metrics(recent: list["Unit"], cols: dict[str, int], columns: dict[str, str], m: list[Metric], flags: list[Flag]) -> None:
+    """New vs renewal and trade-outs for leases that started in the recent window. Only what the file shows."""
+    has_kind = any(u.lease_kind for u in recent) or "move_in" in cols or "lease_type" in cols
+    if not has_kind and "prior_rent" not in cols:
+        return
+    kinds = ("New", "Renewal") if has_kind else ("All",)
+    for kind in kinds:
+        us = [u for u in recent if kind == "All" or u.lease_kind == kind]
+        m.append(Metric(trade_name(kind, "count"), len(us),
+                        "Recent leases (see above)" + ("" if kind == "All" else f" marked {kind.lower()} by the lease type column or move-in vs lease start")))
+        if not us:
+            continue
+        m.append(Metric(trade_name(kind, "avg"), sum(u.rent for u in us) / len(us), "In-place rent of those leases / their count"))
+        if "prior_rent" in cols:
+            pr = [u for u in us if u.prior_rent and u.prior_rent > 0]
+            if pr:
+                m.append(Metric(trade_name(kind, "dollars"), sum(u.rent - u.prior_rent for u in pr) / len(pr),
+                                f"Average of in-place rent minus '{columns['prior_rent']}' over {len(pr)} leases with a prior rent"))
+                m.append(Metric(trade_name(kind, "pct"), sum(u.rent for u in pr) / sum(u.prior_rent for u in pr) - 1,
+                                f"Their in-place rent / their '{columns['prior_rent']}', minus 1"))
+    if has_kind:
+        unsure = [u for u in recent if not u.lease_kind]
+        if unsure:
+            flags.append(Flag("info", "rent_roll", f"{len(unsure)} recent lease(s) don't say new or renewal (no lease type and no move-in date): "
+                              f"{', '.join(u.unit for u in unsure[:10])}{'...' if len(unsure) > 10 else ''}. They're left out of the new / renewal split.", unsure[0].row_ref))
+        if "move_in" in cols and "lease_type" not in cols:
+            flags.append(Flag("info", "rent_roll", f"New lease vs renewal read from '{columns['move_in']}': a move-in more than {RENEWAL_GAP_DAYS} days before the lease start is a renewal."))
+    if "prior_rent" in cols:
+        flags.append(Flag("info", "rent_roll", f"Trade-outs use '{columns['prior_rent']}' as the rent on the lease before. A unit that sat vacant may print its last rent from months ago; check big swings."))
 
 
 def header_ref_balance(owe: list[Unit]) -> str:
@@ -623,6 +675,7 @@ def _leasing_metrics(units: list[Unit], occ: list[Unit], vac: list[Unit], cols: 
                 # Same units' mix matters: a recent 3-bed vs older 1-beds isn't a trade-out. Compare per floorplan only in the Unit Mix.
                 m.append(Metric(RECENT["vs_others"], avg_recent / (sum(u.rent for u in others) / len(others)) - 1,
                                 f"Average recent rent / average rent of the other {len(others)} occupied units, minus 1 (not mix-adjusted)"))
+        _trade_out_metrics(recent, cols, columns, m, flags)
     if "balance" in cols:
         owe = [u for u in units if (u.balance or 0) > 0]
         credit = [u for u in units if (u.balance or 0) < 0]
@@ -720,6 +773,29 @@ def _read_beds(u: Unit, row: list[Cell], cols: dict[str, int], fp_cell: Cell | N
             u.baths = bb[1]
 
 
+RENEWAL_GAP_DAYS = 31  # a move-in more than this many days before the lease start means the resident renewed
+
+
+def _read_lease_kind(u: Unit, row: list[Cell], cols: dict[str, int], serial_dates: dict[str, list[Cell]], unknown: list[Cell]) -> None:
+    """New lease or renewal: a lease type column wins; otherwise a move-in date well before the lease start is a renewal."""
+    mi_cell = _get(row, cols, "move_in")
+    u.move_in = _lease_date(mi_cell, "move_in", serial_dates) if mi_cell is not None else None
+    lt = _get(row, cols, "lease_type")
+    if lt is not None and not lt.is_empty:
+        words = f" {_norm(lt.text)} "
+        if "renew" in words:
+            u.lease_kind, u.lease_kind_ref = "Renewal", lt.ref
+            return
+        if any(f" {w} " in words for w in ("new", "new lease", "move in", "first", "initial")):
+            u.lease_kind, u.lease_kind_ref = "New", lt.ref
+            return
+        unknown.append(lt)
+    if u.move_in and u.lease_start:
+        gap = (u.lease_start - u.move_in).days
+        u.lease_kind = "Renewal" if gap > RENEWAL_GAP_DAYS else "New"
+        u.lease_kind_ref = mi_cell.ref
+
+
 def _concession_flags(units: list[Unit], cols: dict[str, int], columns: dict[str, str], header_row: list[Cell],
                       signs: set[bool], flags: list[Flag]) -> None:
     if "concession" in cols:
@@ -803,6 +879,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     seen: dict[str, str] = {}
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     conc_signs: set[bool] = set()  # signs seen in the concession column (True = positive)
+    kind_unknown: list[Cell] = []  # lease type values that say neither new nor renewal
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
@@ -932,6 +1009,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         units.append(u)
         u.lease_state = _lease_state(raw_status, status)
         _read_beds(u, row, cols, fp_cell, flags)
+        prior, prior_ref = num("prior_rent")
+        if prior:
+            u.prior_rent, u.prior_rent_ref = prior, prior_ref
+        _read_lease_kind(u, row, cols, serial_dates, kind_unknown)
         if conc:
             u.concession, u.concession_ref = abs(conc), conc_ref
             conc_signs.add(conc > 0)
@@ -1000,6 +1081,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         if other_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
     _concession_flags(units, cols, columns, header_row, conc_signs, flags)
+    if kind_unknown:
+        c = kind_unknown[0]
+        vals = sorted({x.text for x in kind_unknown})
+        flags.append(Flag("info", "rent_roll", f"'{columns['lease_type']}' values that say neither new nor renewal: {', '.join(vals[:8])}. "
+                          "Those leases fall back to the move-in date, or stay unsplit.", c.ref))
     if "status" not in cols:
         flags.append(Flag("warning", "rent_roll", "No status column: occupancy inferred from rent > 0 or a tenant name."))
     if not units:

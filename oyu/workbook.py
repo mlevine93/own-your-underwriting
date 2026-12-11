@@ -253,12 +253,14 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     balance = "balance" in rr.columns
     conc = "concession" in rr.columns or any(u.concession for u in rr.units)
     beds = bool(rr.bed_mix)
+    trade = any(f in rr.columns for f in ("prior_rent", "move_in", "lease_type"))
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
     cols += ["Notice / pre-lease"] if states else []
     cols += ["Balance owed"] if balance else []
     cols += ["Concession (monthly)", "Effective rent", "Concession cell"] if conc else []
     cols += ["Beds", "Baths", "Beds read from"] if beds else []
+    cols += ["Move-in", "New / renewal", "Prior rent", "Trade-out"] if trade else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
@@ -269,7 +271,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
                       ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_start", "Lease start"), ("lease_end", "Lease end"),
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
                       ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
-                      ("beds", "Beds")):
+                      ("beds", "Beds"), ("move_in", "Move-in"), ("kind", "New / renewal"), ("prior", "Prior rent"),
+                      ("trade", "Trade-out")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -287,6 +290,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Balance owed"] = u.balance
         if beds:
             vals["Beds"], vals["Baths"], vals["Beds read from"] = u.beds, u.baths, u.beds_ref or None
+        if trade:
+            vals["Move-in"], vals["New / renewal"], vals["Prior rent"] = u.move_in, u.lease_kind or None, u.prior_rent
         if conc:
             vals["Concession (monthly)"] = u.concession
             vals["Concession cell"] = u.concession_ref or None
@@ -297,14 +302,18 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
         for name, v in vals.items():
-            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else (
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)", "Prior rent") else DATE if name == "Move-in" else (
                 "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
             color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
-            if name == "Status":
-                color = BLACK  # our reading of the status word
+            if name in ("Status", "New / renewal"):
+                color = BLACK  # our reading of the status word / the lease type or move-in date
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
         ltl = (u.market_rent - u.rent) if u.status == "occupied" and u.rent and u.market_rent else ""
         book.formula(ws, r, cols.index("Loss-to-lease") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0,{D}{r}<>0),{D}{r}-{E}{r},"")', ltl, MONEY2)
+        if trade:
+            P = letter["Prior rent"]
+            t = (u.rent - u.prior_rent) if u.status == "occupied" and u.rent and u.prior_rent else ""
+            book.formula(ws, r, cols.index("Trade-out") + 1, f'IF(AND({G}{r}="Occupied",{E}{r}<>0,N({P}{r})>0),{E}{r}-{P}{r},"")', t, MONEY2)
         if conc:
             K = letter["Concession (monthly)"]
             eff = u.effective_rent if u.status == "occupied" and u.rent else ""
@@ -312,7 +321,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -411,6 +420,18 @@ def _leasing_formulas(ctx: Ctx, paid: str) -> dict[str, str]:
             out[RECENT["vs_market"]] = f'IFERROR(SUMPRODUCT({mask}*({D}<>0),{E})/SUMPRODUCT({mask}*({D}<>0),{D})-1,"")'
             if avg in S and (ip := S.get("In-place rent, occupied units (monthly)")):
                 out[RECENT["vs_others"]] = f'IFERROR({S[avg]}/(({ip}-SUMPRODUCT({mask},{E}))/(SUMPRODUCT({paid})-{S[cnt]}))-1,"")'
+        from .rentroll import trade_name
+        K, P = r.get("kind"), r.get("prior")
+        for kind in ("New", "Renewal", "All"):
+            km = mask if kind == "All" else (f'{mask}*({K}="{kind}")' if K else None)
+            if km is None or trade_name(kind, "count") not in S:
+                continue
+            out[trade_name(kind, "count")] = f"SUMPRODUCT({km})"
+            out[trade_name(kind, "avg")] = f'IFERROR(SUMPRODUCT({km},{E})/SUMPRODUCT({km}),"")'
+            if P:
+                pm = f"{km}*({P}>0)"
+                out[trade_name(kind, "dollars")] = f'IFERROR(SUMPRODUCT({pm},{E}-{P})/SUMPRODUCT({pm}),"")'
+                out[trade_name(kind, "pct")] = f'IFERROR(SUMPRODUCT({pm},{E})/SUMPRODUCT({pm},{P})-1,"")'
     if (MT := r.get("mtm")) and (LE := r.get("lease_end")):
         from .rentroll import EXP
         live = f'({G}="Occupied")*({MT}<>"Yes")'
@@ -1282,6 +1303,12 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
     for key, name, fmt in (("leases_expiring_12m", EXP["count"], COUNT), ("rent_expiring_12m", EXP["rent"], MONEY),
                            ("rent_expiring_12m_pct", EXP["pct"], PCT), ("rent_mtm_holdover_pct", EXP["mtm_pct"], PCT)):
         rows.append((key, name, summary(name, fmt)))
+    # Added Dec 2026 (trade-outs). Blank unless the rent roll has a prior rent, move-in or lease type column.
+    from .rentroll import trade_name
+    for kind, k in (("New", "new"), ("Renewal", "renewal"), ("All", "recent")):
+        for what, fmt in (("count", COUNT), ("avg", MONEY), ("dollars", MONEY), ("pct", PCT)):
+            key = {"count": f"{k}_leases_90d", "avg": f"{k}_lease_avg_rent_90d", "dollars": f"trade_out_{k}_dollars", "pct": f"trade_out_{k}_pct"}[what]
+            rows.append((key, trade_name(kind, what), summary(trade_name(kind, what), fmt)))
     return rows
 
 
