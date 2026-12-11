@@ -1135,7 +1135,9 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
             ws.cell(row=r, column=1).border = border
 
     grow = lambda first, r, g: {c: (f"{first}" if i == 0 else f"{years[i - 1]}{r}*(1+N($B${g}))", None) for i, c in enumerate(years)}  # noqa: E731
-    inc = grow(f"{u}$B$17", 14, 6)
+    # Income: the base grows at the income rate; renovation premiums (row RH+7) are added on top each year, not grown.
+    inc = {c: (f"{u}$B$17+{c}{RH + 7}" if i == 0 else f"({years[i - 1]}14-{years[i - 1]}{RH + 7})*(1+N($B$6))+{c}{RH + 7}", None)
+           for i, c in enumerate(years)}
     exp = grow(f"{u}$B$22", 15, 7)
     for c in years:
         inc[c], exp[c] = (inc[c][0], inc0), (exp[c][0], exp0)  # blank growth: every year equals year 1
@@ -1144,7 +1146,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     row(16, "Net operating income", {c: (f"{c}14-{c}15", inc0 - exp0) for c in years}, bold=True, border=NOI_BORDER)
     five = years[:5]
     row(17, "Replacement reserves", {c: (f"N({u}$B$24)", 0.0) for c in five})
-    row(18, "Capital spending", {c: (f"N({chr(ord('B') + i)}11)", 0.0) for i, c in enumerate(five)})
+    row(18, "Capital spending (incl. renovations)", {c: (f"N({chr(ord('B') + i)}11)+{c}{RH + 6}", 0.0) for i, c in enumerate(five)})
     row(19, "Cash flow before debt service", {c: (f"{c}16-{c}17-{c}18", inc0 - exp0) for c in five}, bold=True)
     row(20, "Debt service", {c: (f"N({u}$B$33)", 0.0) for c in five})
     row(21, "Cash flow after debt service", {c: (f"{c}19-{c}20", inc0 - exp0) for c in five}, bold=True)
@@ -1175,6 +1177,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
         book.formula(ws, r, 2, f, "", fmt, bold=True)
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
+    _rehab_block(book, ws, ctx, row, years)
     ws.cell(row=37, column=1, value=(
         "Year 1 is the Quick Underwrite T-12 column, with your tax, insurance and management changes. Each later year grows by the rates above. "
         "Reserves and debt service come from the Quick Underwrite tab and stay flat. Sale price uses year-6 NOI (the buyer's first year). "
@@ -1182,6 +1185,51 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B14"
     _widths(ws, [40, 15, 15, 15, 15, 15, 15, 17])
     _print_setup(ws)
+
+
+RH = 39  # value-add renovation block on the Pro Forma tab, below the returns
+RH_INPUTS = [
+    (RH + 1, "Units renovated per year", "0", "Years 1 to 5 across (B to F). Blank = none"),
+    (RH + 2, "Cost per unit renovated ($)", MONEY, "Blank = none. Counted as capital spending, below NOI"),
+    (RH + 3, "Rent premium per renovated unit ($ per month)", MONEY, "Blank = none. Added to income, not grown"),
+    (RH + 4, "Months of premium in the year a unit is done", "0", "Blank = 0 (premium starts the next year). 12 = the whole year"),
+]
+
+
+def _rehab_block(book: Book, ws, ctx: Ctx, row, years: list[str]) -> None:
+    """Value-add renovations: units per year, cost per unit and rent premium in; cumulative units, renovation cost and
+    added rent per year out, feeding income (row 14) and capital spending (row 18). Blank inputs add nothing. No
+    downtime or vacancy during the renovation is modeled; the note says so."""
+    ws.cell(row=RH, column=1, value="Value-add renovations (yellow cells; blank until you type)").font = _font(NAVY, True)
+    for r, label, fmt, note in RH_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        for col in range(2, 7 if r == RH + 1 else 3):
+            c = ws.cell(row=r, column=col)
+            c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=7 if r == RH + 1 else 4, value=note).font = _font(GREY, italic=True)
+    units = ctx.summary_cell.get("Total units")
+    did = lambda i: f"N({chr(ord('B') + i)}{RH + 1})" if i < 5 else "0"  # noqa: E731  units done in year i+1 (none in year 6)
+    cum, cost, add = {}, {}, {}
+    for i, c in enumerate(years):
+        prev = f"{years[i - 1]}{RH + 5}" if i else "0"
+        cum[c] = (f"{prev}+{did(i)}", 0.0)
+        if i < 5:
+            cost[c] = (f"{did(i)}*N($B${RH + 2})", 0.0)
+        add[c] = (f"N($B${RH + 3})*({prev}*12+{did(i)}*MIN(12,N($B${RH + 4})))", 0.0)
+    for r, label, cells, fmt in ((RH + 5, "Units renovated to date", cum, "#,##0"), (RH + 6, "Renovation cost", cost, MONEY),
+                                 (RH + 7, "Added rent from renovations", add, MONEY)):
+        ws.cell(row=r, column=1, value=label)
+        for col, (f, v) in cells.items():
+            book.formula(ws, r, ord(col) - 64, f, v, fmt)
+    ws.cell(row=RH + 8, column=1, value="Check: renovated units vs the rent roll")
+    if units:
+        book.formula(ws, RH + 8, 2, f'IF(G{RH + 5}>{units},"More units renovated than the rent roll has","OK")', "OK", "General")
+    else:
+        ws.cell(row=RH + 8, column=2, value="No rent roll, so no unit count to check against").font = _font(GREY, italic=True)
+    ws.cell(row=RH + 9, column=1, value=(
+        "Renovation cost is in capital spending (row 18), below NOI. Added rent is in total income (row 14) and is not grown. "
+        "Downtime and vacancy while a unit is being renovated are not modeled; cut the months of premium in the renovation year to allow for them.")
+    ).font = _font(GREY, italic=True)
 
 
 # ---------- summary ----------
