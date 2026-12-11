@@ -151,3 +151,41 @@ def test_more_renovations_than_units_is_called_out():
     wb.save(buf)
     assert EXPECTED["rent_roll"]["total_units"] < 50
     assert recalculated(buf.getvalue())["Pro Forma"]["B47"].value == "More units renovated than the rent roll has"
+
+
+def test_blank_step_shows_no_sensitivity():
+    ws = load_workbook(io.BytesIO(to_workbook(larkspur())), data_only=True)["Pro Forma"]
+    assert ws["A50"].value.startswith("Exit cap sensitivity")
+    for r in range(53, 58):
+        assert all(ws.cell(row=r, column=c).value in (None, "") for c in range(1, 10))
+
+
+@needs_lo
+def test_exit_cap_sensitivity_by_hand():
+    wb = load_workbook(io.BytesIO(to_workbook(larkspur(), cached_values=False)))
+    qu, pf = wb["Quick Underwrite"], wb["Pro Forma"]
+    price, loan, rate = 9_000_000, 5_400_000, 0.065  # interest-only: amortization left blank
+    for r, v in zip((6, 7, 8), (price, loan, rate)):
+        qu.cell(row=r, column=2, value=v)
+    g_inc, exit_cap, sell, step = 0.03, 0.06, 0.015, 0.0025
+    for r, v in zip((6, 8, 9), (g_inc, exit_cap, sell)):
+        pf.cell(row=r, column=2, value=v)
+    pf.cell(row=51, column=2, value=step)
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = recalculated(buf.getvalue())["Pro Forma"]
+
+    t = EXPECTED["t12"]
+    noi = [t["total_income"] * (1 + g_inc) ** n - t["total_expenses"] for n in range(6)]  # expenses flat
+    cf = [n - loan * rate for n in noi[:5]]
+    for i, k in enumerate((-2, -1, 0, 1, 2)):
+        r = 53 + i
+        cap = exit_cap + k * step
+        sale = noi[5] / cap
+        lev = [-(price - loan)] + cf[:4] + [cf[4] + sale * (1 - sell) - loan]
+        assert out[f"A{r}"].value == pytest.approx(cap)
+        assert [out.cell(row=r, column=c).value for c in range(2, 8)] == pytest.approx(lev, abs=0.01)
+        assert out[f"H{r}"].value == pytest.approx(irr(lev), abs=1e-6)
+        assert out[f"I{r}"].value == pytest.approx(sum(lev[1:]) / -lev[0])
+    assert out["H55"].value == pytest.approx(out["B33"].value)  # middle row = the headline levered IRR
+    assert out["H53"].value > out["H55"].value > out["H57"].value  # lower exit cap, higher IRR
