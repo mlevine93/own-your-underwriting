@@ -200,6 +200,7 @@ class Ctx:
         self.os_total_col = ""  # sum of the statement's months (same as os_t12_col on a full T-12)
         self.os_vals: dict[str, tuple[float, float]] = {}  # same keys as os_row -> (T-12, T-3 annualized)
         self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
+        self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -251,11 +252,13 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     states = any(u.lease_state for u in rr.units) or any(m.name == "Leased %" for _, m in ctx.report.metrics)
     balance = "balance" in rr.columns
     conc = "concession" in rr.columns or any(u.concession for u in rr.units)
+    beds = bool(rr.bed_mix)
     cols = ["Unit", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Loss-to-lease", "Status", "Status in file",
             "Lease start", "Lease end", "Month-to-month", "Source row"]
     cols += ["Notice / pre-lease"] if states else []
     cols += ["Balance owed"] if balance else []
     cols += ["Concession (monthly)", "Effective rent", "Concession cell"] if conc else []
+    cols += ["Beds", "Baths", "Beds read from"] if beds else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
     _header_row(ws, 1, cols)
@@ -265,7 +268,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     for key, name in (("unit", "Unit"), ("floorplan", "Floorplan"), ("sqft", "Sq ft"), ("market", "Market rent"), ("rent", "In-place rent"),
                       ("ltl", "Loss-to-lease"), ("status", "Status"), ("lease_start", "Lease start"), ("lease_end", "Lease end"),
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
-                      ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges")):
+                      ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
+                      ("beds", "Beds")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -281,6 +285,8 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Notice / pre-lease"] = u.lease_state or None
         if balance:
             vals["Balance owed"] = u.balance
+        if beds:
+            vals["Beds"], vals["Baths"], vals["Beds read from"] = u.beds, u.baths, u.beds_ref or None
         if conc:
             vals["Concession (monthly)"] = u.concession
             vals["Concession cell"] = u.concession_ref or None
@@ -291,8 +297,9 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
         for name, v in vals.items():
-            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else ("#,##0" if name == "Sq ft" else None)
-            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell") else BLUE
+            fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)") else (
+                "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
             if name == "Status":
                 color = BLACK  # our reading of the status word
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
@@ -305,7 +312,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
     _print_setup(ws)
 
 
@@ -352,6 +359,10 @@ def _rr_formulas(ctx: Ctx) -> dict[str, str]:
             out[CONC["pct"]] = f'IFERROR({c}/{ip},"")'
         if (eff := S.get(CONC["effective"])):
             out[CONC["avg_effective"]] = f'IFERROR({eff}/SUMPRODUCT({paid}),"")'
+    if (Bd := r.get("beds")):
+        out["Total bedrooms"] = f"SUM({Bd})"
+        if (m := S.get("Market rent, all units (monthly)")):
+            out["Average market rent per bedroom"] = f'IFERROR({m}/SUMPRODUCT(({D}<>"")*(({Bd}<1)+({Bd}>=1)*{Bd})),"")'
     if (OC := r.get("other")):
         out[CONC["other"]] = f'SUMIF({G},"Occupied",{OC})'
         if (o := S.get(CONC["other"])):
@@ -459,8 +470,41 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     _per_sf_cells(book, ws, r, x, ctx, "1", rr.units, bold=True)
     for col in range(1, len(cols) + 1):
         ws.cell(row=r, column=col).border = NOI_BORDER
+    if rr.bed_mix:
+        _bed_mix_table(book, ws, ctx, r + 3)
     ws.freeze_panes = "B6"
     _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []) + [13, 15, 14])
+
+
+BED_MASKS = {"Studio": '({B}<>"")*({B}=0)', "1 bed": "({B}=1)", "2 bed": "({B}=2)", "3 bed": "({B}=3)", "4+ bed": "({B}>=4)",
+             "Not shown": '({U}<>"")*({B}="")'}
+
+
+def _bed_mix_table(book: Book, ws, ctx: Ctx, top: int) -> None:
+    """Units by bedroom count, from the Beds column on the rent roll tab (read from a beds column or the floorplan names)."""
+    rr = ctx.report.rent_roll
+    ws.cell(row=top, column=1, value="By bedrooms").font = _font(NAVY, True, 12)
+    cols = ["Bedrooms", "Units", "% of units", "Occupied", "Occupancy", "Avg sq ft", "Avg market rent", "Avg in-place rent (occupied)"]
+    _header_row(ws, top + 1, cols, {1})
+    U, Bd, C, D, E, G = ctx.rr["unit"], ctx.rr["beds"], ctx.rr["sqft"], ctx.rr["market"], ctx.rr["rent"], ctx.rr["status"]
+    occ = f'({G}="Occupied")'
+    r = top + 2
+    for row in rr.bed_mix:
+        mask = BED_MASKS[row["Bedrooms"]].format(B=Bd, U=U)
+        book.value(ws, r, 1, row["Bedrooms"], color=BLACK)
+        book.formula(ws, r, 2, f"SUMPRODUCT({mask})", row["Units"], COUNT)
+        book.formula(ws, r, 3, f'IFERROR(B{r}/COUNTA({U}),"")', row["% of units"], PCT)
+        book.formula(ws, r, 4, f"SUMPRODUCT({mask}*{occ})", row["Occupied"], COUNT)
+        book.formula(ws, r, 5, f'IFERROR(D{r}/B{r},"")', row["Occupancy"], PCT)
+        blank = lambda v: "" if v is None else v  # noqa: E731
+        book.formula(ws, r, 6, f'IFERROR(SUMPRODUCT({mask}*({C}>0),{C})/SUMPRODUCT({mask}*({C}>0)),"")', blank(row["Avg sq ft"]), COUNT)
+        book.formula(ws, r, 7, f'IFERROR(SUMPRODUCT({mask}*({D}<>""),{D})/SUMPRODUCT({mask}*({D}<>"")),"")', blank(row["Avg market rent"]), MONEY)
+        ip = f"{mask}*{occ}*({E}<>0)"
+        book.formula(ws, r, 8, f'IFERROR(SUMPRODUCT({ip},{E})/SUMPRODUCT({ip}),"")', blank(row["Avg in-place rent (occupied)"]), MONEY)
+        ctx.bed_cells[row["Bedrooms"]] = (r, row)
+        r += 1
+    ws.cell(row=r, column=1, value="Bedrooms come from a beds column or the floorplan names (1x1, 2 BR / 2 BA, Studio). "
+            "'Not shown' = the file doesn't say; see Flags.").font = _font(GREY, italic=True, size=9)
     _print_setup(ws, landscape=True)
 
 
@@ -1177,6 +1221,22 @@ def _link_rows(ctx: Ctx) -> list[tuple[str, str, Callable[[], tuple[str | None, 
         ("other_charges_per_unit", CONC["other_per_unit"], MONEY),
     ):
         rows.append((key, name, summary(name, fmt)))
+
+    # Added Dec 2026 (bedroom mix). Blank when no unit shows a bedroom count, or the deal has none of that size.
+    def bed(label: str, col: int, field: str, fmt: str):
+        def get():
+            if label not in ctx.bed_cells:
+                return None, None, fmt
+            r, row = ctx.bed_cells[label]
+            return f"'Unit Mix'!${get_column_letter(col)}${r}", row[field], fmt
+        return get
+
+    rows += [("total_bedrooms", "Total bedrooms (studio = 0)", summary("Total bedrooms", COUNT)),
+             ("market_rent_per_bedroom", "Average market rent per bedroom", summary("Average market rent per bedroom", MONEY))]
+    for label, key in (("Studio", "studio"), ("1 bed", "1bed"), ("2 bed", "2bed"), ("3 bed", "3bed"), ("4+ bed", "4bed_plus")):
+        rows += [(f"units_{key}", f"Units, {label}", bed(label, 2, "Units", COUNT)),
+                 (f"avg_market_rent_{key}", f"Average market rent, {label}", bed(label, 7, "Avg market rent", MONEY)),
+                 (f"avg_in_place_rent_{key}", f"Average in-place rent (occupied), {label}", bed(label, 8, "Avg in-place rent (occupied)", MONEY))]
     return rows
 
 

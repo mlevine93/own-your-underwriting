@@ -489,6 +489,12 @@ def main() -> None:
     # Monthly concessions (shown as a positive discount) and charges that aren't rent, from the same made-up units.
     rent_rolls["entrata-rent-roll.csv"]["concessions_monthly"] = -sum(entrata_concession(u) for u in occ)
     rent_rolls["entrata-rent-roll.csv"]["concession_units"] = sum(entrata_concession(u) != 0 for u in occ)
+    # The AppFolio-shaped file prints bed x bath ("2x1") instead of a plan name: units by bedroom count.
+    beds: dict[str, int] = {}
+    for u in units:
+        beds[f"{u['bedbath'].split('x')[0]} bed"] = beds.get(f"{u['bedbath'].split('x')[0]} bed", 0) + 1
+    rent_rolls["appfolio-rent-roll.xlsx"]["units_by_bedrooms"] = beds
+    rent_rolls["appfolio-rent-roll.xlsx"]["total_bedrooms"] = sum(int(u["bedbath"].split("x")[0]) for u in units)
     rent_rolls["yardi-rent-roll.xlsx"]["other_charges_occupied"] = sum(v for u in occ for k, v in u["charges"].items() if k != "rent")
     expected = {
         "as_of": AS_OF.isoformat(),
