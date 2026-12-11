@@ -331,6 +331,15 @@ Your files are processed in memory and never stored.</p>
         headers = {"Content-Disposition": 'attachment; filename="underwriting.xlsx"', **run_headers(store.team(team["id"]), ticket)}
         return Response(content=to_workbook(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=headers)
 
+    @app.post("/api/fill")
+    async def fill_upload(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
+                          as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                          overrides: str | None = Form(None), run_ticket: str | None = Form(None),
+                          template: UploadFile | None = File(None), fill_map: UploadFile | None = File(None)):
+        user, team = need(request)
+        report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket)
+        return await core.fill_response(report, template, fill_map, run_headers(store.team(team["id"]), ticket))
+
     @app.post("/api/mapping")
     async def mapping_file(request: Request, mapping: UploadFile | None = File(None), overrides: str | None = Form(None)):
         _, team = need(request)

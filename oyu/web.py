@@ -117,6 +117,13 @@ and a Sources tab that traces every number to its cell.</p>
 <table id="lines"></table>
 </div>
 <div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button></div>
+<h2>Fill your own model</h2>
+<p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. See <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/TEMPLATES.md">how to write the map</a>.</p>
+<div style="display:grid;gap:10px">
+<label>Your template <small>.xlsx or .xlsm</small><input type="file" id="tpl" accept=".xlsx,.xlsm"></label>
+<label>Cell map <small>.csv with sheet,cell,key. Not needed if your template names its input cells oyu_&lt;key&gt;</small><input type="file" id="tplmap" accept=".csv"></label>
+</div>
+<div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
 <footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
 <script>
@@ -124,10 +131,10 @@ const f = document.getElementById('f'), out = document.getElementById('out'), st
 let overrides = {}, lastData = null, runTicket = '';
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
-function form() { const d = new FormData(f); d.append('overrides', JSON.stringify(overrides)); if (runTicket) d.append('run_ticket', runTicket); return d; }
-async function call(url) {
+function form(extra) { const d = new FormData(f); if (extra) extra(d); d.append('overrides', JSON.stringify(overrides)); if (runTicket) d.append('run_ticket', runTicket); return d; }
+async function call(url, extra) {
   statusEl.textContent = 'Working...';
-  const r = await fetch(url, {method: 'POST', body: form()});
+  const r = await fetch(url, {method: 'POST', body: form(extra)});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
   const t = r.headers.get('X-OYU-Run'); if (t) runTicket = t;
   const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
@@ -166,9 +173,9 @@ function drawLines() {
     tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, el('td', l.reason), el('td', l.row_ref)); t.append(tr);
   });
 }
-async function download(url, name) {
-  const r = await call(url); const b = await r.blob(); const a = document.createElement('a');
-  a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href);
+async function download(url, name, extra) {
+  const r = await call(url, extra); const b = await r.blob(); const a = document.createElement('a');
+  a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href); return r;
 }
 f.addEventListener('submit', async e => {
   if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; await download('/process', 'underwriting.xlsx'); return; }
@@ -177,6 +184,14 @@ f.addEventListener('submit', async e => {
 document.getElementById('show-all').onchange = drawLines;
 document.getElementById('recheck').onclick = async () => render(await (await call('/api/review')).json());
 document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
+document.getElementById('fill').onclick = async () => {
+  const t = document.getElementById('tpl').files[0], m = document.getElementById('tplmap').files[0], fs = document.getElementById('fill-status');
+  if (!t) { fs.textContent = 'Pick your template first.'; return; }
+  const name = t.name.replace(/(\.xls[xm])$/i, ' (filled)$1');
+  const r = await download('/api/fill', name, d => { d.append('template', t); if (m) d.append('fill_map', m); });
+  const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
+  fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
+};
 document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
 </script>
 </body></html>"""
@@ -258,6 +273,44 @@ async def process_upload(
         content=to_workbook(report),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": 'attachment; filename="underwriting.xlsx"'},
+    )
+
+
+@app.post("/api/fill")
+async def fill_upload(
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+    template: UploadFile | None = File(None),
+    fill_map: UploadFile | None = File(None),
+):
+    """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    return await fill_response(report, template, fill_map)
+
+
+async def fill_response(report: Report, template: UploadFile | None, fill_map: UploadFile | None, headers: dict | None = None) -> Response:
+    """Shared by the self-hosted and hosted apps."""
+    from .fill import fill_template, link_values, load_fill_map
+
+    tpl = await _read(template)
+    if not tpl:
+        raise HTTPException(422, "Pick your template (.xlsx or .xlsm).")
+    if not tpl[1].lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(422, "The template has to be .xlsx or .xlsm (save an old .xls as .xlsx first).")
+    fm = await _read(fill_map)
+    try:
+        res = fill_template(tpl[0], link_values(report), load_fill_map(fm[0], fm[1]) if fm else None)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    macro = tpl[1].lower().endswith(".xlsm")
+    info = {"written": len(res.written), "skipped": [f"{s}!{c} ({k}): {why}" for s, c, k, why in res.skipped]}
+    return Response(
+        content=res.data,
+        media_type="application/vnd.ms-excel.sheet.macroEnabled.12" if macro else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="filled-model.{"xlsm" if macro else "xlsx"}"', "X-OYU-Fill": json.dumps(info), **(headers or {})},
     )
 
 

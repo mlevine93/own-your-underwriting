@@ -31,6 +31,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `scripts/make_subsidy_samples.py` builds `tests/fixtures/subsidy/`: the Alder Commons rent roll with Section 8 / LIHTC / HAP units, written as a subsidy column, status words, and HAP charge rows, plus `expected.json`; tested in `tests/test_subsidy.py`
 - `scripts/make_pdf_samples.py` builds `tests/fixtures/pdf/` (needs reportlab, in `.[dev]`): Larkspur Flats and Juniper Court printed as PDF reports, plus an image-only "scan"; answers are the existing expected.json files; tested in `tests/test_pdf.py`
 - `scripts/coverage.py` scores the parser on those files (percent of T-12 lines mapped clean, rent roll numbers right)
+- `oyu/fill.py` fill the user's own template (`--fill`, web `/api/fill`): zip-level edit of mapped cells only, keys from the Model Link tab; tested in `tests/test_fill.py`
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
 

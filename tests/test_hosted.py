@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import logging
 import time
@@ -435,3 +436,21 @@ def test_login_emails_are_capped_per_address(app, monkeypatch):
     clock[0] += 3600
     c.post("/login", data={"email": "a@example.com"})
     assert len([m for m in app.state.mailer.sent if m["to"] == "a@example.com"]) == hosted.LOGIN_EMAILS_PER_HOUR + 1
+
+
+def test_fill_my_template_counts_as_the_same_deal_and_stores_nothing(app):
+    from openpyxl import Workbook, load_workbook
+
+    wb = Workbook()
+    wb.active.title = "Inputs"
+    buf = io.BytesIO()
+    wb.save(buf)
+    c = signup(app)
+    r = run(c, RR, T12_CSV)
+    tpl = ("my-model.xlsx", buf.getvalue())
+    fmap = ("map.csv", b"sheet,cell,key\nInputs,B2,t12_noi\n")
+    d = run(c, RR, T12_CSV, ("template", tpl), ("fill_map", fmap), ticket=r.headers["X-OYU-Run"], path="/api/fill")
+    assert d.status_code == 200
+    assert load_workbook(io.BytesIO(d.content))["Inputs"]["B2"].value == pytest.approx(EXPECTED["t12"]["noi"], abs=0.01)
+    assert d.headers["X-OYU-Usage"] == "1 of 3 free deals used this month"
+    assert "my-model" not in db_dump(app)

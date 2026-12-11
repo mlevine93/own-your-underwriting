@@ -1154,6 +1154,7 @@ def build(report: Report) -> Book:
     order = ["Summary", UW_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
+    book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
     return book
 
 

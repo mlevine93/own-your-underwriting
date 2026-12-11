@@ -18,6 +18,9 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - A T-12 line whose last 3 months are far from its 12-month pace (an insurance bill paid once, a one-off repair) gets a warning, since T-3 annualized multiplies it by 4.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### Fill your own template (Dec 11, 2026)
+- `oyu ... --fill my-model.xlsx --fill-map map.csv`, or "Fill your own model" on the web page: our numbers go into a copy of your own underwriting template, in the cells your map names (or cells you've named `oyu_<key>`). Only those cells change; charts, macros, validation and every other part of the file are copied unchanged. Formula cells are skipped unless you say otherwise; blank keys stay blank. See docs/TEMPLATES.md.
+
 ### Expert panel audit fixes (Dec 11, 2026)
 - Lines printed under the T-12's NOI row (capex, loan payments, owner items) stay below NOI even with no section header. "Net Cash Flow" is read as a subtotal. Before, with no printed NOI to tie to, they could land in operating expenses with no error.
 - Actual vs budget T-12s ("Jan 2026 Actual | Jan 2026 Budget | Var"): the actual columns are read, budget and variance columns left out, with a note. A statement with fewer than 12 months gets a plain message saying why it isn't read.
