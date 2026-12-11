@@ -479,7 +479,7 @@ def test_reconciliation_matches_sample():
     report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), t12=load("larkspur-flats-t12.xlsx"), as_of=AS_OF)
     e = EXPECTED["reconciliation"]
     by = {c.name.split(":")[0]: c for c in report.checks}
-    assert len(report.checks) == 4
+    assert len(report.checks) == 5
     gpr = [c for c in report.checks if c.name.startswith("Gross potential rent")]
     assert gpr[0].difference == pytest.approx(e["gpr_annual_diff"], abs=1e-9)
     assert gpr[1].difference == pytest.approx(e["gpr_last_month_diff"], abs=1e-9)
@@ -487,7 +487,15 @@ def test_reconciliation_matches_sample():
     assert by["Vacancy"].t12 == pytest.approx(e["vacancy_t12_pct"], abs=1e-9)
     assert by["Non-revenue units"].rent_roll == pytest.approx(e["non_revenue_rent_roll_pct"], abs=1e-9)
     assert by["Non-revenue units"].t12 == pytest.approx(e["non_revenue_t12_pct"], abs=1e-9)
-    assert all(c.result == "ok" for c in report.checks)
+    net = by["Net rental income"]
+    assert net.rent_roll == pytest.approx(e["net_rent_rent_roll"], abs=0.01)
+    assert net.t12 == pytest.approx(e["net_rent_t12_last_month"], abs=0.01)
+    assert net.difference == pytest.approx(e["net_rent_diff"], abs=1e-9)
+    # The sample's last T-12 month runs 5.6% above the rent roll (more than 5%): a CHECK. GPR last month is
+    # exactly 5.0% off: passes, but it's past 80% of the 5% tolerance, so it's CLOSE.
+    assert net.result == "check"
+    assert gpr[1].result == "close"
+    assert all(c.result == "ok" for c in report.checks if c not in (net, gpr[1]))
     wb = load_workbook(io.BytesIO(to_workbook(report)))
     assert "Reconciliation" in wb.sheetnames
 

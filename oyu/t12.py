@@ -386,7 +386,11 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     noi_t3 = income_t3 - expense_t3
     item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
     m = result.metrics
-    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines; {item_span}"))
+    nri = [i for i in items if i.category == "gpr" or i.category in DEDUCTIONS]
+    if any(i.category == "gpr" for i in items):
+        m.append(Metric("Net rental income (T-12)", sum(i.total for i in nri), "Gross potential rent less loss-to-lease, vacancy, concessions, bad debt and non-revenue units"))
+        m.append(Metric("Net rental income (T-3 annualized)", t3(nri), "Same lines, last 3 months x 4"))
+    m.append(Metric("Total income (T-12)", income_t12, f"Sum of income-category lines (effective gross income); {item_span}"))
     m.append(Metric("Total operating expenses (T-12)", expense_t12, "Sum of expense-category lines (excludes below-NOI items)"))
     m.append(Metric("NOI (T-12)", noi_t12, "Total income - total operating expenses"))
     m.append(Metric("Expense ratio (T-12)", expense_t12 / income_t12 if income_t12 else None, "Operating expenses / total income"))

@@ -33,8 +33,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 
 from . import __version__
-from .coa import CATEGORIES, CATEGORY_NAMES
-from .reconcile import GPR_TOLERANCE, NON_REVENUE_TOLERANCE_PTS, VACANCY_TOLERANCE_PTS
+from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS
+from .reconcile import CLOSE_SHARE, GPR_TOLERANCE, NET_RENT_TOLERANCE, NON_REVENUE_TOLERANCE_PTS, VACANCY_TOLERANCE_PTS
 
 if TYPE_CHECKING:
     from .pipeline import Report
@@ -555,6 +555,8 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     units_ref = ctx.summary_cell.get("Total units")
     cols = ["Category", "Lines"] + t.month_labels + ["T-12", "T-3 annualized"] + (["Per unit (T-12)"] if units_ref else []) + ["% of total income"]
     ncols = len(cols)
+    cols += ["% of GPR (T-12)", "% of GPR (T-3)"]  # income lines only: losses and other income measured against GPR
+    GP, GP3 = ncols + 1, ncols + 2
     _title_block(book, ws, ctx, "Operating statement (T-12, mapped to standard categories)", ncols)
     _header_row(ws, 5, cols, {1})
     month_cols = [get_column_letter(3 + i) for i in range(12)]
@@ -572,9 +574,11 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     zero = [0.0] * 12
     row_values: dict[int, tuple[float, float]] = {}  # row -> (T-12, T-3 annualized)
     income_t12 = sum(sum(month_sum.get(k, zero)) for k, _, g in CATEGORIES if g == "income")
+    gpr = month_sum.get("gpr", zero)
+    gpr_t12, gpr_t3 = sum(gpr), sum(gpr[-3:]) * 4
 
     def line(r: int, label: str, months: list[float], fmls: list[str] | None, lines: tuple[str, int] | None, bold: bool = False, border: Border | None = None,
-             pct_of: tuple[str, float] | None = None) -> None:
+             pct_of: tuple[str, float] | None = None, of_gpr: bool = False) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
         if lines:
             book.formula(ws, r, 2, lines[0], lines[1], COUNT)
@@ -589,8 +593,11 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         if pct_of:
             ref, base = pct_of
             book.formula(ws, r, ncols, f'IFERROR({T12C}{r}/{ref},"")', total / base if base else "", PCT, bold=bold)
+        if of_gpr:
+            book.formula(ws, r, GP, f'IFERROR({T12C}{r}/${T12C}$__GPR__,"")', total / gpr_t12 if gpr_t12 else "", PCT, bold=bold)
+            book.formula(ws, r, GP3, f'IFERROR({T3C}{r}/${T3C}$__GPR__,"")', sum(months[-3:]) * 4 / gpr_t3 if gpr_t3 else "", PCT, bold=bold)
         if border:
-            for c in range(1, ncols + 1):
+            for c in range(1, GP3 + 1):
                 ws.cell(row=r, column=c).border = border
 
     inc_keys, exp_keys = _os_rows(t)
@@ -603,18 +610,30 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         for col in range(2, ncols + 1):
             ws.cell(row=r, column=col).fill = SECTION_FILL
         r += 1
-        first = r
+        cat_rows: list[int] = []
+        income = total_key == "income"
+        nri_keys = [k for k in keys if k == "gpr" or k in DEDUCTIONS]
         for k in keys:
             ctx.os_row[k] = r
             a = f"$A{r}"
             fmls = [f"SUMIF({cat_rng},{a},{q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last})" for i in range(12)]
             line(r, CATEGORY_NAMES[k], month_sum.get(k, zero), fmls, (f"COUNTIF({cat_rng},{a})", len(by_cat.get(k, []))),
-                 pct_of=(f"${T12C}$__INC__", income_t12))
+                 pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=income)
+            cat_rows.append(r)
             r += 1
+            if income and nri_keys and k == nri_keys[-1] and "gpr" in nri_keys:
+                # Net rental income: rent actually earned after losses, before other income.
+                nri_rows = [ctx.os_row[x] for x in nri_keys]
+                ctx.os_row["net_rental_income"] = r
+                line(r, "Net rental income", [sum(month_sum.get(x, zero)[i] for x in nri_keys) for i in range(12)],
+                     [f"SUM({','.join(f'{col}{n}' for n in nri_rows)})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
+                     pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=True)
+                ws.cell(row=r, column=1).font = _font(bold=True, italic=True)
+                r += 1
         tot = [sum(month_sum.get(k, zero)[i] for k in keys) for i in range(12)]
         ctx.os_row[total_key] = r
-        line(r, total_label, tot, [f"SUM({col}{first}:{col}{r - 1})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
-             pct_of=(f"${T12C}$__INC__", income_t12))
+        line(r, total_label, tot, [f"SUM({','.join(f'{col}{n}' for n in cat_rows)})" for col in month_cols], None, bold=True, border=TOTAL_BORDER,
+             pct_of=(f"${T12C}$__INC__", income_t12), of_gpr=income)
         r += 2
         return r
 
@@ -647,11 +666,14 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
 
     ctx.os_vals = {k: row_values[row] for k, row in ctx.os_row.items()}
 
-    # Fix up the "% of total income" references now that the income row is known.
-    for row in ws.iter_rows(min_row=6, max_row=r, min_col=ncols, max_col=ncols):
+    # Fix up the "% of total income" and "% of GPR" references now that those rows are known.
+    gpr_row = ctx.os_row.get("gpr")
+    for row in ws.iter_rows(min_row=6, max_row=r, min_col=ncols, max_col=GP3):
         for cell in row:
             if isinstance(cell.value, str) and "__INC__" in cell.value:
                 cell.value = cell.value.replace("__INC__", str(ir))
+            if isinstance(cell.value, str) and "__GPR__" in cell.value:
+                cell.value = cell.value.replace("__GPR__", str(gpr_row)) if gpr_row else None
 
     # Tie-out to the file's own printed totals
     r += 1
@@ -686,7 +708,7 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     ws.conditional_formatting.add(f"I{r - 3}:I{r - 1}", CellIsRule(operator="equal", formula=['"DOES NOT TIE"'], fill=SEV_FILL["error"], font=Font(color="B91C1C", bold=True)))
     ws.cell(row=r + 1, column=1, value="T-3 annualized = last 3 months x 4. Months run oldest to newest. Category totals are SUMIFs over the 'T-12 (mapped)' tab: re-categorize a line there and this statement updates.").font = _font(GREY, italic=True)
     ws.freeze_panes = "C6"
-    _widths(ws, [40, 7] + [11] * 12 + [13, 14] + ([13] if PUC else []) + [11])
+    _widths(ws, [40, 7] + [11] * 12 + [13, 14] + ([13] if PUC else []) + [11, 11, 11])
     _print_setup(ws)
 
 
@@ -706,6 +728,9 @@ def _t12_formulas(ctx: Ctx) -> dict[str, str]:
         "NOI (T-3 annualized)": f"{o}${T3}${nr}",
         "Below-NOI items (T-12)": f"{o}${T}${ctx.os_row['below_line']}",
     }
+    if "net_rental_income" in ctx.os_row:
+        out["Net rental income (T-12)"] = f"{o}${T}${ctx.os_row['net_rental_income']}"
+        out["Net rental income (T-3 annualized)"] = f"{o}${T3}${ctx.os_row['net_rental_income']}"
     if "Total income (T-12)" in S and "Total operating expenses (T-12)" in S:
         out["Expense ratio (T-12)"] = f'IF({S["Total income (T-12)"]}=0,"",{S["Total operating expenses (T-12)"]}/{S["Total income (T-12)"]})'
     if (u := S.get("Total units")):
@@ -750,12 +775,15 @@ def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
             rr_f = f'IFERROR(SUMIF({G},"Non-revenue",{D})/SUM({D}),"")'
             t_f, tol = f'IF({gpr_last}=0,"",-{o}${last_m}${ctx.os_row["non_revenue_units"]}/{gpr_last})', NON_REVENUE_TOLERANCE_PTS
             diff_f = f'IF(OR(B{r}="",C{r}=""),"",C{r}-B{r})'
+        elif c.name.startswith("Net rental income: ") and "net_rental_income" in ctx.os_row and last_m:
+            rr_f, t_f, tol = S.get("In-place rent, occupied units (monthly)"), f"{o}${last_m}${ctx.os_row['net_rental_income']}", NET_RENT_TOLERANCE
+            diff_f = f'IFERROR((C{r}-B{r})/B{r},"")'
         if rr_f and t_f and c.result != "n/a":
             book.formula(ws, r, 2, rr_f, c.rent_roll, fmt)
             book.formula(ws, r, 3, t_f, c.t12 if c.t12 is not None else "", fmt)
             book.formula(ws, r, 4, diff_f, c.difference if c.difference is not None else "", PCT_DIFF)
             book.value(ws, r, 5, tol, PCT)
-            book.formula(ws, r, 6, f'IF(D{r}="","CHECK",IF(ROUND(ABS(D{r}),6)<=E{r},"OK","CHECK"))', c.result.upper())
+            book.formula(ws, r, 6, f'IF(D{r}="","CHECK",IF(ROUND(ABS(D{r}),6)>E{r},"CHECK",IF(ROUND(ABS(D{r}),6)>{CLOSE_SHARE}*E{r},"CLOSE","OK")))', c.result.upper())
             ctx.recon_diff.append(f"'Reconciliation'!$D${r}")
         else:
             book.value(ws, r, 2, c.rent_roll, fmt)
@@ -768,7 +796,8 @@ def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=1).alignment = Alignment(wrap_text=True, vertical="top")
     end = 5 + len(rep.checks)
     ws.conditional_formatting.add(f"A6:F{end}", FormulaRule(formula=['$F6="CHECK"'], fill=SEV_FILL["warning"]))
-    ws.cell(row=end + 2, column=1, value="Percent checks are in points of gross potential rent. A CHECK is a gap for a human to look at, not an error: rents move and units turn during a year.").font = _font(GREY, italic=True)
+    ws.conditional_formatting.add(f"F6:F{end}", FormulaRule(formula=['$F6="CLOSE"'], fill=SEV_FILL["info"]))
+    ws.cell(row=end + 2, column=1, value=f"Percent checks are in points of gross potential rent. A CHECK is a gap for a human to look at, not an error: rents move and units turn during a year. CLOSE = passes but uses more than {CLOSE_SHARE:.0%} of its tolerance. Tolerances are our defaults, set in oyu/reconcile.py.").font = _font(GREY, italic=True)
     ws.freeze_panes = "B6"
     _widths(ws, [52, 13, 13, 11, 11, 9, 80])
     _print_setup(ws)
