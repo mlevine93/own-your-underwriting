@@ -189,3 +189,59 @@ def test_exit_cap_sensitivity_by_hand():
         assert out[f"I{r}"].value == pytest.approx(sum(lev[1:]) / -lev[0])
     assert out["H55"].value == pytest.approx(out["B33"].value)  # middle row = the headline levered IRR
     assert out["H53"].value > out["H55"].value > out["H57"].value  # lower exit cap, higher IRR
+
+
+def _deal(pf_extra: dict[int, float]):
+    wb = load_workbook(io.BytesIO(to_workbook(larkspur(), cached_values=False)))
+    qu, pf = wb["Quick Underwrite"], wb["Pro Forma"]
+    for r, v in zip((6, 7, 8, 9, 13), (10_000_000, 6_500_000, 0.06, 30, 300)):
+        qu.cell(row=r, column=2, value=v)
+    for r, v in {6: 0.03, 7: 0.025, 8: 0.055, 9: 0.02, **pf_extra}.items():
+        pf.cell(row=r, column=2, value=v)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return recalculated(buf.getvalue())["Pro Forma"]
+
+
+def test_blank_downside_shows_no_returns():
+    ws = load_workbook(io.BytesIO(to_workbook(larkspur())), data_only=True)["Pro Forma"]
+    assert ws["A60"].value.startswith("Downside case")
+    for r in (76, 77, 78):
+        assert ws.cell(row=r, column=2).value in (None, "")
+
+
+@needs_lo
+def test_blank_shocks_equal_the_base_case():
+    out = _deal({})
+    assert [out.cell(row=70, column=c).value for c in range(3, 9)] == pytest.approx([out.cell(row=16, column=c).value for c in range(3, 9)])
+    assert out["B76"].value == pytest.approx(out["B33"].value)
+    assert out["C76"].value == pytest.approx(out["B33"].value)
+    assert out["B77"].value == pytest.approx(out["B34"].value)
+
+
+@needs_lo
+def test_downside_by_hand():
+    loss, dg, de, dcap = 0.05, -0.01, 0.01, 0.005
+    out = _deal({61: loss, 62: dg, 63: de, 64: dcap})
+    t = EXPECTED["t12"]
+    units = EXPECTED["rent_roll"]["total_units"]
+    price, loan, rate, amort, reserve = 10_000_000, 6_500_000, 0.06, 30, 300
+    inc = [t["total_income"] * (1 + 0.03 + dg) ** n * (1 - loss) for n in range(6)]
+    exp = [t["total_expenses"] * (1 + 0.025 + de) ** n for n in range(6)]
+    noi = [a - b for a, b in zip(inc, exp)]
+    i = rate / 12
+    pmt = loan * i / (1 - (1 + i) ** -(amort * 12))
+    debt = pmt * 12
+    balance = loan * (1 + i) ** 60 - pmt * ((1 + i) ** 60 - 1) / i
+    cf = [noi[n] - reserve * units - debt for n in range(5)]
+    sale = noi[5] / (0.055 + dcap)
+    lev = [-(price - loan)] + cf[:4] + [cf[4] + sale * (1 - 0.02) - balance]
+    dscr = [(noi[n] - reserve * units) / debt for n in range(5)]
+
+    assert [out.cell(row=68, column=c).value for c in range(3, 9)] == pytest.approx(inc, abs=0.01)
+    assert [out.cell(row=70, column=c).value for c in range(3, 9)] == pytest.approx(noi, abs=0.01)
+    assert [out.cell(row=73, column=c).value for c in range(2, 8)] == pytest.approx(lev, abs=0.01)
+    assert out["B76"].value == pytest.approx(irr(lev), abs=1e-6)
+    assert out["B77"].value == pytest.approx(sum(lev[1:]) / -lev[0])
+    assert out["B78"].value == pytest.approx(min(dscr))
+    assert out["B76"].value < out["C76"].value  # the downside is worse than the base case
