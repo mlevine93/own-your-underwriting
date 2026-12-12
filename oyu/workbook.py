@@ -1179,6 +1179,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
     _rehab_block(book, ws, ctx, row, years)
     _exit_cap_sensitivity(book, ws)
+    _downside_case(book, ws, inc0, exp0)
     ws.cell(row=37, column=1, value=(
         "Year 1 is the Quick Underwrite T-12 column, with your tax, insurance and management changes. Each later year grows by the rates above. "
         "Reserves and debt service come from the Quick Underwrite tab and stay flat. Sale price uses year-6 NOI (the buyer's first year). "
@@ -1259,6 +1260,69 @@ def _exit_cap_sensitivity(book: Book, ws) -> None:
         "The middle row is your exit cap and matches the levered IRR above. Only the sale price changes from row to row; "
         "cash flow, selling costs and the loan payoff are the same.")).font = _font(GREY, italic=True)
     ws.column_dimensions["I"].width = 15
+
+
+DN = 60  # downside case block on the Pro Forma tab, below the exit cap sensitivity
+DN_INPUTS = [
+    (DN + 1, "Extra income loss (% of total income, every year)", '0.00%', "Vacancy, bad debt or concessions on top of the base case. Blank = none"),
+    (DN + 2, "Change to income growth per year", '0.00%', "e.g. -1.00% turns 3% growth into 2%. Blank = same as the base case"),
+    (DN + 3, "Change to expense growth per year", '0.00%', "e.g. +1.00%. Blank = same as the base case"),
+    (DN + 4, "Change to exit cap rate", '0.00%', "e.g. +0.50%. Blank = same as the base case"),
+]
+
+
+def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
+    """The five years rerun with the user's shocks: extra income loss, slower income growth, faster expense growth and a
+    wider exit cap. Reserves, capital spending (renovations included), renovation premiums and debt service are the base
+    case's. With every shock blank the downside equals the base case, so nothing is assumed."""
+    ws.cell(row=DN, column=1, value="Downside case (yellow cells; blank = same as the base case)").font = _font(NAVY, True)
+    for r, label, fmt, note in DN_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    H = DN + 5
+    _header_row(ws, H, ["", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6 (exit NOI)"], {1})
+    years = ["C", "D", "E", "F", "G", "H"]
+    five = years[:5]
+    R = {k: H + 1 + i for i, k in enumerate(("gross", "loss", "inc", "exp", "noi", "cf", "dscr", "flow"))}
+    cap = f"($B$8+N($B${DN + 4}))"
+
+    def put(key: str, label: str, cells: dict[str, tuple[str, Any]], fmt: str = MONEY, bold: bool = False) -> None:
+        ws.cell(row=R[key], column=1, value=label).font = _font(bold=bold)
+        for col, (f, v) in cells.items():
+            book.formula(ws, R[key], ord(col) - 64, f, v, fmt, bold=bold)
+
+    put("gross", "Income before the extra loss", {c: ("C14" if i == 0 else
+        f"({years[i - 1]}{R['gross']}-{years[i - 1]}{RH + 7})*(1+N($B$6)+N($B${DN + 2}))+{c}{RH + 7}", inc0) for i, c in enumerate(years)})
+    put("loss", "Extra income loss", {c: (f"-{c}{R['gross']}*N($B${DN + 1})", 0.0) for c in years})
+    put("inc", "Total income", {c: (f"{c}{R['gross']}+{c}{R['loss']}", inc0) for c in years})
+    put("exp", "Operating expenses", {c: ("C15" if i == 0 else f"{years[i - 1]}{R['exp']}*(1+N($B$7)+N($B${DN + 3}))", exp0)
+                                       for i, c in enumerate(years)})
+    put("noi", "Net operating income", {c: (f"{c}{R['inc']}-{c}{R['exp']}", inc0 - exp0) for c in years}, bold=True)
+    put("cf", "Cash flow after debt service", {c: (f"{c}{R['noi']}-{c}17-{c}18-{c}20", inc0 - exp0) for c in five})
+    put("dscr", "DSCR (after reserves)", {c: (f'IF(N({c}20)=0,"",({c}{R["noi"]}-{c}17)/{c}20)', "") for c in five}, '0.00"x"')
+    sale = f'IF(OR(N($B$8)=0,{cap}<=0),0,H{R["noi"]}/{cap}*(1-N($B$9))+N(G26))'
+    flows = {"B": ("B31", "")}
+    flows.update({c: (f"{c}{R['cf']}" + (f"+{sale}" if c == "G" else ""), inc0 - exp0) for c in five})
+    put("flow", "Levered cash flows", flows)
+    o = R["flow"] + 2
+    ok = f'OR(B31="",N($B$8)=0,{cap}<=0)'
+    outs = [
+        ("Levered IRR", f'IF({ok},"",IRR(B{R["flow"]}:G{R["flow"]}))', "B33", PCT),
+        ("Equity multiple", f'IF(OR({ok},N(B31)>=0),"",SUM(C{R["flow"]}:G{R["flow"]})/-B31)', "B34", '0.00"x"'),
+        ("Lowest DSCR, years 1-5", f'IF(COUNT(C{R["dscr"]}:G{R["dscr"]})=0,"",MIN(C{R["dscr"]}:G{R["dscr"]}))', "", '0.00"x"'),
+    ]
+    _header_row(ws, o, ["", "Downside", "Base case"], {1})
+    for i, (label, f, base, fmt) in enumerate(outs):
+        r = o + 1 + i
+        ws.cell(row=r, column=1, value=label).font = _font(bold=True)
+        book.formula(ws, r, 2, f, "", fmt, bold=True)
+        if base:
+            book.formula(ws, r, 3, f'IF({base}="","",{base})', "", fmt)
+    ws.cell(row=o + 1 + len(outs) + 1, column=1, value=(
+        "Base case DSCR is on the Quick Underwrite tab (year 1). Reserves, capital spending, renovation premiums and debt service "
+        "are the same as the base case; only the shocks above change.")).font = _font(GREY, italic=True)
 
 
 # ---------- summary ----------
