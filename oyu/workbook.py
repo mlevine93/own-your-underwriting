@@ -1325,6 +1325,102 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
         "are the same as the base case; only the shocks above change.")).font = _font(GREY, italic=True)
 
 
+VAL_SHEET = "Deal Summary"
+VAL_TARGET = 6  # target cap rate input row
+
+
+def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
+    """One page: what the files say, pricing, value at the user's target cap, debt, base and downside returns. Every
+    number is a link to the tab that works it out; this tab computes only value at the target cap. Blank inputs on
+    those tabs leave the matching lines blank."""
+    ws = book.sheet(VAL_SHEET, grid=False)
+    _title_block(book, ws, ctx, "Deal summary (one page; links to the other tabs)", 3)
+    ws.cell(row=5, column=1, value="Input (yellow cell; blank until you type)").font = _font(NAVY, True)
+    ws.cell(row=VAL_TARGET, column=1, value="Your target cap rate")
+    c = ws.cell(row=VAL_TARGET, column=2)
+    c.fill, c.number_format, c.font = INPUT_FILL, '0.00%', _font(BLUE)
+    ws.cell(row=VAL_TARGET, column=3, value="Blank = no value line. Price, loan and returns are typed on Quick Underwrite and Pro Forma").font = _font(GREY, italic=True)
+    A = ctx.report.t12.annual
+    u, p = f"{q(UW_SHEET)}!", f"{q(PF_SHEET)}!"
+    sm = ctx.summary_cell
+    units = sm.get("Total units")
+    link = lambda ref: f'IF({ref}="","",{ref})'  # noqa: E731  blank stays blank, not 0
+    sections: list[tuple[str, list[tuple[str, str | None, str, str]]]] = [
+        ("From your files", [
+            ("Units", sm.get("Total units"), "#,##0", "Summary (rent roll)"),
+            ("Physical occupancy", sm.get("Physical occupancy"), PCT, "Summary (rent roll)"),
+            ("Average in-place rent (occupied)", sm.get("Average in-place rent (occupied)"), MONEY, "Summary (rent roll)"),
+            (f"NOI ({A})", sm.get(f"NOI ({A})"), MONEY, "Summary (T-12)"),
+            ("Underwritten NOI", f"{u}$B$23", MONEY, f"Quick Underwrite, {A} column, after your tax, insurance and fee changes"),
+            ("Flags", "'Summary'!$B$8", "General", "Review the Flags tab before relying on these numbers"),
+        ]),
+        ("Pricing and value", [
+            ("Price", f"{u}$B$6", MONEY, "Quick Underwrite input"),
+            ("Price per unit", f"{u}$B$29", MONEY, "Quick Underwrite"),
+            (f"Going-in cap rate ({A})", f"{u}$B$28", '0.00%', "Underwritten NOI / price"),
+            ("Going-in cap rate (T-3 income)", f"{u}$C$28", '0.00%', f"T-3 income, {A} expenses"),
+            ("Value at your target cap rate", None, MONEY, "Underwritten NOI / target cap rate"),
+            ("Value per unit at your target cap", None, MONEY, "Value / units"),
+            ("Price less value (+ = paying more)", None, MONEY, "Price - value at your target cap"),
+        ]),
+        ("Debt", [
+            ("Loan", f"{u}$B$7", MONEY, "Quick Underwrite input"),
+            ("Loan-to-value", f"{u}$B$31", PCT, "Quick Underwrite"),
+            ("Debt yield", f"{u}$B$32", '0.00%', "Quick Underwrite"),
+            ("DSCR, year 1", f"{u}$B$34", '0.00"x"', "Quick Underwrite, after reserves"),
+            ("Max loan from your lender's limits", f"{u}$B$46", MONEY, "Quick Underwrite debt sizing"),
+            ("Binding limit", f"{u}$B$47", "General", "Quick Underwrite debt sizing"),
+        ]),
+        ("Returns, base case (5-year hold)", [
+            ("Unlevered IRR", f"{p}$B$32", PCT, "Pro Forma"),
+            ("Levered IRR", f"{p}$B$33", PCT, "Pro Forma"),
+            ("Equity multiple", f"{p}$B$34", '0.00"x"', "Pro Forma"),
+            ("Cash-on-cash, year 1", f"{p}$B$35", PCT, "Pro Forma"),
+            ("Exit cap rate", f"{p}$B$8", '0.00%', "Pro Forma input"),
+            ("Sale price, end of year 5", f"{p}$G$24", MONEY, "Pro Forma"),
+        ]),
+        ("Returns, downside case", [
+            ("Levered IRR", f"{p}$B${DN + 16}", PCT, "Pro Forma downside case"),
+            ("Equity multiple", f"{p}$B${DN + 17}", '0.00"x"', "Pro Forma downside case"),
+            ("Lowest DSCR, years 1-5", f"{p}$B${DN + 18}", '0.00"x"', "Pro Forma downside case"),
+        ]),
+    ]
+    mv = {m.name: m.value for _, m in ctx.report.metrics}
+    errs, warns = len(ctx.report.errors), sum(f.severity == "warning" for f in ctx.report.flags)
+    cached = {k: mv.get(k) for k in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})")}
+    cached["Units"] = mv.get("Total units")
+    cached["Underwritten NOI"] = ctx.os_vals["income"][0] - ctx.os_vals["expense"][0]
+    cached["Flags"] = f"{errs} error(s), {warns} warning(s)"
+    cached = {k: ("" if v is None else v) for k, v in cached.items()}
+    r = 8
+    rows: dict[str, int] = {}
+    for title, lines in sections:
+        _header_row(ws, r, [title, "", "Where it comes from"], {1, 3})
+        r += 1
+        for label, ref, fmt, how in lines:
+            ws.cell(row=r, column=1, value=label)
+            rows[label] = r
+            if ref is not None:
+                book.formula(ws, r, 2, link(ref), cached.get(label, ""), fmt, color=GREEN)
+            ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
+            r += 1
+        r += 1
+    v, vu, d = rows["Value at your target cap rate"], rows["Value per unit at your target cap"], rows["Price less value (+ = paying more)"]
+    t = f"$B${VAL_TARGET}"
+    book.formula(ws, v, 2, f'IF(N({t})<=0,"",{u}$B$23/{t})', "", MONEY)
+    book.formula(ws, vu, 2, f'IF(OR(B{v}="",N({units or 0})=0),"",B{v}/{units or 0})', "", MONEY)
+    book.formula(ws, d, 2, f'IF(OR(B{v}="",N({u}$B$6)=0),"",{u}$B$6-B{v})', "", MONEY)
+    for label in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})"):
+        if ws.cell(row=rows[label], column=2).value is None:
+            ws.cell(row=rows[label], column=2, value="Not in these files").font = _font(GREY, italic=True)
+    ws.cell(row=r, column=1, value=(
+        "Green = link to another tab; black = worked out here. Blank = not typed yet on Quick Underwrite or Pro Forma. "
+        "Nothing on this page is assumed.")).font = _font(GREY, italic=True)
+    ws.freeze_panes = "A4"
+    _widths(ws, [40, 18, 70])
+    _print_setup(ws, landscape=False)
+
+
 # ---------- summary ----------
 
 def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
@@ -1628,11 +1724,12 @@ def build(report: Report) -> Book:
     if report.t12:
         _quick_underwrite_tab(book, ctx)
         _pro_forma_tab(book, ctx)
+        _deal_summary_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", UW_SHEET, PF_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
