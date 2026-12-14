@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased): first public release
+## 0.3.0: first public release
 
 The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and never tagged; what they added is folded in here.
 
