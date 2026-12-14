@@ -6,7 +6,9 @@ A static page plus one serverless function for the waitlist. Deployed on Vercel 
 - `shots/`: screenshots of the real web app (retaken Dec 11, 2026) run on the synthetic Larkspur Flats sample. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".
 - `api/waitlist.js`: `POST /api/waitlist`. Stores name, email, company and role (plus the date) as one JSON file per email in a **private** Vercel Blob store. Nothing else: no IP, no user agent, and the body is never logged. Free on Vercel's Hobby plan (you're never billed there; Blob pauses if the monthly allowance runs out).
 - `scripts/export-waitlist.mjs`: download the list as CSV (`BLOB_READ_WRITE_TOKEN=... npm run export-waitlist > waitlist.csv`). Don't commit the CSV.
-- `npm test` runs the waitlist validation tests.
+- `try/`: the "try it in your browser" page (`/try/`). It runs the real parser (`../oyu`) in the visitor's browser with [Pyodide](https://pyodide.org) (Python compiled to WebAssembly), in a background thread (`worker.js`). Files are read from the visitor's disk into the tab's memory and never sent anywhere; every file the page loads comes from this site. `npm run build` (Vercel runs it on deploy) writes `try/vendor/`: Pyodide from the pinned npm package, our parser + openpyxl as `oyu-core.zip`, pdfminer.six as `oyu-pdf.zip` (wheels downloaded from PyPI at pinned versions, SHA-256 checked), and the Larkspur Flats sample. The build needs the whole repo, not just this folder. `vercel.json` allows `'wasm-unsafe-eval'` in the script policy, which WebAssembly needs; nothing else was loosened.
+- `npm test` runs the waitlist validation tests and, after `npm run build`, runs the parser under Pyodide against `samples/expected.json`.
+- `node scripts/e2e-try.mjs` (after a build; needs Playwright) opens `/try/` in Chromium under the `vercel.json` headers and checks: sample numbers, a PDF pair, the workbook download, no request leaving the site, nothing POSTed, no CSP violations. `SHOTS=dir` also saves screenshots.
 
 ## Preview mode (until Gate 4)
 

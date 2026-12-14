@@ -1,0 +1,76 @@
+/* The "try it in your browser" page. Builds on ../styles.css. */
+.hidden { display: none !important; }
+section.try-panel { padding-top: 12px; }
+.drops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.drop { position: relative; display: grid; gap: 4px; padding: 20px; background: var(--surface); border: 2px dashed #bfbcb3; border-radius: var(--radius); cursor: pointer; }
+.drop:hover, .drop.over { border-color: var(--ink); }
+.drop.has-file { border-style: solid; border-color: var(--accent-dark); }
+.drop:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+.drop-title { font-weight: 750; font-size: 18px; }
+.drop-hint { color: var(--ink-2); font-size: 14px; }
+.drop-file { margin-top: 8px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.drop input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.asof { display: grid; gap: 6px; font-weight: 650; font-size: 15px; max-width: 360px; margin-bottom: 8px; }
+.asof small { font-weight: 400; color: var(--ink-2); }
+.asof input { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid #bfbcb3; border-radius: 10px; background: var(--surface); color: var(--ink); }
+.actions.left { justify-content: flex-start; margin-top: 18px; }
+.linkish { background: none; border: 0; padding: 10px 0; font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; color: var(--ink); min-height: 44px; }
+.btn.secondary { background: var(--surface); }
+.btn.secondary:hover { background: var(--canvas); }
+.status { min-height: 1.6em; font-weight: 650; margin-top: 6px; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--bad); }
+
+.results { padding-top: 24px; }
+.out-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin-bottom: 18px; }
+.out-head h2 { margin-bottom: 4px; }
+.out-head .note { margin: 0; }
+.results h3 { margin-top: 34px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.kpi span { display: block; color: var(--ink-2); font-size: 14px; }
+.kpi b { display: block; font-size: 20px; letter-spacing: -.01em; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 6px 0 10px; min-height: 44px; }
+
+.data { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; }
+.data th, .data td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.data thead th { background: var(--canvas); font-size: 14px; }
+.data tr:last-child td { border-bottom: 0; }
+.data td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.data tr.review td { background: var(--warn-bg); }
+.data select { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid #bfbcb3; border-radius: 8px; background: var(--surface); max-width: 260px; }
+.res-ok { color: var(--ok); font-weight: 700; }
+.res-close { color: #8a5a00; font-weight: 700; }
+.res-check { color: var(--bad); font-weight: 700; }
+.res-n\/a { color: var(--ink-2); }
+.sev-error { color: var(--bad); font-weight: 700; }
+.sev-warning { color: #8a5a00; font-weight: 700; }
+.proof.one { grid-template-columns: 1fr; max-width: none; margin-top: 0; }
+
+@media (max-width: 720px) {
+  .drops { grid-template-columns: minmax(0, 1fr); }
+  .out-head .btn { width: 100%; }
+}
+/* Tables become one card per row on phones, like the comparison table. */
+@media (max-width: 640px) {
+  .data, .data tbody, .data tr, .data td { display: block; width: 100%; }
+  .data thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .data tr { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .data tr:last-child { border-bottom: 0; }
+  .data td { display: grid; grid-template-columns: minmax(0, 36%) minmax(0, 1fr); gap: 10px; padding: 4px 0; border: 0; }
+  .data td[data-label]::before { content: attr(data-label); font-weight: 650; color: var(--ink); font-size: 13px; }
+  .data td:not([data-label]) { display: block; }
+  .data td.num { text-align: left; }
+  .data tr.review { background: var(--warn-bg); }
+  .data select { max-width: 100%; }
+}
+/* A shorter hero than the home page, so the file pickers show without scrolling on a laptop. */
+section.try-hero { padding-bottom: 20px; }
+.try-hero h1 { font-size: clamp(32px, 5.4vw, 54px); }
+.try-hero .lede { margin-bottom: 0; }
+#flags td:nth-child(-n+2), #checks td:nth-child(2) { white-space: nowrap; }
+@media (max-width: 720px) {
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi b { font-size: 18px; }
+  .results .note, .try-panel .note { text-align: left; }
+}

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try it in your browser | Own Your Underwriting</title>
+<meta name="description" content="Run Own Your Underwriting on a rent roll or T-12 right in your browser. Your files are read in this tab and never uploaded. No AI reads them.">
+<!-- PREVIEW ONLY: remove at launch, same as index.html. -->
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/try/try.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#f6f5f1">
+<script type="module" src="/try/try.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="/"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
+    <nav aria-label="Site">
+      <a href="/#how">How it works</a>
+      <a href="/#accuracy">Accuracy</a>
+      <a href="/#waitlist">Join the waitlist</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero wrap narrow try-hero">
+  <p class="eyebrow">Try it in your browser</p>
+  <h1>Run it on a real file. It never leaves your computer.</h1>
+  <p class="lede">This page runs the same parser as the app, inside this browser tab. Your rent roll and T&#8209;12 are read into the tab's memory and processed here. Nothing is uploaded or stored, and no AI reads your files.</p>
+</section>
+
+<section class="wrap narrow try-panel" aria-labelledby="files-h">
+  <h2 id="files-h">Pick your files</h2>
+  <div class="drops">
+    <label class="drop" data-role="rentRoll">
+      <span class="drop-title">Rent roll</span>
+      <span class="drop-hint">.xlsx, .csv or a text PDF</span>
+      <input type="file" accept=".xlsx,.xlsm,.csv,.pdf" data-role="rentRoll">
+      <span class="drop-file" aria-live="polite">No file picked</span>
+    </label>
+    <label class="drop" data-role="t12">
+      <span class="drop-title">T&#8209;12</span>
+      <span class="drop-hint">.xlsx, .csv or a text PDF, months across the top</span>
+      <input type="file" accept=".xlsx,.xlsm,.csv,.pdf" data-role="t12">
+      <span class="drop-file" aria-live="polite">No file picked</span>
+    </label>
+  </div>
+  <label class="asof">Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" id="as-of"></label>
+  <p class="actions left">
+    <button class="btn" id="run" type="button">Run</button>
+    <button class="plain linkish" id="sample" type="button">Or use the Larkspur Flats sample</button>
+  </p>
+  <p class="note" id="size-note">The first run downloads the Python engine once (from this site, not a third party). After that your browser keeps it.</p>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+</section>
+
+<section class="wrap results hidden" id="out" aria-labelledby="out-h">
+  <div class="out-head">
+    <div>
+      <h2 id="out-h">Results</h2>
+      <p class="note" id="out-sub"></p>
+    </div>
+    <button class="btn" id="download" type="button">Download the workbook</button>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <h3>Checks</h3>
+  <p class="note">Tie-outs to the files' own printed totals, and the rent roll vs T&#8209;12 cross-checks.</p>
+  <div class="table-scroll"><table class="data" id="checks"></table></div>
+
+  <h3>Flags</h3>
+  <p class="note">Errors mean a number can't be trusted yet. Warnings need a human look.</p>
+  <div class="table-scroll"><table class="data" id="flags"></table></div>
+
+  <div id="t12-block">
+    <h3>T&#8209;12 line items</h3>
+    <p class="note">Highlighted lines weren't mapped with confidence. Pick a category and press Recheck to see the new tie-outs.</p>
+    <label class="check"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
+    <div class="table-scroll"><table class="data" id="lines"></table></div>
+  </div>
+
+  <div id="units-block">
+    <h3>Rent roll units</h3>
+    <p class="note">Highlighted units have a status we couldn't read or a flag on their row. Set the status if the file got it wrong, then press Recheck.</p>
+    <label class="check"><input type="checkbox" id="show-all-units"> Show all units</label>
+    <div class="table-scroll"><table class="data" id="units"></table></div>
+  </div>
+
+  <p class="actions left"><button class="btn secondary" id="recheck" type="button">Recheck</button></p>
+</section>
+
+<section class="wrap narrow" aria-labelledby="proof-h">
+  <h2 id="proof-h">Don't take our word for it</h2>
+  <ul class="proof one">
+    <li><strong>Watch the network.</strong> Open your browser's developer tools, go to the Network tab, and press Run. You'll see this site's own code load, and nothing go out with your file.</li>
+    <li><strong>Pull the plug.</strong> Once the engine has loaded, turn off your Wi&#8209;Fi and run another file. It still works, because everything happens on your computer.</li>
+    <li><strong>No AI.</strong> The parser is plain rules you can read: header words, status words and a chart of accounts. The same file always gives the same answer.</li>
+  </ul>
+  <p class="note">The browser version skips a few extras the installed app has: your own mapping and thresholds files, filling your own model template, and password-protected PDFs. Scanned PDFs (pictures of a report) aren't read anywhere; export the report as Excel, CSV or a regular PDF instead.</p>
+</section>
+
+<section class="wrap narrow closing">
+  <div class="cta">
+    <h2>Want it on your own machine?</h2>
+    <p>The full app runs on your computer with nothing uploaded at all. Join the waitlist for the beta.</p>
+    <p class="actions"><a class="btn" href="/#waitlist">Join the waitlist</a></p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <p class="by">Made by Mack Levine.</p>
+    <p>
+      <a href="/rediq-alternative.html">Compare with Radix (redIQ)</a>
+      <a href="https://mackloganlevine.com">mackloganlevine.com</a>
+    </p>
+  </div>
+</footer>
+</body>
+</html>

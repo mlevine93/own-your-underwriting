@@ -2,12 +2,14 @@
   "name": "own-your-underwriting-site",
   "private": true,
   "type": "module",
-  "description": "Landing page and waitlist for ownyourunderwriting.com",
+  "description": "Landing page, waitlist and the in-browser \"try it\" page for ownyourunderwriting.com",
   "scripts": {
+    "build": "node scripts/build-try.mjs",
     "test": "node --test",
     "export-waitlist": "node scripts/export-waitlist.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "2.9.0"
+    "@vercel/blob": "2.9.0",
+    "pyodide": "314.0.8"
   }
 }
