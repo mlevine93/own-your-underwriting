@@ -688,3 +688,24 @@ def test_sample_deal_is_larkspur_flats():
     for name in ("larkspur-flats-rent-roll.xlsx", "larkspur-flats-t12.xlsx"):
         ws = load_workbook(SAMPLES / name).active
         assert ws["A1"].value == "Larkspur Flats (sample data)"
+
+
+@pytest.mark.parametrize("severities, expected", [
+    ([], "0 errors, 0 warnings"),
+    (["warning"], "0 errors, 1 warning"),
+    (["error", "warning", "warning", "info"], "1 error, 2 warnings"),
+    (["error", "error"], "2 errors, 0 warnings"),
+])
+def test_flag_summary_wording(severities, expected):
+    from oyu.model import Flag
+    from oyu.pipeline import Report
+    r = Report(rent_roll=None, t12=None, flags=[Flag(s, "t12", "x") for s in severities], metrics=[])
+    assert r.flag_summary == expected
+
+
+def test_cli_says_one_warning_on_the_sample(tmp_path, capsys):
+    # README promises "0 errors, 1 warning" on the sample: the designed 5.6% net rent gap.
+    from oyu.cli import main
+    out = tmp_path / "u.xlsx"
+    assert main([str(SAMPLES / "larkspur-flats-rent-roll.xlsx"), str(SAMPLES / "larkspur-flats-t12.xlsx"), "--out", str(out)]) == 0
+    assert "(0 errors, 1 warning)" in capsys.readouterr().out

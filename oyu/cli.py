@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     for f in report.flags:
         if f.severity != "info":
             print(f"[{f.severity}] {f.message} {f.ref}")
-    print(f"\nWrote {a.out}  ({len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings)")
+    print(f"\nWrote {a.out}  ({report.flag_summary})")
     return 1 if report.errors else 0
 
 

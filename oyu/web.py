@@ -417,7 +417,7 @@ def review_payload(report: Report) -> dict:
             summary.append({"name": m.name, "value": m.value, "text": f"{m.value:.1%}" if pct else f"{m.value:,.0f}"})
     if report.rent_roll and report.rent_roll.as_of:
         summary.insert(0, {"name": "Rent roll as of", "value": None, "text": report.rent_roll.as_of.isoformat()})
-    summary.append({"name": "Flags", "value": None, "text": f"{len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings"})
+    summary.append({"name": "Flags", "value": None, "text": report.flag_summary})
     flagged = {f.ref for f in report.flags if f.severity in ("error", "warning") and f.ref}
     lines = []
     if report.t12:
