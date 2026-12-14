@@ -4,7 +4,7 @@ A rent roll is a snapshot on one day; a T-12 is twelve months of history. They s
 consistent story. Each check compares a rent roll number with the matching T-12 number, states
 both sources, and flags when they're further apart than the tolerance. A failed check is a
 warning: rents move and units turn during a year, so a gap needs a human look, not an automatic
-fix. A gap more than BIG_GAP_MULTIPLE times the tolerance is an error: that size usually means
+fix. A gap more than recon_big_gap_multiple times the tolerance is an error: that size usually means
 the two files don't describe the same property, units or period, and the numbers built on them
 shouldn't be trusted until someone looks.
 """
@@ -17,13 +17,10 @@ from .model import Flag
 from .rentroll import RentRoll
 from .t12 import T12
 
-# Tolerances (edit here). Percent checks are in percentage points of gross potential rent.
-GPR_TOLERANCE = 0.05  # 5% relative difference
-VACANCY_TOLERANCE_PTS = 0.05  # 5 percentage points
-NON_REVENUE_TOLERANCE_PTS = 0.03  # 3 percentage points
-NET_RENT_TOLERANCE = 0.05  # 5% relative difference
-BIG_GAP_MULTIPLE = 3  # a gap over 3x its tolerance (e.g. GPR off by more than 15%) is an error, not a warning
-CLOSE_SHARE = 0.8  # a pass that uses more than 80% of its tolerance is shown as "close", so near-misses get a look
+from .thresholds import current
+
+# Tolerances live in oyu/thresholds.py (recon_* keys), each with its basis, and can be changed with a
+# thresholds file. Percent checks are in percentage points of gross potential rent.
 
 
 @dataclass
@@ -50,6 +47,13 @@ def _annual(t: T12, cats: set[str]) -> tuple[float, int]:
 
 
 def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
+    th = current()
+    GPR_TOLERANCE = th["recon_gpr_tolerance"]
+    VACANCY_TOLERANCE_PTS = th["recon_vacancy_tolerance_pts"]
+    NON_REVENUE_TOLERANCE_PTS = th["recon_non_revenue_tolerance_pts"]
+    NET_RENT_TOLERANCE = th["recon_net_rent_tolerance"]
+    BIG_GAP_MULTIPLE = th["recon_big_gap_multiple"]
+    CLOSE_SHARE = th["recon_close_share"]
     checks: list[Check] = []
     flags: list[Flag] = []
     units = rr.units
@@ -66,7 +70,7 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
         if c.result == "check":
             if t is not None and c.difference is not None and round(abs(c.difference), 6) > BIG_GAP_MULTIPLE * t:
                 gap = f"{abs(c.difference):.1%}" + (" points" if c.is_pct else "")
-                flags.append(Flag("error", "t12", f"{message} The gap ({gap}) is more than {BIG_GAP_MULTIPLE}x the tolerance. That usually means the "
+                flags.append(Flag("error", "t12", f"{message} The gap ({gap}) is more than {BIG_GAP_MULTIPLE:g}x the tolerance. That usually means the "
                                   "rent roll and T-12 aren't the same property, the same units or the same period (or a big lease-up or "
                                   "renovation happened). Check that before relying on numbers that use both."))
             else:
@@ -83,12 +87,12 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     if n_gpr:
         diff = (gpr_year - mkt_month * 12) / (mkt_month * 12)
         months = "12 months" if not t.partial else f"{t.n_months} months x 12/{t.n_months}"
-        add(Check(f"Gross potential rent: {t.annual} vs rent roll market rent x 12", mkt_month * 12, gpr_year, diff, f"within {GPR_TOLERANCE:.0%}",
+        add(Check(f"Gross potential rent: {t.annual} vs rent roll market rent x 12", mkt_month * 12, gpr_year, diff, f"within {GPR_TOLERANCE * 100:g}%",
                   "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",
                   f"Rent roll: sum of market rent over {len(mkt)} units x 12. T-12: sum of {n_gpr} GPR line(s), {months}."),
             f"{t.annual} gross potential rent ({gpr_year:,.0f}) is {diff:+.1%} off the rent roll's market rent x 12 ({mkt_month * 12:,.0f}). Normal if rents moved during the year; check if large.")
         diff = (gpr_last - mkt_month) / mkt_month
-        add(Check(f"Gross potential rent: {last} vs rent roll market rent (monthly)", mkt_month, gpr_last, diff, f"within {GPR_TOLERANCE:.0%}",
+        add(Check(f"Gross potential rent: {last} vs rent roll market rent (monthly)", mkt_month, gpr_last, diff, f"within {GPR_TOLERANCE * 100:g}%",
                   "ok" if round(abs(diff), 6) <= GPR_TOLERANCE else "check",
                   f"Rent roll: sum of market rent over {len(mkt)} units. T-12: GPR line(s) in the last month ({last})."),
             f"GPR in {last} ({gpr_last:,.0f}) is {diff:+.1%} off the rent roll's monthly market rent ({mkt_month:,.0f}). The latest month should be close to the rent roll; check the as-of dates match.")
@@ -103,7 +107,7 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     if n_vac and gpr_last:
         t_pct = -vac_last / gpr_last
         diff = t_pct - rr_pct
-        add(Check(f"Vacancy: {last} vacancy loss vs rent roll vacant units (% of GPR)", rr_pct, t_pct, diff, f"within {VACANCY_TOLERANCE_PTS * 100:.0f} pts",
+        add(Check(f"Vacancy: {last} vacancy loss vs rent roll vacant units (% of GPR)", rr_pct, t_pct, diff, f"within {VACANCY_TOLERANCE_PTS * 100:g} pts",
                   "ok" if round(abs(diff), 6) <= VACANCY_TOLERANCE_PTS else "check",
                   f"Rent roll: market rent of {sum(u.status == 'vacant' for u in units)} vacant units / total market rent. T-12: vacancy loss in {last} / GPR in {last}.", is_pct=True),
             f"Vacancy loss in {last} is {t_pct:.1%} of GPR, but vacant units on the rent roll are {rr_pct:.1%} of market rent ({diff * 100:+.1f} pts). Check move-ins/move-outs since month end, or vacancy booked elsewhere.")
@@ -118,7 +122,7 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
         t_pct = -nr_last / gpr_last if gpr_last else None
         diff = (t_pct - rr_pct) if t_pct is not None else None
         ok = diff is not None and round(abs(diff), 6) <= NON_REVENUE_TOLERANCE_PTS
-        add(Check(f"Non-revenue units: {last} vs rent roll (% of GPR)", rr_pct, t_pct, diff, f"within {NON_REVENUE_TOLERANCE_PTS * 100:.0f} pts",
+        add(Check(f"Non-revenue units: {last} vs rent roll (% of GPR)", rr_pct, t_pct, diff, f"within {NON_REVENUE_TOLERANCE_PTS * 100:g} pts",
                   "ok" if ok else "check",
                   f"Rent roll: market rent of {sum(u.status == 'non_revenue' for u in units)} model/down/admin units / total market rent. T-12: non-revenue line(s) in {last} / GPR in {last}.", is_pct=True),
             f"Non-revenue units are {rr_pct:.1%} of market rent on the rent roll but {t_pct or 0:.1%} of GPR in the T-12's {last}. Check whether model or down units are booked as vacancy instead.")
@@ -131,7 +135,7 @@ def reconcile(rr: RentRoll, t: T12) -> tuple[list[Check], list[Flag]]:
     if paid:
         ip = sum(u.rent for u in paid)
         diff = (nri_last - ip) / ip
-        add(Check(f"Net rental income: {last} vs rent roll in-place rent (monthly)", ip, nri_last, diff, f"within {NET_RENT_TOLERANCE:.0%}",
+        add(Check(f"Net rental income: {last} vs rent roll in-place rent (monthly)", ip, nri_last, diff, f"within {NET_RENT_TOLERANCE * 100:g}%",
                   "ok" if round(abs(diff), 6) <= NET_RENT_TOLERANCE else "check",
                   f"Rent roll: in-place rent of {len(paid)} occupied units. T-12: GPR less loss-to-lease, vacancy, concessions, bad debt and non-revenue units in {last}."),
             f"Net rental income in {last} ({nri_last:,.0f}) is {diff:+.1%} off the rent roll's in-place rent ({ip:,.0f}). "

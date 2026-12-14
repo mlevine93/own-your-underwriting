@@ -18,6 +18,7 @@ from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, DEFAULT
 from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid
+from .thresholds import current
 
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 _MONTH_TEXT = re.compile(
@@ -243,6 +244,37 @@ def _section_from_header(label: str) -> str | None:
     return None
 
 
+def _loss_checks(items: list, n_mo: int, P: str, th, flags: list[Flag]) -> None:
+    """Bad debt and vacancy + collection loss as a share of GPR, against the thresholds in oyu/thresholds.py."""
+    def tot(cat: str, last3: bool = False) -> tuple[float, int]:
+        its = [i for i in items if i.category == cat]
+        return sum(sum(i.months[-3:]) if last3 else i.total for i in its), len(its)
+    gpr, n_gpr = tot("gpr")
+    if not n_gpr or gpr <= 0:
+        return
+    bad, n_bad = tot("bad_debt")
+    warn = th["t12_bad_debt_warn_share"]
+    if warn is not None and n_bad:
+        gpr3, _ = tot("gpr", last3=True)
+        bad3, _ = tot("bad_debt", last3=True)
+        for label, b, g in ((P, bad, gpr), ("T-3", bad3, gpr3)):
+            if label == "T-3" and n_mo <= 3:
+                continue
+            share = abs(b) / g if g > 0 else None
+            if share is not None and round(share, 6) > warn:
+                flags.append(Flag("warning", "t12", f"Bad debt ({label}) is {share:.1%} of GPR, over your {warn:.1%} line (t12_bad_debt_warn_share). "
+                                  "Check delinquency and write-off timing before you underwrite collections."))
+    floor = th["agency_min_vacancy_collection_loss"]
+    vac, n_vac = tot("vacancy")
+    if floor is not None and n_vac:
+        share = abs(vac + bad) / gpr
+        if round(share, 6) < floor:
+            what = "vacancy and bad debt" if n_bad else "vacancy (no bad debt line)"
+            flags.append(Flag("info", "t12", f"{P} {what} come to {share:.1%} of GPR. Agency lenders underwrite at least {floor:.0%} vacancy and collection loss "
+                              f"(Freddie Mac Guide 17.2(k)), so a lender's NOI will likely be lower than this statement's. Concessions and non-revenue units "
+                              "are not counted here."))
+
+
 def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = None) -> T12:
     mapping = mapping or DEFAULT_MAPPING
     result = Result()
@@ -425,7 +457,9 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
 
     # T-3 annualized multiplies the last 3 months by 4. A bill paid in lumps (taxes, insurance) or a
     # one-off makes that wrong for its line, so say which lines swing far from their 12-month pace.
-    floor = max(1000.0, 0.01 * abs(income_t12))
+    th = current()  # oyu/thresholds.py: every number below is a default you can change
+    swing = th["t12_t3_swing_share"]
+    floor = max(th["t12_t3_swing_floor_dollars"], th["t12_t3_swing_floor_income_share"] * abs(income_t12))
     for it in items:
         if not it.category or CATEGORY_GROUP[it.category] not in ("income", "expense") or not it.total:
             continue
@@ -433,9 +467,11 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             break  # T-3 annualized is the whole statement; nothing to compare
         t3_line = sum(it.months[-3:]) * 4
         pace = it.total * factor
-        if abs(t3_line - pace) > max(0.5 * abs(pace), floor):
+        if abs(t3_line - pace) > max(swing * abs(pace), floor):
             whole = f"the 12 months total {pace:,.0f}" if n_mo == 12 else f"the {n_mo} months annualize to {pace:,.0f}"
             flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but {whole}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
+
+    _loss_checks(items, n_mo, P, th, flags)
 
     noi_t12 = income_t12 - expense_t12
     noi_t3 = income_t3 - expense_t3
