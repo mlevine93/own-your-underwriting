@@ -72,6 +72,22 @@
 
   <div class="kpis" id="kpis"></div>
 
+  <form class="early" id="early-form" novalidate>
+    <div class="early-text">
+      <h3>Want early access to the beta?</h3>
+      <p>Leave your email and you'll hear when there's a spot. That's the only email you'll get from this list.</p>
+    </div>
+    <div class="early-row">
+      <label class="sr" for="early-email">Work email</label>
+      <input id="early-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@firm.com" required>
+      <!-- Honeypot for bots. People never see it. -->
+      <div class="hp" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <button class="btn" type="submit">Get early access</button>
+    </div>
+    <p class="early-status" id="early-status" role="status" aria-live="polite"></p>
+    <p class="fine">We keep your email and the date, nothing else. Nothing about the file you just ran is sent.</p>
+  </form>
+
   <h3>Checks</h3>
   <p class="note">Tie-outs to the files' own printed totals, and the rent roll vs T&#8209;12 cross-checks.</p>
   <div class="table-scroll"><table class="data" id="checks"></table></div>

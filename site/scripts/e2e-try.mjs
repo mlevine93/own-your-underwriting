@@ -98,6 +98,20 @@ try {
   check(posts.length === 0, `nothing is sent (no POST/PUT)${posts.length ? ": " + posts.map((r) => r.method + " " + r.url).join(", ") : ""}`);
   check(problems.length === 0, `no console errors or CSP violations${problems.length ? ": " + problems.join(" | ") : ""}`);
 
+  // Early-access prompt: the only thing it may send is the email (plus the empty bot trap).
+  let sent = null;
+  await page.route("**/api/waitlist", async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); });
+  check(await page.isVisible("#early-form"), "early-access prompt shows with the results");
+  await page.fill("#early-email", "not-an-email");
+  await page.click("#early-form button");
+  check(sent === null && /look right/.test(await page.textContent("#early-status")), "bad email caught before anything is sent");
+  await page.fill("#early-email", "tester@example.com");
+  await page.click("#early-form button");
+  await page.waitForSelector("#early-status.ok", { timeout: 10000 });
+  check(sent && JSON.stringify(Object.keys(sent).sort()) === '["email","source","website"]' && sent.email === "tester@example.com" && sent.source === "try" && sent.website === "",
+    `sign-up sends only the email (${JSON.stringify(sent)})`);
+  if (shots) await page.locator("#early-form").screenshot({ path: path.join(shots, "try-early-access-done.png") });
+
   if (shots) {
     const phone = await browser.newContext({ ...devices["iPhone 13"], acceptDownloads: true });
     const p2 = await phone.newPage();

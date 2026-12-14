@@ -74,3 +74,24 @@ section.try-hero { padding-bottom: 20px; }
   .kpi b { font-size: 18px; }
   .results .note, .try-panel .note { text-align: left; }
 }
+
+/* Early-access prompt under the results. Email only; posts to /api/waitlist with source "try". */
+.early { margin-top: 18px; display: grid; gap: 6px 24px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: center;
+  background: var(--surface); border: 2px solid var(--ink); border-radius: var(--radius); padding: 18px 20px; }
+.early h3 { margin: 0 0 4px; }
+.early-text p { margin: 0; color: var(--ink-2); font-size: 15px; }
+.early-row { display: flex; gap: 10px; }
+.early-row input[type="email"] { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid #bfbcb3; border-radius: 10px; background: var(--surface); color: var(--ink); }
+.early-row .btn { font-size: 16px; padding: 11px 18px; white-space: nowrap; }
+.early-status { grid-column: 1 / -1; margin: 0; min-height: 0; font-weight: 650; }
+.early-status:empty { display: none; }
+.early-status.ok { color: var(--ok); }
+.early-status.err { color: var(--bad); }
+.early .fine { grid-column: 1 / -1; margin: 0; }
+.early .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 720px) {
+  .early { grid-template-columns: minmax(0, 1fr); }
+  .early-row { flex-direction: column; }
+  .early-row .btn { width: 100%; }
+}

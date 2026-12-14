@@ -179,6 +179,24 @@ $("download").addEventListener("click", saveWorkbook);
 $("show-all").addEventListener("change", drawLines);
 $("show-all-units").addEventListener("change", drawUnits);
 
+// Early-access prompt: sends the email the visitor typed (and the bot honeypot) to the waitlist. Nothing else:
+// no file name, no numbers, nothing about the run.
+$("early-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget, st = $("early-status"), email = $("early-email").value.trim();
+  st.className = "early-status";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { st.textContent = "That email doesn't look right."; st.classList.add("err"); return; }
+  const btn = form.querySelector("button"); btn.disabled = true; st.textContent = "Sending...";
+  try {
+    const res = await fetch("/api/waitlist", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "try", email, website: form.elements.website.value }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || "Something went wrong. Please try again.");
+    form.reset(); st.textContent = "You're on the list. Thanks."; st.classList.add("ok");
+  } catch (err) { st.textContent = err.message; st.classList.add("err"); }
+  finally { btn.disabled = false; }
+});
+
 // How big the one-time download is, from the build's own manifest (not a number typed into this page).
 fetch("/try/vendor/manifest.json").then((r) => r.json()).then((m) => {
   const total = Object.entries(m.files).reduce((s, [, n]) => s + n, 0);
