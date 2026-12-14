@@ -1,0 +1,186 @@
+// The "try it" page. Files the visitor picks are read with File.arrayBuffer() and handed to worker.js, which runs
+// the parser in this tab. There is no fetch() with file contents anywhere on this page.
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+const money = (v) => (v === null || v === undefined ? "" : Math.round(v).toLocaleString("en-US"));
+const STATUSES = [["occupied", "Occupied"], ["vacant", "Vacant"], ["non_revenue", "Non-revenue (model, down, staff)"]];
+
+const files = { rentRoll: null, t12: null }; // { name, bytes: ArrayBuffer }
+let overrides = {}, unitOverrides = {}, lastData = null, workbook = null, worker = null, busy = false, pending = null;
+
+function getWorker() {
+  if (!worker) {
+    worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }) => {
+      if (data.type === "progress") return status(data.text);
+      if (data.type === "ready") return;
+      const done = pending; pending = null; done?.(data);
+    };
+    worker.onerror = () => { const done = pending; pending = null; done?.({ type: "error", message: "The engine stopped. Reload the page and try again." }); };
+  }
+  return worker;
+}
+
+const status = (text, cls = "") => { const s = $("status"); s.textContent = text; s.className = "status " + cls; };
+
+function ask(msg) {
+  return new Promise((resolve) => { pending = resolve; getWorker().postMessage(msg); });
+}
+
+async function runParser() {
+  if (busy) return;
+  if (!files.rentRoll && !files.t12) { status("Pick a rent roll, a T-12, or both. Or use the sample.", "err"); return; }
+  busy = true; $("run").disabled = true; $("recheck").disabled = true;
+  const ov = Object.keys(unitOverrides).length ? { ...overrides, __units__: unitOverrides } : overrides;
+  const pick = (f) => (f ? { name: f.name, bytes: f.bytes.slice(0) } : null); // a copy, so the originals stay here for Recheck
+  const t0 = performance.now();
+  const res = await ask({ type: "run", rentRoll: pick(files.rentRoll), t12: pick(files.t12), asOf: $("as-of").value || null, overrides: JSON.stringify(ov) });
+  busy = false; $("run").disabled = false; $("recheck").disabled = false;
+  if (res.type === "error") { status("Couldn't read that: " + res.message, "err"); return; }
+  const d = JSON.parse(res.json);
+  if (d.error) { status("Couldn't read that: " + d.error, "err"); return; }
+  workbook = res.xlsx;
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  status(`Done in ${secs} s, on this computer.`, "ok");
+  render(d);
+}
+
+function render(d) {
+  lastData = d;
+  $("out").classList.remove("hidden");
+  const names = [files.rentRoll?.name, files.t12?.name].filter(Boolean).join(" and ");
+  $("out-sub").textContent = (d.property ? d.property + ". " : "") + "From " + names + ".";
+  const k = $("kpis"); k.replaceChildren();
+  d.summary.forEach((s) => { const b = el("div", null, "kpi"); b.append(el("span", s.name), el("b", s.text)); k.append(b); });
+
+  const ct = $("checks"); ct.replaceChildren(head(["Check", "Result", "Detail"]));
+  const body = el("tbody");
+  (d.checks || []).forEach((x) => body.append(row([x.name, [x.result, "res res-" + x.result.toLowerCase()], x.detail], ["Check", "Result", "Detail"])));
+  if (!(d.checks || []).length) body.append(row(["The files print no totals to tie out to."]));
+  ct.append(body);
+
+  const ft = $("flags"); ft.replaceChildren(head(["Severity", "File", "What to check", "Cell"]));
+  const fb = el("tbody");
+  d.flags.forEach((x) => fb.append(row([[x.severity, "sev sev-" + x.severity], x.file, x.message, x.ref], ["Severity", "File", "What to check", "Cell"])));
+  if (!d.flags.length) fb.append(row(["No errors or warnings."]));
+  ft.append(fb);
+
+  $("t12-block").classList.toggle("hidden", !d.lines.length);
+  $("units-block").classList.toggle("hidden", !(d.units || []).length);
+  drawLines(); drawUnits();
+  $("out").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+
+function head(cols) { const h = el("thead"), tr = el("tr"); cols.forEach((c) => tr.append(el("th", c))); h.append(tr); return h; }
+function row(cells, labels = []) {
+  const tr = el("tr");
+  cells.forEach((c, i) => {
+    const td = c instanceof Node ? (() => { const t = el("td"); t.append(c); return t; })()
+      : Array.isArray(c) ? el("td", c[0], c[1]) : el("td", c);
+    if (labels[i]) td.dataset.label = labels[i];
+    if (cells.length === 1) td.colSpan = 6;
+    tr.append(td);
+  });
+  return tr;
+}
+
+function drawLines() {
+  const d = lastData, all = $("show-all").checked, t = $("lines");
+  const cols = ["Line item", "Section", d.period || "T-12", "Category", "Why", "Row"];
+  t.replaceChildren(head(cols));
+  const body = el("tbody");
+  const rows = d.lines.filter((l) => all || l.needs_review || overrides[l.label] !== undefined);
+  if (!rows.length) body.append(row(['Every line mapped with confidence. Tick "Show all lines" to change any of them.']));
+  rows.forEach((l) => {
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", "Category for " + l.label);
+    const none = el("option", "-- not mapped --"); none.value = ""; sel.append(none);
+    let group = null, og = null;
+    d.categories.forEach((c) => {
+      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = group; sel.append(og); }
+      const o = el("option", c.name); o.value = c.key; og.append(o);
+    });
+    sel.value = overrides[l.label] ?? l.category ?? "";
+    sel.onchange = () => { if (sel.value) overrides[l.label] = sel.value; else delete overrides[l.label]; };
+    const tr = row([l.label, l.section, [money(l.total), "num"], sel, l.reason, l.row_ref], cols);
+    if (l.needs_review) tr.className = "review";
+    body.append(tr);
+  });
+  t.append(body);
+}
+
+function drawUnits() {
+  const d = lastData, all = $("show-all-units").checked, t = $("units");
+  const cols = ["Unit", "Status in file", "Read as", "Market", "In-place", "Lease end", "Row"];
+  t.replaceChildren(head(cols));
+  const body = el("tbody");
+  const rows = (d.units || []).filter((u) => all || u.needs_review || unitOverrides[u.unit] !== undefined);
+  if (!rows.length) body.append(row(['Every unit read with confidence. Tick "Show all units" to change any of them.']));
+  rows.forEach((u) => {
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", "Status for unit " + u.unit);
+    if (u.status === "unknown") { const o = el("option", "-- not recognized --"); o.value = ""; sel.append(o); }
+    STATUSES.forEach(([k, n]) => { const o = el("option", n); o.value = k; sel.append(o); });
+    sel.value = unitOverrides[u.unit] ?? (u.status === "unknown" ? "" : u.status);
+    sel.onchange = () => { if (sel.value) unitOverrides[u.unit] = sel.value; else delete unitOverrides[u.unit]; };
+    const tr = row([u.unit, u.raw_status, sel, [money(u.market_rent), "num"], [money(u.rent), "num"], u.lease_end, u.row_ref], cols);
+    if (u.needs_review) tr.className = "review";
+    body.append(tr);
+  });
+  t.append(body);
+}
+
+function saveWorkbook() {
+  if (!workbook) return;
+  const blob = new Blob([workbook], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const base = (lastData?.property || "underwriting").replace(/\s*\(.*?\)\s*/g, " ").trim().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-").toLowerCase();
+  const a = el("a"); a.href = URL.createObjectURL(blob); a.download = `${base || "underwriting"}-underwriting.xlsx`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+function setFile(role, name, bytes) {
+  files[role] = { name, bytes };
+  document.querySelector(`.drop[data-role="${role}"] .drop-file`).textContent = name;
+  document.querySelector(`.drop[data-role="${role}"]`).classList.add("has-file");
+  overrides = {}; unitOverrides = {};
+  getWorker().postMessage({ type: "warm" }); // start the engine while they pick the other file
+}
+
+document.querySelectorAll('.drop input[type="file"]').forEach((input) => {
+  input.addEventListener("change", async () => {
+    const f = input.files[0];
+    if (f) setFile(input.dataset.role, f.name, await f.arrayBuffer());
+  });
+});
+document.querySelectorAll(".drop").forEach((zone) => {
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", async (e) => {
+    e.preventDefault(); zone.classList.remove("over");
+    const f = e.dataTransfer.files[0];
+    if (f) setFile(zone.dataset.role, f.name, await f.arrayBuffer());
+  });
+});
+
+$("sample").addEventListener("click", async () => {
+  status("Loading the sample files...");
+  getWorker().postMessage({ type: "warm" });
+  for (const [role, name] of [["rentRoll", "larkspur-flats-rent-roll.xlsx"], ["t12", "larkspur-flats-t12.xlsx"]]) {
+    const r = await fetch(`/try/vendor/samples/${name}`);
+    setFile(role, name, await r.arrayBuffer());
+  }
+  $("as-of").value = "";
+  runParser();
+});
+$("run").addEventListener("click", () => { overrides = {}; unitOverrides = {}; runParser(); });
+$("recheck").addEventListener("click", runParser);
+$("download").addEventListener("click", saveWorkbook);
+$("show-all").addEventListener("change", drawLines);
+$("show-all-units").addEventListener("change", drawUnits);
+
+// How big the one-time download is, from the build's own manifest (not a number typed into this page).
+fetch("/try/vendor/manifest.json").then((r) => r.json()).then((m) => {
+  const total = Object.entries(m.files).reduce((s, [, n]) => s + n, 0);
+  $("size-note").textContent = `The first run downloads the Python engine once: up to about ${Math.round(total / 1048576)} MB, from this site, not a third party. After that your browser keeps it.`;
+}).catch(() => {});

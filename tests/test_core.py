@@ -306,7 +306,13 @@ def test_workbook_has_every_tab_and_traces_numbers():
     for i, name in enumerate(("larkspur-flats-rent-roll.xlsx", "larkspur-flats-t12.xlsx"), start=1):
         assert src.cell(row=n + 3 + i, column=2).value == name
         assert src.cell(row=n + 3 + i, column=3).value == hashlib.sha256(load(name)[0]).hexdigest()
-    assert src.max_row == n + 5
+    # Then every warning threshold in use, each marked "source" (cited lender rule) or "default" (ours, adjustable).
+    from oyu.thresholds import THRESHOLDS
+    assert src.cell(row=n + 7, column=1).value == "Warning thresholds"
+    for i, t in enumerate(THRESHOLDS, start=1):
+        assert src.cell(row=n + 7 + i, column=1).value == t.basis
+        assert src.cell(row=n + 7 + i, column=2).value.startswith(t.key + " = ")
+    assert src.max_row == n + 7 + len(THRESHOLDS)
     mapped = wb["T-12 (mapped)"]
     assert mapped.cell(row=2, column=19).value.startswith("T12!")  # source row ref
 

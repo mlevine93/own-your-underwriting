@@ -33,6 +33,22 @@ jobs:
       - name: Coverage on synthetic property-management exports
         run: python scripts/coverage.py
 
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: Build the "try it" page (parser + Pyodide, served from our own domain)
+        run: npm run build
+      - name: Site tests, incl. the parser running under Pyodide against the sample's answers
+        run: npm test
+
   docker:
     runs-on: ubuntu-latest
     steps:

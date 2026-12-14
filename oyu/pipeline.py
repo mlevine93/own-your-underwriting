@@ -13,6 +13,7 @@ from .readers import read_grid, read_sheets
 from .reconcile import Check, reconcile
 from .rentroll import RentRoll, parse_rent_roll, pick_sheet
 from .t12 import T12, parse_t12
+from .thresholds import DEFAULTS, Thresholds, using
 
 
 @dataclass
@@ -24,6 +25,7 @@ class Report:
     checks: list[Check] = field(default_factory=list)  # rent roll vs T-12 reconciliation
     # (which file, file name, SHA-256, size in bytes): proves which exact files a workbook came from. The files are not kept.
     inputs: list[tuple[str, str, str, int]] = field(default_factory=list)
+    thresholds: Thresholds = DEFAULTS  # the warning thresholds this report was checked against (oyu/thresholds.py)
 
     @property
     def errors(self) -> list[Flag]:
@@ -43,7 +45,19 @@ def process(
     as_of: date | None = None,
     mapping: Mapping | None = None,
     unit_status: dict[str, str] | None = None,
+    thresholds: Thresholds | None = None,
 ) -> Report:
+    with using(thresholds) as th:
+        report = _process(rent_roll, t12, as_of, mapping, unit_status)
+    report.thresholds = th
+    changed = [t.key for t, _, c in th.rows() if c]
+    if changed:
+        report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
+                                 f"{', '.join(changed)}. The Sources tab lists every threshold in use."))
+    return report
+
+
+def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
     flags: list[Flag] = []

@@ -34,7 +34,7 @@ from openpyxl.workbook.defined_name import DefinedName
 
 from . import __version__
 from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS
-from .reconcile import CLOSE_SHARE, GPR_TOLERANCE, NET_RENT_TOLERANCE, NON_REVENUE_TOLERANCE_PTS, VACANCY_TOLERANCE_PTS
+from .thresholds import fmt_value
 
 if TYPE_CHECKING:
     from .pipeline import Report
@@ -910,6 +910,9 @@ def _t12_formulas(ctx: Ctx) -> dict[str, str]:
 
 def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
     rep = ctx.report
+    th = rep.thresholds
+    GPR_TOLERANCE, VACANCY_TOLERANCE_PTS = th["recon_gpr_tolerance"], th["recon_vacancy_tolerance_pts"]
+    NON_REVENUE_TOLERANCE_PTS, NET_RENT_TOLERANCE, CLOSE_SHARE = th["recon_non_revenue_tolerance_pts"], th["recon_net_rent_tolerance"], th["recon_close_share"]
     ws = book.sheet("Reconciliation", grid=False)
     cols = ["Check", "Rent roll", "T-12", "Difference", "Tolerance", "Result", "How it was computed"]
     _title_block(book, ws, ctx, "Rent roll vs T-12", len(cols))
@@ -962,7 +965,7 @@ def _reconciliation_tab(book: Book, ctx: Ctx) -> None:
     end = 5 + len(rep.checks)
     ws.conditional_formatting.add(f"A6:F{end}", FormulaRule(formula=['$F6="CHECK"'], fill=SEV_FILL["warning"]))
     ws.conditional_formatting.add(f"F6:F{end}", FormulaRule(formula=['$F6="CLOSE"'], fill=SEV_FILL["info"]))
-    ws.cell(row=end + 2, column=1, value=f"Percent checks are in points of gross potential rent. A CHECK is a gap for a human to look at, not an error: rents move and units turn during a year. CLOSE = passes but uses more than {CLOSE_SHARE:.0%} of its tolerance. Tolerances are our defaults, set in oyu/reconcile.py.").font = _font(GREY, italic=True)
+    ws.cell(row=end + 2, column=1, value=f"Percent checks are in points of gross potential rent. A CHECK is a gap for a human to look at, not an error: rents move and units turn during a year. CLOSE = passes but uses more than {CLOSE_SHARE:.0%} of its tolerance. Tolerances are our adjustable defaults, not industry standards; the Sources tab lists each one and how to change it.").font = _font(GREY, italic=True)
     ws.freeze_panes = "B6"
     _widths(ws, [52, 13, 13, 11, 11, 9, 80])
     _print_setup(ws)
@@ -1553,6 +1556,15 @@ def _sources_tab(book: Book, ctx: Ctx) -> None:
             book.value(ws, r + i, 2, name, color=BLACK)
             book.value(ws, r + i, 3, digest, color=GREY)
             book.value(ws, r + i, 4, f"{size:,} bytes", color=GREY)
+    r = len(ctx.report.metrics) + 3 + (len(ctx.report.inputs) + 2 if ctx.report.inputs else 0)
+    c = ws.cell(row=r, column=1, value="Warning thresholds")
+    c.font, c.fill = _font(NAVY, True), SECTION_FILL
+    ws.cell(row=r, column=3, value="What decides when a flag shows. \"source\" = a published lender rule, cited. \"default\" = our starting point, not an "
+            "industry standard: change it with a thresholds file (oyu --export-thresholds, then --thresholds). Thresholds never change a number.").font = _font(GREY, italic=True)
+    for i, (t, v, changed) in enumerate(ctx.report.thresholds.rows(), start=1):
+        book.value(ws, r + i, 1, t.basis + (" (yours)" if changed else ""), color=BLACK)
+        book.value(ws, r + i, 2, f"{t.key} = {fmt_value(t, v)}", color=BLACK)
+        book.value(ws, r + i, 3, f"{t.what} {t.why}", color=GREY)
     ws.freeze_panes = "A2"
     _widths(ws, [14, 48, 100, 18])
 

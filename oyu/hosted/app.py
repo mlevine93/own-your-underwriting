@@ -175,8 +175,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception as e:  # stats must never break a run
             log.warning("stats write failed: %s", type(e).__name__)
 
-    async def hosted_run(user: dict, team: dict, rent_roll, t12, as_of, mapping, overrides, run_ticket) -> tuple[Report, object, dict, str]:
+    async def hosted_run(user: dict, team: dict, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds=None) -> tuple[Report, object, dict, str]:
         rr, tt, mf = await core._read(rent_roll), await core._read(t12), await core._read(mapping)
+        thf = await core._read(thresholds)
         if rr is None and tt is None:
             raise HTTPException(422, "Upload a rent roll, a T-12, or both.")
         fp = tokens.files_fingerprint(rr, tt)
@@ -189,7 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise over
         saved = store.saved_lines(team["id"]) if PLANS[team["plan"]]["saved_mappings"] else None
         try:
-            report, m = core.run(rr, tt, mf, as_of, overrides, saved)
+            report, m = core.run(rr, tt, mf, as_of, overrides, saved, thf)
             payload = core.review_payload(report)
         except HTTPException:
             stat("unreadable", team, rr, tt, mf=mf)
@@ -210,6 +211,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"X-OYU-Run": ticket, "X-OYU-Usage": usage_text(team)}
 
     # ---- pages: sign-up and log-in -------------------------------------------------------------
+    @app.get("/api/thresholds")
+    def thresholds_file() -> Response:
+        return core.thresholds_file()
+
     @app.get("/health")
     def health() -> dict:
         return {"ok": True, "version": __version__, "hosted": True, "stripe_mode": "live" if s.stripe_live else "test"}
@@ -313,18 +318,19 @@ Your files are processed in memory and never stored.</p>
     @app.post("/api/review")
     async def review(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
                      as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
-                     overrides: str | None = Form(None), run_ticket: str | None = Form(None)):
+                     overrides: str | None = Form(None), run_ticket: str | None = Form(None),
+                     thresholds: UploadFile | None = File(None)):
         user, team = need(request)
-        _, _, payload, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket)
+        _, _, payload, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         return JSONResponse(payload, headers=run_headers(store.team(team["id"]), ticket))
 
     @app.post("/process")
     async def process_upload(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
                              as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
-                             overrides: str | None = Form(None), run_ticket: str | None = Form(None),
+                             overrides: str | None = Form(None), run_ticket: str | None = Form(None), thresholds: UploadFile | None = File(None),
                              save_mapping: str | None = Form(None)):
         user, team = need(request)
-        report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket)
+        report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         if save_mapping == "1" and overrides and PLANS[team["plan"]]["saved_mappings"]:
             ov = json.loads(overrides)
             store.save_lines(team["id"], {str(k): str(v) for k, v in ov.items() if str(v) in CATEGORY_NAMES})
@@ -334,10 +340,10 @@ Your files are processed in memory and never stored.</p>
     @app.post("/api/fill")
     async def fill_upload(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
                           as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
-                          overrides: str | None = Form(None), run_ticket: str | None = Form(None),
+                          overrides: str | None = Form(None), run_ticket: str | None = Form(None), thresholds: UploadFile | None = File(None),
                           template: UploadFile | None = File(None), fill_map: UploadFile | None = File(None)):
         user, team = need(request)
-        report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket)
+        report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         return await core.fill_response(report, template, fill_map, run_headers(store.team(team["id"]), ticket))
 
     @app.post("/api/mapping")

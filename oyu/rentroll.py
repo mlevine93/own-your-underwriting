@@ -16,6 +16,7 @@ from datetime import date, datetime
 from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid, excel_serial_date, parse_date
+from .thresholds import current
 
 # Field -> header names. Exact matches win over "contains" matches.
 FIELDS: dict[str, list[str]] = {
@@ -775,8 +776,7 @@ def _read_beds(u: Unit, row: list[Cell], cols: dict[str, int], fp_cell: Cell | N
 
 
 DATE_CHECK_METRIC = "Units with a lease date issue"
-MAX_LEASE_MONTHS = 36  # longer than this is flagged as a likely typo; multifamily leases are rarely past 24 months
-OLDEST_YEAR = 1980  # a lease date before this is almost surely a typo
+# Lease date limits (rr_max_lease_months, rr_oldest_lease_year, rr_future_lease_years) are in oyu/thresholds.py.
 
 
 def _months(a: date, b: date) -> int:
@@ -785,6 +785,8 @@ def _months(a: date, b: date) -> int:
 
 def _lease_date_checks(units: list[Unit], as_of: date, flags: list[Flag]) -> list[Unit]:
     """Plain checks on each unit's lease dates. Each problem is a warning naming the cell; nothing is changed."""
+    th = current()
+    MAX_LEASE_MONTHS, OLDEST_YEAR, FUTURE_YEARS = int(th["rr_max_lease_months"]), int(th["rr_oldest_lease_year"]), int(th["rr_future_lease_years"])
     bad: list[Unit] = []
     future: list[Unit] = []
     for u in units:
@@ -792,7 +794,7 @@ def _lease_date_checks(units: list[Unit], as_of: date, flags: list[Flag]) -> lis
         issues = []
         for d, what, ref in ((s, "lease start", u.refs.get("lease_start")), (e, "lease end", u.refs.get("lease_end")),
                              (u.move_in, "move-in", u.refs.get("move_in"))):
-            if d and (d.year < OLDEST_YEAR or d.year > as_of.year + 10):
+            if d and (d.year < OLDEST_YEAR or d.year > as_of.year + FUTURE_YEARS):
                 issues.append((f"{what} {d.isoformat()} looks like a typo", ref))
         if s and e and e <= s:
             issues.append((f"lease end {e.isoformat()} is on or before lease start {s.isoformat()}", u.refs.get("lease_end")))
@@ -856,8 +858,8 @@ def _concession_flags(units: list[Unit], cols: dict[str, int], columns: dict[str
             continue
         if u.status != "occupied":
             flags.append(Flag("info", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} on a unit that isn't occupied; left out of the concession totals.", u.concession_ref))
-        elif u.rent and u.concession > 0.5 * u.rent:
-            flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} is more than half the rent ({u.rent:,.2f}). "
+        elif u.rent and u.concession > current()["rr_concession_rent_share"] * u.rent:
+            flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} is more than {current()['rr_concession_rent_share']:.0%} of the rent ({u.rent:,.2f}). "
                               "It may be a one-time or whole-lease amount, not monthly; check it.", u.concession_ref))
         elif not u.rent:
             flags.append(Flag("info", "rent_roll", f"Unit {u.unit}: concession {u.concession:,.2f} with no in-place rent; left out of the concession totals.", u.concession_ref))
@@ -888,6 +890,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             raise ValueError(f"Unit {k}: status '{v}' should be one of {', '.join(UNIT_STATUSES)}.")
     result = Result()
     flags = result.flags
+    hi, lo = current()["rr_rent_high_multiple"], current()["rr_rent_low_multiple"]  # rent vs market typo check (oyu/thresholds.py)
     found = _find_header(grid)
     if not found:
         raise ValueError(
@@ -1091,10 +1094,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: market rent missing.", mkt_ref or unit_cell.ref))
         if status == "occupied" and "rent" in cols and not rent and rent_ref not in unreadable_refs:
             flags.append(Flag("warning", "rent_roll", f"Unit {uid}: occupied but in-place rent is blank or zero.", rent_ref or unit_cell.ref))
-        if status == "occupied" and mkt and rent and u.subsidized and (rent > 2 * mkt or rent < 0.5 * mkt):
-            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: subsidized ({u.subsidy}); in-place rent {rent:,.0f} is far from market {mkt:,.0f}. The rent column may show only the resident's share; check the subsidy (HAP) portion.", rent_ref))
-        elif status == "occupied" and mkt and rent and (rent > 2 * mkt or rent < 0.5 * mkt):
-            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f}; check for a typo.", rent_ref))
+        far = bool(status == "occupied" and mkt and rent and (rent > hi * mkt or rent < lo * mkt))
+        if far and u.subsidized:
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: subsidized ({u.subsidy}); in-place rent {rent:,.0f} is far from market {mkt:,.0f} (outside {lo:g}x to {hi:g}x). The rent column may show only the resident's share; check the subsidy (HAP) portion.", rent_ref))
+        elif far:
+            flags.append(Flag("warning", "rent_roll", f"Unit {uid}: in-place rent {rent:,.0f} is far from market {mkt:,.0f} (outside {lo:g}x to {hi:g}x); check for a typo.", rent_ref))
 
     for k in unit_status:  # a hand-set status for a unit that isn't in this file
         flags.append(Flag("warning", "rent_roll", f"A status was set for unit {k} on the review screen, but this rent roll has no unit {k}; ignored."))
@@ -1156,6 +1160,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     if unknown:
         m.append(Metric("Units with unrecognized status", len(unknown), "See Flags"))
     m.append(Metric("Physical occupancy", len(occ) / total, "Occupied units / total units"))
+    agency = current()["agency_min_physical_occupancy"]
+    if agency is not None and round(len(occ) / total, 6) < agency:
+        flags.append(Flag("info", "rent_roll", f"Physical occupancy is {len(occ) / total:.1%}, under the {agency:.0%} Fannie Mae requires for a DUS loan "
+                          "(Guide Part II, 107.01; it must hold for the 3 months before commitment too). Fannie counts only residents who have moved in "
+                          "and started paying, so its number can only be lower than this one. Agency debt may not be available yet."))
 
     sq = [u.sqft for u in units if u.sqft]
     if sq:
@@ -1203,7 +1212,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     if "lease_start" in cols or "lease_end" in cols:
         bad = _lease_date_checks(units, as_of, flags)
         m.append(Metric(DATE_CHECK_METRIC, len(bad), "Units whose lease dates fail a check on the Flags tab (end on or before start, typo years, "
-                        f"a lease over {MAX_LEASE_MONTHS} months, move-in after lease start, a vacant unit with a current resident)"))
+                        f"a lease over {int(current()['rr_max_lease_months'])} months, move-in after lease start, a vacant unit with a current resident)"))
 
     # Unit mix
     groups: dict[str, list[Unit]] = defaultdict(list)

@@ -18,8 +18,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.formparsers import MultiPartParser
 
 from . import __version__
-from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
+from .coa import Mapping
+from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
+from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides  # noqa: F401  (re-exported)
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
@@ -103,6 +105,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label>T-12 <small>.xlsx, .csv or text PDF, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
+<label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
 {extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
@@ -275,53 +278,24 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
     return data, f.filename
 
 
-def build_mapping(mf: tuple[bytes, str] | None, overrides: str | None, saved_lines: dict[str, str] | None = None) -> Mapping:
-    """Mapping in use: uploaded file (or built-in rules), then saved team lines, then on-screen overrides.
-    Raises ValueError / JSONDecodeError for anything it can't read."""
-    m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
-    if saved_lines:
-        m = m.with_lines(saved_lines)
-    if overrides:
-        ov = json.loads(overrides)
-        if not isinstance(ov, dict):
-            raise ValueError("overrides must be an object of line item -> category")
-        m = m.with_lines({str(k): str(v) for k, v in ov.items()})
-    return m
-
-
-UNITS_KEY = "__units__"  # inside the overrides JSON: rent roll statuses set on the review screen, unit -> status
-
-
-def split_overrides(overrides: str | None) -> tuple[str | None, dict[str, str] | None]:
-    """(T-12 line overrides as JSON, unit statuses). Unit statuses ride in the same form field so every endpoint gets them."""
-    if not overrides:
-        return overrides, None
-    ov = json.loads(overrides)
-    if not isinstance(ov, dict) or UNITS_KEY not in ov:
-        return overrides, None
-    units = ov.pop(UNITS_KEY)
-    if not isinstance(units, dict):
-        raise ValueError("unit statuses must be an object of unit -> status")
-    return json.dumps(ov), {str(k): str(v) for k, v in units.items()}
-
-
-def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None) -> tuple[Report, Mapping]:
-    """Build the mapping and run the pipeline on uploads already read into memory."""
+def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+    """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status)
+        th = load_thresholds(thf[0]) if thf else None
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
 
 
-async def _inputs(rent_roll, t12, as_of, mapping, overrides) -> tuple[Report, Mapping]:
+async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
     mf = await _read(mapping)
-    return run(rr, tt, mf, as_of, overrides)
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds))
 
 
 @app.post("/process")
@@ -331,9 +305,10 @@ async def process_upload(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -373,11 +348,12 @@ async def fill_upload(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
     template: UploadFile | None = File(None),
     fill_map: UploadFile | None = File(None),
 ):
     """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     return await fill_response(report, template, fill_map)
 
 
@@ -404,66 +380,6 @@ async def fill_response(report: Report, template: UploadFile | None, fill_map: U
     )
 
 
-def review_payload(report: Report) -> dict:
-    """What the review screen needs: summary, flags, T-12 lines and the category list."""
-    P = report.t12.period if report.t12 else "T-12"
-    A = report.t12.annual if report.t12 else "T-12"
-    wanted = ("Total units", "Physical occupancy", "Leased %", "Exposure %", "Market rent, all units (monthly)", "Subsidized / affordable units", "In-place rent, subsidized units (monthly)", "Concessions, occupied units (monthly)", f"Total income ({P})", f"Total operating expenses ({P})", f"NOI ({P})",
-              f"NOI ({A})", "NOI (T-3 annualized)")
-    summary = []
-    for _, m in report.metrics:
-        if m.name in wanted and m.value is not None:
-            pct = "occupancy" in m.name.lower() or "%" in m.name
-            summary.append({"name": m.name, "value": m.value, "text": f"{m.value:.1%}" if pct else f"{m.value:,.0f}"})
-    if report.rent_roll and report.rent_roll.as_of:
-        summary.insert(0, {"name": "Rent roll as of", "value": None, "text": report.rent_roll.as_of.isoformat()})
-    summary.append({"name": "Flags", "value": None, "text": report.flag_summary})
-    flagged = {f.ref for f in report.flags if f.severity in ("error", "warning") and f.ref}
-    lines = []
-    if report.t12:
-        for it in report.t12.items:
-            lines.append({
-                "label": it.label, "section": it.section or "", "category": it.category, "reason": it.reason,
-                "total": it.total, "row_ref": it.row_ref,
-                "needs_review": it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged or (bool(it.total_ref) and it.total_ref in flagged),
-            })
-    units = []
-    if report.rent_roll:
-        for u in report.rent_roll.units:
-            units.append({
-                "unit": u.unit, "status": u.status, "raw_status": u.raw_status, "market_rent": u.market_rent, "rent": u.rent,
-                "lease_end": u.lease_end.isoformat() if u.lease_end else ("MTM" if u.month_to_month else ""), "row_ref": u.row_ref,
-                "needs_review": u.status == "unknown" or u.row_ref in flagged or any(r in flagged for r in u.refs.values() if r),
-            })
-    return {
-        "summary": summary,
-        "units": units,
-        "flags": [{"severity": f.severity, "file": "Rent roll" if f.source == "rent_roll" else "T-12", "message": _for_web(f.message), "ref": f.ref}
-                  for f in report.flags if f.severity != "info"],
-        # The good news too: a user starts trusting the tool when they see it tie out.
-        "checks": [{"name": ("Rent roll: " if f.source == "rent_roll" else "T-12: ") + f.message.split(" ties to ")[0], "result": "OK",
-                    "detail": f"Ties to {f.message.split(' ties to ', 1)[1].rstrip('.')}" + (f" ({f.ref})" if f.ref else "")}
-                   for f in report.flags if f.severity == "info" and " ties to " in f.message]
-                  + [{"name": c.name, "result": c.result.upper(), "detail": _check_detail(c)} for c in report.checks],
-        "lines": lines,
-        "period": P,
-        "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
-    }
-
-
-def _for_web(message: str) -> str:
-    """Flag text written for the command line, reworded for the web page."""
-    return message.replace("in a mapping file (oyu --export-mapping)", "with \"Download my mapping file\" to reuse your choices")
-
-
-def _check_detail(c) -> str:
-    if c.difference is None:
-        return c.basis
-    fmt = (lambda v: f"{v:.1%}") if c.is_pct else (lambda v: f"{v:,.0f}")
-    diff = f"{c.difference * 100:+.1f} pts" if c.is_pct else f"{c.difference:+.1%}"
-    return f"Rent roll {fmt(c.rent_roll)}, T-12 {fmt(c.t12)}: {diff} (OK if {c.tolerance})"
-
-
 @app.post("/api/review")
 async def review(
     rent_roll: UploadFile | None = File(None),
@@ -471,9 +387,16 @@ async def review(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
 ):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     return JSONResponse(review_payload(report))
+
+
+@app.get("/api/thresholds")
+def thresholds_file() -> Response:
+    """Every warning threshold with its default and its source (or why it's ours), as a CSV to edit and upload back."""
+    return Response(content=export_thresholds(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-thresholds.csv"'})
 
 
 @app.post("/api/mapping")

@@ -27,8 +27,7 @@
       <a href="#options">Self-host or hosted</a>
       <a href="#pricing">Pricing</a>
       <a href="#faq">Questions</a>
-      <!-- The repo is private until Gate 4, so this link only works for collaborators today. -->
-      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
+      <!-- GitHub links come back at launch, when the repo goes public (PR 8 / launch runbook). The repo is private, so they 404 for visitors today. -->
     </nav>
   </div>
 </header>
@@ -42,7 +41,6 @@
   <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. No AI reads your numbers, and your files are never stored. Anything it can't read with confidence is flagged, never guessed.</p>
   <p class="actions">
     <a class="btn" href="#waitlist">Join the waitlist</a>
-    <a class="plain" href="https://github.com/mlevine93/own-your-underwriting">See the code on GitHub</a>
   </p>
   <ul class="proof" aria-label="What makes it different">
     <li><strong>No AI reads your numbers.</strong> Plain rules, so the same file gives the same answer every time.</li>
@@ -50,7 +48,7 @@
     <li><strong>Runs on your own computer.</strong> The deal file never has to leave your machine.</li>
     <li><strong>Accuracy numbers in the open.</strong> Including where it failed. <a href="#accuracy">See them</a>.</li>
   </ul>
-  <p class="note">Free and open source. Run it on your own computer today, or <a href="#waitlist">get on the list for the hosted version</a>.</p>
+  <p class="note">Free and open source. The code goes public on GitHub at launch; private beta testers run it on their own computers today. <a href="#waitlist">Get on the list</a> to hear first.</p>
   <figure class="shot hero-shot">
     <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="835" alt="Review screen for a 48-unit sample deal: summary numbers and two warnings. One for a T-12 line called Kiosk Revenue that matched no rule, with its source cell; one because the T-12's last month of rent runs 5.6% above the rent roll's in-place rent"></a>
     <figcaption>The review screen. One T-12 line didn't match any rule, so it's flagged with the cell it came from, and NOI still ties to the file. The second warning is a cross-check: the T-12's last month of rent runs 5.6% above what the rent roll's leases pay.</figcaption>
@@ -71,7 +69,7 @@
   <div class="grid four">
     <article class="card">
       <h3>Reads messy exports</h3>
-      <p>Excel or CSV. Title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, 13 or 24 month columns, losses printed as positives.</p>
+      <p>Excel, CSV or text PDF. Title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, 13 or 24 month columns, losses printed as positives.</p>
     </article>
     <article class="card">
       <h3>One clean workbook</h3>
@@ -120,8 +118,8 @@
   <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
   <div class="plainbox">
     <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
-    <p>Not in it yet: scanned PDFs, offering memos, debt and returns, multi-property files. The hosted version isn't live, so there are no accounts or billing yet.</p>
-    <p>Check every output against the Flags tab before you rely on it, and <a href="https://github.com/mlevine93/own-your-underwriting/issues">report what breaks</a>. Describe the problem; never send the file.</p>
+    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. The workbook has a first-pass pro forma and debt sizing, but treat those as a starting point to check against your own model. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Check every output against the Flags tab before you rely on it. Beta testers: report what breaks on GitHub. Describe the problem; never send the file.</p>
   </div>
 </section>
 
@@ -130,7 +128,7 @@
   <ol class="steps">
     <li>
       <h3>Upload</h3>
-      <p>A rent roll and a T-12, Excel or CSV, as they came out of the property management system. Add a rent roll date if you want lease expirations.</p>
+      <p>A rent roll and a T-12, Excel, CSV or text PDF, as they came out of the property management system. Add a rent roll date if you want lease expirations.</p>
     </li>
     <li>
       <h3>Review</h3>
@@ -142,7 +140,7 @@
     </li>
   </ol>
   <!-- Source: README.md "Run it"; pyproject.toml requires-python >= 3.11. -->
-  <p class="aside">Want to run it now? It needs Python 3.11 or newer. The full steps are in the <a href="https://github.com/mlevine93/own-your-underwriting#run-it">README</a>.</p>
+  <p class="aside">Want to run it now? It needs Python 3.11 or newer. The full steps are in the README, which goes public with the code at launch.</p>
   <pre><code>pip install -e .
 uvicorn oyu.web:app
 # open http://localhost:8000</code></pre>
@@ -187,7 +185,7 @@ uvicorn oyu.web:app
     </table>
   </div>
   <p class="aside">New files find new misses. In December a review on fresh made-up files found six more kinds of wrong number with no flag, like T&#8209;12 months printed newest-first and &ldquo;Pre-Leased&rdquo; units counted as occupied. All six are fixed and each is now a test. When the next one turns up, it gets listed here too.</p>
-  <p class="aside">The honest catch: I built these test files to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, and I wrote the fixes. A perfect score proves the fixes work on my versions, not on yours. Real files from the beta will be scored the same way, and the numbers go here whether they're good or bad. Re-run it yourself with <code>python scripts/coverage.py</code>, or read the <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/ACCURACY.md">full scorecard</a>.</p>
+  <p class="aside">The honest catch: I built these test files to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, and I wrote the fixes. A perfect score proves the fixes work on my versions, not on yours. Real files from the beta will be scored the same way, and the numbers go here whether they're good or bad. Once the code is public, re-run it yourself with <code>python scripts/coverage.py</code> or read the full scorecard in the repo.</p>
 </section>
 
 <section class="wrap" id="compare" aria-labelledby="cmp-h">
@@ -370,9 +368,6 @@ uvicorn oyu.web:app
   <div class="wrap foot-row">
     <p class="by">Made by Mack Levine. Also in the family: <a href="https://ownyouremail.io">Own Your Email</a>.</p>
     <p>
-      <a href="https://github.com/mlevine93/own-your-underwriting">GitHub</a>
-      <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/ROADMAP.md">Roadmap</a>
-      <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/LICENSE">License</a>
       <a href="https://mackloganlevine.com">mackloganlevine.com</a>
     </p>
   </div>

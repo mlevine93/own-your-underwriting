@@ -16,3 +16,7 @@ private/
 # landing page
 node_modules/
 waitlist.csv
+
+# "try it" page: built by site/scripts/build-try.mjs
+site/try/vendor/
+site/.cache/
