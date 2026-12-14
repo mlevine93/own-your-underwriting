@@ -184,3 +184,7 @@ sup a { display: inline-block; padding: 0 3px; }
 }
 .skip { min-height: 44px; display: inline-flex; align-items: center; }
 .cmp sup a, .better sup a, sup a { font-size: 13px; }
+
+/* Second button next to a main one (home hero: Try it now + Join the waitlist). */
+.btn.btn-alt { background: var(--surface); }
+.btn.btn-alt:hover { background: var(--canvas); }
