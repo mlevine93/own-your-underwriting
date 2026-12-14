@@ -19,6 +19,7 @@ from starlette.formparsers import MultiPartParser
 
 from . import __version__
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
+from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
@@ -103,6 +104,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label>T-12 <small>.xlsx, .csv or text PDF, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
+<label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
 {extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
@@ -305,23 +307,24 @@ def split_overrides(overrides: str | None) -> tuple[str | None, dict[str, str] |
     return json.dumps(ov), {str(k): str(v) for k, v in units.items()}
 
 
-def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None) -> tuple[Report, Mapping]:
-    """Build the mapping and run the pipeline on uploads already read into memory."""
+def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+    """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status)
+        th = load_thresholds(thf[0]) if thf else None
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
 
 
-async def _inputs(rent_roll, t12, as_of, mapping, overrides) -> tuple[Report, Mapping]:
+async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
     mf = await _read(mapping)
-    return run(rr, tt, mf, as_of, overrides)
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds))
 
 
 @app.post("/process")
@@ -331,9 +334,10 @@ async def process_upload(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -373,11 +377,12 @@ async def fill_upload(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
     template: UploadFile | None = File(None),
     fill_map: UploadFile | None = File(None),
 ):
     """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     return await fill_response(report, template, fill_map)
 
 
@@ -471,9 +476,16 @@ async def review(
     as_of: str | None = Form(None),
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
 ):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
     return JSONResponse(review_payload(report))
+
+
+@app.get("/api/thresholds")
+def thresholds_file() -> Response:
+    """Every warning threshold with its default and its source (or why it's ours), as a CSV to edit and upload back."""
+    return Response(content=export_thresholds(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-thresholds.csv"'})
 
 
 @app.post("/api/mapping")

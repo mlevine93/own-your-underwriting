@@ -24,7 +24,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fill-map", type=Path, metavar="CSV", help="Which cell gets which number: sheet,cell,key. Not needed if your template names its input cells oyu_<key>")
     p.add_argument("--overwrite-formulas", action="store_true", help="With --fill: also write into mapped cells that hold a formula (default: skip them)")
     p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
+    p.add_argument("--thresholds", type=Path, metavar="CSV", help="Your warning thresholds (key,value). Change when a check warns; never changes a number (see --export-thresholds)")
+    p.add_argument("--export-thresholds", type=Path, metavar="FILE", help="Write every warning threshold in use, with its source or why we picked it, to FILE and exit")
     a = p.parse_args(argv)
+    from .thresholds import export_thresholds, load_thresholds
+
+    try:
+        thresholds = load_thresholds(a.thresholds.read_bytes()) if a.thresholds else None
+    except (ValueError, OSError) as e:
+        print(f"oyu: {e}", file=sys.stderr)
+        return 2
+    if a.export_thresholds:
+        a.export_thresholds.write_text(export_thresholds(thresholds))
+        print(f"Wrote {a.export_thresholds}. Change a value in Excel, then pass it back with --thresholds.")
+        return 0
     mapping = load_mapping(a.mapping.read_bytes(), a.mapping.name) if a.mapping else DEFAULT_MAPPING
     if a.export_mapping:
         a.export_mapping.write_text(mapping.to_csv())
@@ -46,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:
             t12=(a.t12.read_bytes(), a.t12.name) if a.t12 else None,
             as_of=a.as_of,
             mapping=mapping,
+            thresholds=thresholds,
         )
     except (ValueError, OSError) as e:
         # A plain message, not a Python traceback: most users aren't developers.
