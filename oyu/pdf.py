@@ -156,9 +156,14 @@ def _lines(page_no: int, height: float, chars: list[_Char]) -> list[_Line]:
 
 
 def _is_furniture(line: _Line, first_page_texts: set[str]) -> bool:
+    """Page numbers, and titles / column headers that page 1 also prints, near the top or bottom of a later page.
+    A line with a standalone number is a data row, never furniture: in a rent roll with one row per charge, "rubs 78.00"
+    on page 2 reads exactly like a row on page 1 and must not be dropped."""
     if any(_PAGE_RE.search(s.text) for s in line.segs):
         return True
     if line.page > 1 and line.text in first_page_texts:
+        if any(parse_number(s.text.strip()) is not None for s in line.segs):
+            return False
         in_band = line.top < BAND * line.page_height or line.top > (1 - BAND) * line.page_height
         return in_band
     return False
