@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Try it in your browser | Own Your Underwriting</title>
-<meta name="description" content="Run Own Your Underwriting on a rent roll or T-12 right in your browser. Your files are read in this tab and never uploaded. No AI reads them.">
+<meta name="description" content="Run Own Your Underwriting on a rent roll and T-12 right in your browser and download the live Excel underwriting model. Your files are read in this tab and never uploaded.">
 <!-- PREVIEW ONLY: remove at launch, same as index.html. -->
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="/styles.css">
@@ -12,7 +12,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<meta name="theme-color" content="#f6f5f1">
+<meta name="theme-color" content="#f7f5ef">
 <script type="module" src="/try/try.js"></script>
 </head>
 <body>
@@ -32,8 +32,8 @@
 <main id="main">
 <section class="hero wrap narrow try-hero">
   <p class="eyebrow">Try it in your browser</p>
-  <h1>Run it on a real file. It never leaves your computer.</h1>
-  <p class="lede">This page runs the same parser as the app, inside this browser tab. Your rent roll and T&#8209;12 are read into the tab's memory and processed here. Nothing is uploaded or stored, and no AI reads your files.</p>
+  <h1>Underwrite a real deal. The file never leaves your computer.</h1>
+  <p class="lede">Pick a rent roll and T&#8209;12. This page runs the same engine as the app, inside this browser tab, and gives you the same Excel model: the cleaned numbers plus Quick Underwrite, Pro Forma and Deal Summary tabs to type your price and loan into. Nothing is uploaded or stored.</p>
 </section>
 
 <section class="wrap narrow try-panel" aria-labelledby="files-h">
@@ -69,6 +69,8 @@
     </div>
     <button class="btn" id="download" type="button">Download the workbook</button>
   </div>
+
+  <p class="error-banner hidden" id="error-banner" role="alert"></p>
 
   <div class="kpis" id="kpis"></div>
 
@@ -118,7 +120,7 @@
   <ul class="proof one">
     <li><strong>Watch the network.</strong> Open your browser's developer tools, go to the Network tab, and press Run. You'll see this site's own code load, and nothing go out with your file.</li>
     <li><strong>Pull the plug.</strong> Once the engine has loaded, turn off your Wi&#8209;Fi and run another file. It still works, because everything happens on your computer.</li>
-    <li><strong>No AI.</strong> The parser is plain rules you can read: header words, status words and a chart of accounts. The same file always gives the same answer.</li>
+    <li><strong>Same file, same answer.</strong> The parser is plain rules you can read: header words, status words and a chart of accounts. The same file always gives the same answer.</li>
   </ul>
   <p class="note">The browser version skips a few extras the installed app has: your own mapping and thresholds files, filling your own model template, and password-protected PDFs. Scanned PDFs (pictures of a report) aren't read anywhere; export the report as Excel, CSV or a regular PDF instead.</p>
 </section>

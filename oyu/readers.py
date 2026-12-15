@@ -10,12 +10,14 @@ from collections.abc import Iterator
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.utils import get_column_letter
 
 
@@ -130,8 +132,9 @@ def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
     so a caller that stops early never loads the rest."""
     name = Path(filename).name
     suffix = Path(filename).suffix.lower()
+    data = bytes(data)  # the browser page (Pyodide) hands over a memoryview, which has no .decode()
     if suffix in (".xlsx", ".xlsm"):
-        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        wb = _open_xlsx(data, name)
         try:
             for ws in wb.worksheets:
                 yield _sheet_grid(ws)
@@ -162,6 +165,15 @@ def read_sheets(data: bytes, filename: str) -> Iterator[Grid]:
     raise ValueError(f"Unsupported file type: {suffix or name}. Use .xlsx, .csv or a text-based .pdf.")
 
 
+def _open_xlsx(data: bytes, name: str):
+    """Open an .xlsx, or raise a plain ValueError a person can act on (a renamed .xls, a damaged or password-protected file)."""
+    try:
+        return load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+    except (zipfile.BadZipFile, KeyError, OSError, InvalidFileException) as e:
+        raise ValueError(f"{name} couldn't be opened as an Excel .xlsx file. It may be damaged, password-protected, "
+                         "or an older .xls renamed to .xlsx: open it in Excel and save it as .xlsx, then try again.") from e
+
+
 def _sheet_grid(ws) -> Grid:
     return [
         [Cell(_normalize(v), f"{ws.title}!{get_column_letter(c_idx)}{r_idx}") for c_idx, v in enumerate(row, start=1)]
@@ -173,7 +185,7 @@ def read_grid(data: bytes, filename: str, sheet: str | None = None) -> Grid:
     """Read the named sheet of an .xlsx (or the first one that holds a table, skipping a cover page), or a .csv, into a Grid.
     The rent roll reader goes further and picks the sheet where it finds a rent roll header (see rentroll.pick_sheet)."""
     if sheet and Path(filename).suffix.lower() in (".xlsx", ".xlsm"):
-        wb = load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        wb = _open_xlsx(bytes(data), Path(filename).name)
         grid = _sheet_grid(wb[sheet])
         wb.close()
         return grid
