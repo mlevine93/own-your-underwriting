@@ -50,6 +50,13 @@ LINES = [  # (printed label, key, T-12, Year 1). Income less expenses = NOI in b
     ("Net Operating Income", "noi", 497916, 633100),
 ]
 
+NARRATIVE_TEXT = [
+    "Sample Realty Advisors is pleased to present this 48-unit community, built in 1998 on a quiet street.",
+    "The property is currently 91.7% occupied and is offered at $10,250,000.",
+    "Broker estimates are not guaranteed. Buyers should verify all information.",
+]
+NARRATIVE = {"units": 48, "year_built": 1998, "occupancy": 0.917, "price": 10250000}
+
 
 def money(v: float) -> str:
     return f"({abs(v):,.0f})" if v < 0 else f"{v:,.0f}"
@@ -131,6 +138,18 @@ def main() -> None:
     c.showPage()
     c.save()
 
+    # Narrative only: the facts sit inside sentences, so the rules reader (line-start labels) finds none of them.
+    # This is the AI reader's test file (tests/test_om_ai.py); its answers are the NARRATIVE constants.
+    c = Canvas(str(OUT / "narrative.pdf"), pagesize=letter, invariant=1)
+    cover(c, "Confidential Offering Memorandum")
+    c.setFont(BOLD, 16)
+    c.drawString(72, H - 72, "The Opportunity")
+    c.setFont(FONT, 11)
+    for i, t in enumerate(NARRATIVE_TEXT):
+        c.drawString(72, H - 110 - 18 * i, t)
+    c.showPage()
+    c.save()
+
     expected = {
         "larkspur-flats-om.pdf": {
             "pages": 4,
@@ -139,6 +158,7 @@ def main() -> None:
             "lines": {k: dict(zip(COLS, vals)) for _, k, *vals in LINES},
         },
         "conflict.pdf": {"price_conflict": [10250000, 9900000], "pro_forma_noi_off_by": 5000},
+        "narrative.pdf": {"pages": 2, "facts": NARRATIVE},
     }
     (OUT / "expected.json").write_text(json.dumps(expected, indent=2) + "\n")
     print(f"Wrote {OUT}")

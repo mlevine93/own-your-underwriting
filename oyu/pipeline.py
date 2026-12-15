@@ -41,12 +41,14 @@ def process(
     unit_status: dict[str, str] | None = None,
     thresholds: Thresholds | None = None,
     om: tuple[bytes, str] | None = None,
+    om_ai: bool = False,
+    ai_client=None,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
     if om:
-        _add_om(report, om)
+        _add_om(report, om, om_ai, ai_client)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -88,11 +90,22 @@ def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
     return Report(rr, tt, flags, metrics, checks, inputs)
 
 
-def _add_om(report: Report, om: tuple[bytes, str]) -> None:
-    """Read the OM (rules only) and compare it with the rent roll and T-12. Broker numbers never change ours."""
+def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_client=None) -> None:
+    """Read the OM (rules, then the optional AI reader in oyu/om_ai.py) and compare it with the rent roll and T-12.
+    Broker numbers never change ours."""
     from .om import compare_flags, read_om
+    from .pdf import PdfError
 
-    memo = read_om(*om)
+    try:
+        memo = read_om(*om)
+    except PdfError:
+        if not om_ai:
+            raise
+        memo = None  # scanned: only the AI can look at it, and nothing it reads can be checked
+    if om_ai:
+        from .om_ai import add_ai
+
+        memo = add_ai(memo, om[0], om[1], ai_client)
     rr, tt = report.rent_roll, report.t12
     noi = None
     if tt and not tt.partial:

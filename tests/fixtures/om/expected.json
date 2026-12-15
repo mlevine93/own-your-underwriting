@@ -56,5 +56,14 @@
       9900000
     ],
     "pro_forma_noi_off_by": 5000
+  },
+  "narrative.pdf": {
+    "pages": 2,
+    "facts": {
+      "units": 48,
+      "year_built": 1998,
+      "occupancy": 0.917,
+      "price": 10250000
+    }
   }
 }
