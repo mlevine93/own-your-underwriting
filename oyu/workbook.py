@@ -1464,6 +1464,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _debt_schedule(book, ws)
     _breakeven(book, ws, ctx)
     _waterfall(book, ws)
+    _price_cap_grid(book, ws)
     ws.cell(row=37, column=1, value=(
         "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
         "management changes, and each line grows by the rates above unless you set its own there. "
@@ -1869,6 +1870,59 @@ def _waterfall(book: Book, ws) -> None:
         "Tier 1 pays capital back plus the preferred return, split by equity share. Above it the GP takes its promote off the top "
         "and the rest is split by equity share; with a second hurdle, the higher promote starts once the LP's IRR reaches it. "
         "Hurdles compound yearly on the cash flows here (yearly, not monthly). Promote earned = GP cash beyond its equity share.")
+    ).font = _font(GREY, italic=True)
+
+
+GR = WF_OUT + 11  # two-way sensitivity grid (price x exit cap) on the Pro Forma tab, below the waterfall
+GR_IRR = GR + 4  # first row of the levered IRR grid (5 prices down, 5 exit caps across in B-F)
+GR_EM = GR + 11  # first row of the equity multiple grid
+GR_FLOW = GR + 19  # first of the 25 cash-flow rows behind the grids
+
+
+def _price_cap_grid(book: Book, ws) -> None:
+    """Levered IRR and equity multiple at five prices (down) and five exit caps (across), each a step from your inputs.
+    Steps are typed; blank = no grid, so no spread is assumed. Each cell is its own row of cash flows below: year 0 moves
+    by the price change (the loan and closing costs stay as typed), the sale year re-prices the sale at that exit cap,
+    every other flow is row 31's. The middle cell is your levered IRR."""
+    u = f"{q(UW_SHEET)}!"
+    ws.cell(row=GR, column=1, value="Sensitivity: price x exit cap (levered)").font = _font(NAVY, True)
+    for r, label, fmt, note in ((GR + 1, "Price step ($)", MONEY, "Blank = no grid. $250,000 shows your price -$500,000 to +$500,000"),
+                                (GR + 2, "Exit cap step", '0.00%', "Blank = no grid. 0.25% shows your exit cap -0.50% to +0.50%")):
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    ps, cs = f"$B${GR + 1}", f"$B${GR + 2}"
+    on = f'AND(N({ps})>0,N({cs})>0,N($B$8)>0,N({u}$B$6)>0,$B$31<>"",$B$33<>"")'
+    caps = [f"$B$8+{k}*{cs}" if k else "$B$8" for k in SN_STEPS]
+    prices = [f"{u}$B$6+{k}*{ps}" if k else f"{u}$B$6" for k in SN_STEPS]
+    ex = f"INDEX($D$16:${PF_YEARS[-1]}$16,{HOLD})"
+    L = PF_TEN[-1]
+    for top, title in ((GR_IRR, "Levered IRR"), (GR_EM, "Equity multiple")):
+        _header_row(ws, top - 1, [f"{title}: price (down) x exit cap (across)", "", "", "", "", ""], {1})
+        for j, cap in enumerate(caps):
+            book.formula(ws, top - 1, 2 + j, f'IF(OR(NOT({on}),{cap}<=0),"",{cap})', "", '0.00%', bold=True)
+    for i, pr in enumerate(prices):
+        for top in (GR_IRR, GR_EM):
+            book.formula(ws, top + i, 1, f'IF(OR(NOT({on}),{pr}<=0),"",{pr})', "", MONEY, bold=True)
+    _header_row(ws, GR_FLOW - 1, ["Cash flows behind the grid (price, exit cap)", "Year 0"] + [f"Year {n}" for n in range(1, MAX_HOLD + 1)]
+                + ["Levered IRR", "Equity multiple"], {1})
+    for i, k in enumerate(SN_STEPS):
+        for j, kc in enumerate(SN_STEPS):
+            r = GR_FLOW + 5 * i + j
+            hp, hc = f"$A${GR_IRR + i}", f"{get_column_letter(2 + j)}${GR_IRR - 1}"
+            ws.cell(row=r, column=1, value=f"Price {k:+d} step(s), exit cap {kc:+d} step(s)" if k or kc else "Your price and exit cap")
+            book.formula(ws, r, 2, f'IF(OR({hp}="",{hc}=""),"",$B$31-({hp}-{u}$B$6))', "", MONEY)
+            for n, col in enumerate(PF_TEN):
+                book.formula(ws, r, 3 + n, f'IF($B{r}="","",{col}$31+IF({n + 1}={HOLD},({ex}/{hc}-{ex}/$B$8)*(1-N($B$9)),0))', "", MONEY)
+            book.formula(ws, r, 3 + MAX_HOLD, f'IF($B{r}="","",IFERROR(IRR(B{r}:{L}{r}),""))', "", PCT)
+            book.formula(ws, r, 4 + MAX_HOLD, f'IF(OR($B{r}="",N($B{r})>=0),"",SUM(C{r}:{L}{r})/-B{r})', "", '0.00"x"')
+            m, n_ = get_column_letter(3 + MAX_HOLD), get_column_letter(4 + MAX_HOLD)
+            book.formula(ws, GR_IRR + i, 2 + j, f'IF($B{r}="","",{m}{r})', "", PCT, bold=k == 0 and kc == 0)
+            book.formula(ws, GR_EM + i, 2 + j, f'IF($B{r}="","",{n_}{r})', "", '0.00"x"', bold=k == 0 and kc == 0)
+    ws.cell(row=GR_EM + 6, column=1, value=(
+        "The middle cell is your price and exit cap and matches the levered IRR above. A higher price is paid with more equity: the loan, "
+        "closing costs, NOI and taxes stay as typed (taxes reassessed on the price, Quick Underwrite rows 14-15, are not re-run here).")
     ).font = _font(GREY, italic=True)
 
 
