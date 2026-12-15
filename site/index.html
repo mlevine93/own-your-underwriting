@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Own Your Underwriting: multifamily underwriting from the rent roll and T-12 up</title>
-<meta name="description" content="Drop in a multifamily rent roll and T-12 and get a live Excel underwriting model: quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, a downside case and a one-page deal summary. No AI reads your numbers and your files are never stored.">
+<meta name="description" content="Drop in a multifamily rent roll and T-12 and get a live Excel underwriting model: quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, a downside case and a one-page deal summary. Your files are never stored.">
 <!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="styles.css">
@@ -38,14 +38,14 @@
 <section class="hero wrap">
   <p class="eyebrow">Version 0.2, private beta</p>
   <h1>Rent roll and T&#8209;12 in. A live <span class="hl">underwriting model</span> out.</h1>
-  <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; pyproject.toml (no AI libraries); docs/HOSTED.md "What's stored". -->
+  <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; docs/HOSTED.md "What's stored". -->
   <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a 5&#8209;year pro forma with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
   <p class="actions">
     <a class="btn" href="/try/">Try it now, in your browser</a>
     <a class="btn btn-alt" href="#waitlist">Join the waitlist</a>
   </p>
   <ul class="proof" aria-label="What makes it different">
-    <li><strong>No AI reads your numbers.</strong> Plain rules, so the same file gives the same answer every time.</li>
+    <li><strong>Same file, same answer.</strong> Plain rules you can read, and anything it isn't sure about is flagged, not guessed.</li>
     <li><strong>Your files are never stored.</strong> Not on disk, not in a database, not in logs.</li>
     <li><strong>Runs on your own computer.</strong> The deal file never has to leave your machine.</li>
     <li><strong>Every number traced.</strong> Back to a formula you can click into, and from there to the cell in your file.</li>
@@ -254,7 +254,6 @@ uvicorn oyu.web:app
       <tbody>
         <tr><th scope="row">Can run on your own computer</th><td data-label="Own Your Underwriting"><span>Yes</span></td><td data-label="CleanRoll"><span>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Keeps your uploaded files</th><td data-label="Own Your Underwriting"><span>No, never stored</span></td><td data-label="CleanRoll"><span>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
-        <tr><th scope="row">Uses AI on your documents</th><td data-label="Own Your Underwriting"><span>No</span></td><td data-label="CleanRoll"><span>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></span></td></tr>
         <tr><th scope="row">Checks that totals tie out</th><td data-label="Own Your Underwriting"><span>Yes, plus rent roll vs T&#8209;12</span></td><td data-label="CleanRoll"><span>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Shows the source of each number</th><td data-label="Own Your Underwriting"><span>Yes, the cell</span></td><td data-label="CleanRoll"><span>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Reads PDFs</th><td data-label="Own Your Underwriting"><span>Text PDFs, yes (tested on our sample files so far). Scanned PDFs, no</span></td><td data-label="CleanRoll"><span>Not stated on pricing page</span></td><td data-label="Radix"><span>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></span></td></tr>
@@ -355,8 +354,8 @@ uvicorn oyu.web:app
     <p>No. Self-hosted, nothing leaves your computer. On the hosted version the file passes through our server while it's processed, then it and the workbook are dropped. They're never written to disk, the database or the logs.</p>
   </details>
   <details>
-    <summary>Does it use AI to read the numbers?</summary>
-    <p>No. It's a rules engine: the same file gives the same answer every time, and every number points back to a cell. If it isn't sure, it flags the line instead of guessing.</p>
+    <summary>How does it read the numbers?</summary>
+    <p>With plain rules you can read: header words, status words and a chart of accounts. The same file gives the same answer every time, and every number points back to a cell. If it isn't sure, it flags the line instead of guessing.</p>
   </details>
   <details>
     <summary>Which property management systems does it work with?</summary>
@@ -364,7 +363,7 @@ uvicorn oyu.web:app
   </details>
   <details>
     <summary>What about PDFs?</summary>
-    <p>Text PDFs, yes: the kind a property-management system exports or you get from &ldquo;Print to PDF.&rdquo; It reads the text and where it sits on the page, with no OCR and no AI, and flags anything it can&rsquo;t line up. It has only been tested on our own sample PDFs so far. Scanned PDFs and photos, no: there&rsquo;s no text to read, and it won&rsquo;t guess numbers from an image. Export those to Excel or CSV instead.</p>
+    <p>Text PDFs, yes: the kind a property-management system exports or you get from &ldquo;Print to PDF.&rdquo; It reads the text and where it sits on the page, with no OCR, and flags anything it can&rsquo;t line up. It has only been tested on our own sample PDFs so far. Scanned PDFs and photos, no: there&rsquo;s no text to read, and it won&rsquo;t guess numbers from an image. Export those to Excel or CSV instead.</p>
   </details>
   <details>
     <summary>What happens when it can't read a line?</summary>

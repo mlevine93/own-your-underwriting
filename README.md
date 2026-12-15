@@ -12,7 +12,7 @@ Free, open-source rent roll and T-12 cleanup for multifamily underwriting: every
 
 *The sample deal, with two T-12 lines renamed so no rule knows them. Both get flagged instead of guessed. Pick a category, press Recheck, the flags clear and NOI still ties at 487,916.*
 
-- **No AI reads your numbers.** Plain, readable rules, so the same file gives the same answer every time.
+- **Same file, same answer.** Plain, readable rules, and anything it isn't sure about is flagged, not guessed.
 - **Your files are never stored.** Processed in memory and thrown away.
 - **Runs on your own computer.** The deal file never has to leave your machine.
 - **Accuracy numbers in the open,** misses included: [docs/ACCURACY.md](docs/ACCURACY.md).
@@ -49,7 +49,7 @@ The honest catch: the same person built the test files and wrote the fixes, so a
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR, no AI); see [PDFs](#pdfs) below. It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR); see [PDFs](#pdfs) below. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
