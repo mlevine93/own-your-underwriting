@@ -33,6 +33,8 @@ args = [
     # uvicorn and the PDF reader load parts of themselves by name, which PyInstaller can't see.
     "--collect-submodules", "uvicorn",
     "--collect-data", "pdfminer",
+    "--collect-data", "docx",
+    "--collect-data", "pptx",
     "--hidden-import", "python_multipart",
     "--hidden-import", "multipart",
     # Not used by the desktop app; keeps the hosted version's billing and database code out of the bundle.

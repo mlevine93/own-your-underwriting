@@ -37,6 +37,12 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Deal Summary tab, second in the workbook: one page with the file numbers (units, occupancy, in-place rent, NOI, flags), pricing and going-in cap, value at your target cap rate, debt (LTV, debt yield, DSCR, max loan and binding limit), base and downside returns. Every line links to the tab that works it out; only the value at your target cap is computed here. Blank inputs leave lines blank.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### IC memo and deck (Dec 15, 2026)
+- `oyu-report model.xlsx` (and a new section on the web page) turns a finished workbook into an investment committee memo (Word and Markdown) and a 9-slide PowerPoint deck: deal at a glance, rent roll and unit mix, in-place operations, 5-year pro forma with an NOI chart, debt and returns (base and downside, exit cap sensitivity), items to review from the Flags tab, a page for the thesis, business plan and market, and a slide listing the cell behind every number.
+- Every number is a value saved in the workbook, found by its row label and printed with its cell. Blank cells print as a dash. No market data is added; the thesis and market sections are left for the deal team.
+- A workbook saved without results (by a program that doesn't calculate) is refused with a plain message, so the memo never shows dashes where there are numbers. The command line recalculates it in LibreOffice when that's installed.
+- New dependencies: python-docx and python-pptx (both MIT).
+
 ### Fill your own template (Dec 11, 2026)
 - `oyu ... --fill my-model.xlsx --fill-map map.csv`, or "Fill your own model" on the web page: our numbers go into a copy of your own underwriting template, in the cells your map names (or cells you've named `oyu_<key>`). Only those cells change; charts, macros, validation and every other part of the file are copied unchanged. Formula cells are skipped unless you say otherwise; blank keys stay blank. See docs/TEMPLATES.md.
 

@@ -49,6 +49,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)
 - `tests/test_audit_dec15.py` Dec 15 outside-audit fixes: CSV from the browser (memoryview), plain error for a damaged .xlsx, levered returns blank without a rate or with no equity (Pro Forma B29 says why), red error note in row 4 of every summary tab
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
+- `oyu/report.py` + `oyu/deck.py` IC memo (Markdown, Word) and deck (PowerPoint) from a finished, saved workbook (`oyu-report`, web `/api/report`): figures found by row label on Deal Summary / Summary / Quick Underwrite / Pro Forma / Unit Mix / Operating Statement, each printed with its cell; blank = dash; no market data; thesis/market are placeholders. Refuses a workbook with no saved results (CLI recalcs in LibreOffice if installed; web never writes to disk). Deck follows DESIGN.md, no shape styles (no shadows). If you rename a Deal Summary label, update `report.deal_figs`. Tested in `tests/test_report.py`
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
 
 ## Commands

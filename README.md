@@ -105,6 +105,10 @@ docker run --rm -p 127.0.0.1:8000:8000 oyu
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
+## IC memo and deck
+
+Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.
+
 ## Share a file safely
 
 `oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
