@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Own Your Underwriting: multifamily underwriting from the rent roll and T-12 up</title>
-<meta name="description" content="Drop in a multifamily rent roll and T-12 and get a live Excel underwriting model: quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, a downside case and a one-page deal summary. Your files are never stored.">
+<meta name="description" content="Drop in a multifamily rent roll and T-12 and get a live Excel underwriting model: quick underwrite, debt sizing, a 10-year cash flow with a sale and IRR, a downside case and a one-page deal summary. Your files are never stored.">
 <!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="styles.css">
@@ -39,7 +39,7 @@
   <p class="eyebrow">Version 0.2, private beta</p>
   <h1>Rent roll and T&#8209;12 in. A live <span class="hl">underwriting model</span> out.</h1>
   <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; docs/HOSTED.md "What's stored". -->
-  <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a line&#8209;by&#8209;line 5&#8209;year pro forma with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
+  <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a line&#8209;by&#8209;line 10&#8209;year cash flow with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
   <p class="actions">
     <a class="btn" href="/try/">Try it now, in your browser</a>
     <a class="btn btn-alt" href="#waitlist">Join the waitlist</a>
@@ -83,8 +83,8 @@
       <p>Type your lender's max LTV, min DSCR and min debt yield, and it tells you the biggest loan and which limit binds. A year-by-year debt schedule handles interest-only years, a floating rate with a cap, and a refinance.</p>
     </article>
     <article class="card">
-      <h3>5-year pro forma, line by line</h3>
-      <p>Revenue from gross potential rent down, with your rent growth each year and each loss as a % of GPR. Every expense line grows at its own rate. Sources and uses at closing sets your equity. A sale at the end of year 5 on your exit cap, unlevered and levered IRR, equity multiple and cash-on-cash.</p>
+      <h3>10-year pro forma, line by line</h3>
+      <p>Revenue from gross potential rent down, with your rent growth each year and each loss as a % of GPR. Every expense line grows at its own rate. Sources and uses at closing sets your equity. Pick a hold from 1 to 10 years and it sells at the end on your exit cap, with breakeven occupancy each year, unlevered and levered IRR, equity multiple and cash-on-cash.</p>
     </article>
     <article class="card">
       <h3>Value-add renovations</h3>
@@ -346,7 +346,7 @@ uvicorn oyu.web:app
 
   <details>
     <summary>Is it an underwriting model or just a cleanup tool?</summary>
-    <p>Both. The cleanup is the foundation; on top of it the workbook builds a quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, value-add renovations, exit cap sensitivity, a downside case and a one-page deal summary, all as live Excel formulas, with revenue and every expense line built year by year. It's a first underwriting, so check it against your firm's model before you rely on it. If you have your own model, point it at the Model Link tab.</p>
+    <p>Both. The cleanup is the foundation; on top of it the workbook builds a quick underwrite, debt sizing, a 10-year pro forma with a sale at the hold you pick and IRR, value-add renovations, exit cap sensitivity, a downside case and a one-page deal summary, all as live Excel formulas, with revenue and every expense line built year by year. It's a first underwriting, so check it against your firm's model before you rely on it. If you have your own model, point it at the Model Link tab.</p>
   </details>
 
   <details>
