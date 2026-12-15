@@ -60,6 +60,7 @@ KEPT_FIGS: list[str] = PIPELINE_FIGS + [
 ]
 
 MAX_NAME = 120
+MAX_COMPARE = 4
 MAX_NOTES = 4000
 
 
@@ -75,6 +76,79 @@ def workspace_from_env() -> Path | None:
     """The workspace folder named in OYU_WORKSPACE, or None (private mode)."""
     v = os.environ.get(ENV, "").strip()
     return Path(v).expanduser() if v else None
+
+
+# ---------------------------------------------------------------- the desktop app's on/off switch
+#
+# The double-click app can turn saved deals on from the page, so nobody needs a command line. The choice is remembered
+# in a small settings file (the folder path, nothing else) so the next launch starts the same way. Only oyu-app reads
+# it; `uvicorn oyu.web:app` and the hosted app never do.
+
+SETTINGS_ENV = "OYU_SETTINGS"  # tests point this at a temp file
+DESKTOP_ENV = "OYU_DESKTOP"  # set by oyu-app only: the page may show the on/off switch
+
+
+def is_desktop() -> bool:
+    return os.environ.get(DESKTOP_ENV) == "1"
+
+
+def settings_path() -> Path:
+    v = os.environ.get(SETTINGS_ENV, "").strip()
+    if v:
+        return Path(v).expanduser()
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "Own Your Underwriting" / "settings.json"
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "own-your-underwriting" / "settings.json"
+
+
+def default_folder() -> Path:
+    """Where the page suggests keeping saved deals: Documents/Own Your Underwriting Deals."""
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "Own Your Underwriting Deals"
+
+
+def saved_workspace() -> Path | None:
+    """The folder the desktop app was last told to use, or None (off, or no settings file)."""
+    try:
+        v = json.loads(settings_path().read_text(encoding="utf-8")).get("workspace")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(v) if isinstance(v, str) and v else None
+
+
+def remember_workspace(folder: Path | None) -> None:
+    """Write the on/off choice (the folder, or None for off). Never touches the deals themselves."""
+    p = settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"workspace": str(folder) if folder else None}, indent=2), encoding="utf-8")
+
+
+def turn_on(folder: str | os.PathLike | None) -> Path:
+    """Check the folder, create it if needed, switch saved deals on for this run and remember it. Returns the folder."""
+    raw = str(folder or "").strip().strip('"')
+    path = Path(raw).expanduser() if raw else default_folder()
+    if not path.is_absolute():
+        raise WorkspaceError("Type the full folder path, like C:\\Users\\you\\Documents\\Deals.")
+    if path.exists() and not path.is_dir():
+        raise WorkspaceError(f"{path} is a file, not a folder.")
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".oyu-write-check"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as e:
+        raise WorkspaceError(f"Can't save to {path} ({type(e).__name__}). Pick another folder.") from None
+    path = path.resolve()
+    os.environ[ENV] = str(path)
+    remember_workspace(path)
+    return path
+
+
+def turn_off() -> None:
+    """Switch saved deals off for this run and the next launches. The folder and its deals stay where they are."""
+    os.environ.pop(ENV, None)
+    remember_workspace(None)
 
 
 def _slug(name: str) -> str:
@@ -323,6 +397,37 @@ class Workspace:
             w.writerow(row)
         return out.getvalue()
 
+    def compare(self, deal_ids: list[str]) -> dict:
+        """Two to four deals side by side: one row per kept number, one column per deal (its latest version). Each cell
+        is the saved figure with its cell, or None when that deal's workbook doesn't have the row."""
+        ids = list(dict.fromkeys(i for i in deal_ids if i))
+        if not 2 <= len(ids) <= MAX_COMPARE:
+            raise WorkspaceError(f"Pick 2 to {MAX_COMPARE} deals to compare.")
+        ds = [self.get(i) for i in ids]
+        rows = []
+        for k in KEPT_FIGS:
+            cells = [((d["latest"] or {}).get("figs") or {}).get(k) for d in ds]
+            label = next((c["label"] for c in cells if c), k)
+            rows.append({"key": k, "label": label, "cells": cells})
+        head = [{"id": d["id"], "name": d["name"], "stage_name": d["stage_name"], "version": (d["latest"] or {}).get("n")} for d in ds]
+        return {"deals": head, "rows": rows}
+
+    def compare_csv(self, deal_ids: list[str]) -> str:
+        c = self.compare(deal_ids)
+        out = io.StringIO()
+        w = csv.writer(out)
+        hdr = ["Line"]
+        for d in c["deals"]:
+            hdr += [f"{d['name']} (v{d['version']}, {d['stage_name']})", "Cell"]
+        w.writerow(hdr)
+        for r in c["rows"]:
+            row = [r["label"]]
+            for cell in r["cells"]:
+                v = (cell or {}).get("value")
+                row += ["" if v is None else v, (cell or {}).get("ref", "")]
+            w.writerow(row)
+        return out.getvalue()
+
 
 def _num(f: dict | None) -> float | None:
     if not f:
@@ -355,6 +460,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--stage", help="default: screening for a new deal, unchanged for a new version", choices=[k for k, _ in STAGES])
     a.add_argument("--deal", help="deal id: save as a new version of this deal")
     sub.add_parser("list", help="show the pipeline")
+    c = sub.add_parser("compare", help="2 to 4 deals side by side (latest versions), as a CSV")
+    c.add_argument("deals", nargs="+")
+    c.add_argument("--out", help="file to write (default: print it)")
     s = sub.add_parser("stage", help="move a deal to another stage")
     s.add_argument("deal")
     s.add_argument("stage", choices=[k for k, _ in STAGES])
@@ -396,6 +504,13 @@ def main(argv: list[str] | None = None) -> int:
             if ds:
                 print(f"Active: {ru['active']} deal(s), {ru['units']:,.0f} units, {money(ru['price'])} in price"
                       + (f" ({ru['price_blank']} with no price yet)" if ru["price_blank"] else ""))
+        elif args.cmd == "compare":
+            text = ws.compare_csv(args.deals)
+            if args.out:
+                Path(args.out).write_text(text, encoding="utf-8", newline="")
+                print(f"Wrote {args.out}")
+            else:
+                sys.stdout.write(text)
         elif args.cmd == "stage":
             d = ws.update(args.deal, stage=args.stage)
             print(f"{d['name']} is now {d['stage_name']}.")
