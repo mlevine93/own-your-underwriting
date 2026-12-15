@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Own Your Underwriting: rent roll and T-12 cleanup that never keeps your files</title>
-<meta name="description" content="Turn a multifamily rent roll and T-12 into one clean workbook. No AI reads your numbers, your files are never stored, and it runs on your own computer. Every number traced to its cell.">
+<title>Own Your Underwriting: multifamily underwriting from the rent roll and T-12 up</title>
+<meta name="description" content="Drop in a multifamily rent roll and T-12 and get a live Excel underwriting model: quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, a downside case and a one-page deal summary. Your files are never stored.">
 <!-- PREVIEW ONLY: remove this tag, the X-Robots-Tag header in vercel.json and the Disallow in robots.txt at launch (Gate 4). -->
 <meta name="robots" content="noindex, nofollow">
 <link rel="stylesheet" href="styles.css">
@@ -12,7 +12,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="theme-color" content="#f6f5f1">
+<meta name="theme-color" content="#f7f5ef">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -21,6 +21,7 @@
   <div class="wrap top-row">
     <a class="mark" href="#main"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
     <nav aria-label="Page sections">
+      <a href="#model">The model</a>
       <a href="#how">How it works</a>
       <a href="#accuracy">Accuracy</a>
       <a href="#compare">Compare</a>
@@ -36,36 +37,81 @@
 
 <section class="hero wrap">
   <p class="eyebrow">Version 0.2, private beta</p>
-  <h1>Clean up the rent roll and T&#8209;12. Keep the file to yourself.</h1>
-  <!-- Source: README.md opening line and "The accuracy rules"; pyproject.toml (no AI libraries); docs/HOSTED.md "What's stored". -->
-  <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. No AI reads your numbers, and your files are never stored. Anything it can't read with confidence is flagged, never guessed.</p>
+  <h1>Rent roll and T&#8209;12 in. A live <span class="hl">underwriting model</span> out.</h1>
+  <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; docs/HOSTED.md "What's stored". -->
+  <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a line&#8209;by&#8209;line 5&#8209;year pro forma with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
   <p class="actions">
     <a class="btn" href="/try/">Try it now, in your browser</a>
     <a class="btn btn-alt" href="#waitlist">Join the waitlist</a>
   </p>
   <ul class="proof" aria-label="What makes it different">
-    <li><strong>No AI reads your numbers.</strong> Plain rules, so the same file gives the same answer every time.</li>
+    <li><strong>Same file, same answer.</strong> Plain rules you can read, and anything it isn't sure about is flagged, not guessed.</li>
     <li><strong>Your files are never stored.</strong> Not on disk, not in a database, not in logs.</li>
     <li><strong>Runs on your own computer.</strong> The deal file never has to leave your machine.</li>
-    <li><strong>Accuracy numbers in the open.</strong> Including where it failed. <a href="#accuracy">See them</a>.</li>
+    <li><strong>Every number traced.</strong> Back to a formula you can click into, and from there to the cell in your file.</li>
   </ul>
   <p class="note">Free and open source. The code goes public on GitHub at launch; private beta testers run it on their own computers today. <a href="#waitlist">Get on the list</a> to hear first.</p>
   <figure class="shot hero-shot">
-    <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="835" alt="Review screen for a 48-unit sample deal: summary numbers and two warnings. One for a T-12 line called Kiosk Revenue that matched no rule, with its source cell; one because the T-12's last month of rent runs 5.6% above the rent roll's in-place rent"></a>
-    <figcaption>The review screen. One T-12 line didn't match any rule, so it's flagged with the cell it came from, and NOI still ties to the file. The second warning is a cross-check: the T-12's last month of rent runs 5.6% above what the rent roll's leases pay.</figcaption>
+    <a href="shots/deal-summary.webp"><img src="shots/deal-summary.webp" srcset="shots/deal-summary-640.webp 640w, shots/deal-summary-960.webp 960w, shots/deal-summary.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="1194" alt="Deal Summary tab of the Excel workbook for a 48-unit sample deal: units, occupancy, average rent and NOI from the files; price, cap rates and value at a target cap; loan, LTV, debt yield, DSCR, max loan and the binding limit; base case IRR, equity multiple and sale price; downside case IRR, equity multiple and lowest DSCR. Each line names the tab it comes from"></a>
+    <figcaption>The Deal Summary tab. The top block comes straight from the rent roll and T&#8209;12. Price, loan, rate, lender limits, growth, exit cap and the downside shocks are example inputs we typed into the yellow cells; every other number is a formula you can follow back.</figcaption>
   </figure>
-  <!-- Screenshots: oyu web app on main, run on samples/larkspur-flats-* with "Parking Income" renamed "Kiosk Revenue", retaken Dec 11, 2026 after the rent cross-check landed (PR 22). -->
-  <p class="caption">Screenshots use Larkspur Flats, the made-up 48-unit sample deal in the repo. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".</p>
+  <!-- Screenshot: workbook from main (oyu.pipeline.to_workbook) on samples/larkspur-flats-*, Dec 15, 2026. Example inputs: price 8,600,000; loan 5,590,000 at 6.25%, 30-yr amortization; reserves $300/unit; lender max LTV 70%, min DSCR 1.25x, min debt yield 8%; income and expense growth 3%; exit cap 6.00%; selling costs 2%; target cap 5.75%; downside +2% income loss, -0.5% income growth, +0.5% expense growth, +0.25% exit cap. Recalculated and rendered in LibreOffice. -->
+  <p class="caption">Screenshots use Larkspur Flats, the made-up 48-unit sample deal in the repo. The inputs above are examples, not a recommendation.</p>
 </section>
 
 <section class="wrap narrow" aria-labelledby="why-h">
   <h2 id="why-h">Why I built it</h2>
-  <p>I'm Mack Levine. I've spent about a decade in institutional multifamily: acquisitions, JVs, preferred equity, asset management and dispositions. Every deal starts the same way, with a rent roll and a T-12 in whatever shape the property manager's system exported, and cleanup before you can trust a single number.</p>
-  <p>I wanted a tool that does that cleanup the same way every time, shows its work, and runs on your own machine so a confidential file never has to leave it. So I built one and made it free.</p>
+  <p>I'm Mack Levine. I've spent about a decade in institutional multifamily: acquisitions, JVs, preferred equity, asset management and dispositions. Every deal starts the same way, with a rent roll and a T-12 in whatever shape the property manager's system exported, and hours of cleanup before you can even start the model.</p>
+  <p>I wanted one tool that takes those files all the way to a first underwriting: cleans them the same way every time, builds the model with formulas you can check, and runs on your own machine so a confidential file never has to leave it. So I built one and made it free.</p>
+</section>
+
+<section class="wrap" id="model" aria-labelledby="model-h">
+  <h2 id="model-h">The underwriting model</h2>
+  <!-- Source: oyu/workbook.py (_deal_summary_tab, _quick_underwrite_tab, _debt_sizing_block, _pro_forma_tab, _rehab_block, _exit_cap_sensitivity, _downside_case, _unit_mix_tab, _expirations_tab, _operating_statement_tab, _model_link_tab); oyu/rentroll.py (loss-to-lease, trade-outs, concessions); docs/TEMPLATES.md. -->
+  <p class="price-lede">One Excel workbook, built on your cleaned rent roll and T&#8209;12. Every input starts blank, so nothing is assumed for you, and every output is a formula, not a pasted number.</p>
+  <div class="grid">
+    <article class="card">
+      <h3>Deal summary</h3>
+      <p>One page: what the files say, price and going-in cap, value at your target cap, the debt, and base and downside returns. Each line links to the tab that works it out.</p>
+    </article>
+    <article class="card">
+      <h3>Quick underwrite</h3>
+      <p>Your price, loan, rate and amortization against the cleaned T&#8209;12. Swap in your own insurance and management fee, and your taxes or a reassessment on the price from your county's ratio and millage. Cap rate, debt yield, DSCR and cash flow after debt service.</p>
+    </article>
+    <article class="card">
+      <h3>Debt sizing</h3>
+      <p>Type your lender's max LTV, min DSCR and min debt yield. It works out the biggest loan each one allows, takes the lowest, and tells you which limit binds.</p>
+    </article>
+    <article class="card">
+      <h3>5-year pro forma, line by line</h3>
+      <p>Revenue from gross potential rent down, with your rent growth each year and each loss as a % of GPR. Every expense line grows at its own rate. A sale at the end of year 5 on your exit cap, unlevered and levered IRR, equity multiple and cash-on-cash.</p>
+    </article>
+    <article class="card">
+      <h3>Value-add renovations</h3>
+      <p>Units renovated per year, cost per unit and the rent premium. Costs go below NOI, premiums go into income, and the returns update.</p>
+    </article>
+    <article class="card">
+      <h3>Exit cap and downside</h3>
+      <p>Levered IRR at your exit cap and steps above and below it. A downside case with your own shocks to income, growth, expenses and exit cap, including the lowest DSCR over the hold.</p>
+    </article>
+    <article class="card">
+      <h3>Rent roll analysis</h3>
+      <p>Unit mix by floorplan and bedrooms, loss-to-lease on market-rate units, lease expirations by month in units and dollars, new vs renewal trade-outs, concessions and effective rent.</p>
+    </article>
+    <article class="card">
+      <h3>Operating statement</h3>
+      <p>The T&#8209;12 by category and month, with T&#8209;3 annualized, per unit and percent of income. Capex, reserves and debt service stay below NOI.</p>
+    </article>
+    <article class="card">
+      <h3>Your own model</h3>
+      <p>Already have a model? The Model Link tab puts the key numbers in fixed rows with Excel names, so your template can point at them on every deal.</p>
+    </article>
+  </div>
 </section>
 
 <section class="wrap" aria-labelledby="does-h">
-  <h2 id="does-h">What it does today</h2>
+  <h2 id="does-h">Clean numbers first</h2>
+  <p class="price-lede">A model is only as good as what goes in it. Before anything is underwritten, the files are cleaned, checked and tied out, and you see what it wasn't sure about.</p>
   <!-- Source: README.md "What it does", "Review and re-map", "Use your own chart of accounts". -->
   <div class="grid four">
     <article class="card">
@@ -73,8 +119,8 @@
       <p>Excel, CSV or text PDF. Title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, 13 or 24 month columns, losses printed as positives.</p>
     </article>
     <article class="card">
-      <h3>One clean workbook</h3>
-      <p>Summary, unit mix, clean rent roll, lease expirations, T-12 by category, every T-12 line mapped, reconciliation, flags and sources.</p>
+      <h3>Clean data tabs</h3>
+      <p>A clean rent roll, every T-12 line mapped to a category, reconciliation, flags and sources. The model tabs are built on these.</p>
     </article>
     <article class="card">
       <h3>Every number traced</h3>
@@ -102,13 +148,20 @@
     </article>
   </div>
 
+  <figure class="shot wide-shot">
+    <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="793" loading="lazy" alt="Review screen for a 48-unit sample deal: summary numbers and two warnings. One for a T-12 line called Kiosk Revenue that matched no rule, with its source cell; one because the T-12's last month of rent runs 5.6% above the rent roll's in-place rent"></a>
+    <figcaption>The review screen, before you download. One T-12 line didn't match any rule, so it's flagged with the cell it came from, and NOI still ties to the file. The second warning is a cross-check: the T-12's last month of rent runs 5.6% above what the rent roll's leases pay.</figcaption>
+  </figure>
+  <!-- Screenshots: oyu web app on main, run on samples/larkspur-flats-* with "Parking Income" renamed "Kiosk Revenue", retaken Dec 11, 2026 after the rent cross-check landed (PR 22), and again Dec 15, 2026 in the new look. -->
+  <p class="caption">For the flag example, one T-12 line in the Larkspur Flats sample ("Parking Income") was renamed "Kiosk Revenue".</p>
+
   <div class="shots">
     <figure class="shot">
-      <a href="shots/traced.webp"><img src="shots/traced.webp" srcset="shots/traced-640.webp 640w, shots/traced-960.webp 960w, shots/traced.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="817" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
+      <a href="shots/traced.webp"><img src="shots/traced.webp" srcset="shots/traced-640.webp 640w, shots/traced-960.webp 960w, shots/traced.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="816" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
       <figcaption>Every T-12 line: the category it went to, why, and the cell it came from</figcaption>
     </figure>
     <figure class="shot">
-      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" srcset="shots/review-fixed-640.webp 640w, shots/review-fixed-960.webp 960w, shots/review-fixed.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="1922" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors and 1 warning, the rent cross-check, plus the table of tie-outs and cross-checks"></a>
+      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" srcset="shots/review-fixed-640.webp 640w, shots/review-fixed-960.webp 960w, shots/review-fixed.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="1488" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors and 1 warning, the rent cross-check, plus the table of tie-outs and cross-checks"></a>
       <figcaption>After picking "Other income" and pressing Recheck, the Kiosk Revenue warning is gone. The rent cross-check warning stays, because it's about the numbers, not the mapping.</figcaption>
     </figure>
   </div>
@@ -119,7 +172,7 @@
   <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
   <div class="plainbox">
     <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
-    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. The workbook has a first-pass pro forma and debt sizing, but treat those as a starting point to check against your own model. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. There's no sources and uses table, partial interest-only period or floating-rate debt yet. Treat the model as a first underwriting to check against your own. The hosted version isn't live, so there are no accounts or billing yet.</p>
     <p>Check every output against the Flags tab before you rely on it. Beta testers: report what breaks on GitHub. Describe the problem; never send the file.</p>
   </div>
 </section>
@@ -136,8 +189,8 @@
       <p>See the summary, every flag, and any T-12 line it wasn't sure about. Pick a category and press Recheck.</p>
     </li>
     <li>
-      <h3>Download</h3>
-      <p>One workbook with every number traced. Save your mapping file too, so the next upload maps the same way.</p>
+      <h3>Underwrite</h3>
+      <p>Download the workbook and type your price, loan and assumptions into the yellow cells. Every tab recalculates. Save your mapping file too, so the next upload maps the same way.</p>
     </li>
   </ol>
   <!-- Source: README.md "Run it"; pyproject.toml requires-python >= 3.11. -->
@@ -201,7 +254,6 @@ uvicorn oyu.web:app
       <tbody>
         <tr><th scope="row">Can run on your own computer</th><td data-label="Own Your Underwriting"><span>Yes</span></td><td data-label="CleanRoll"><span>No. Hosted on Railway, files kept in Cloudflare R2<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Keeps your uploaded files</th><td data-label="Own Your Underwriting"><span>No, never stored</span></td><td data-label="CleanRoll"><span>Yes. Unpaid files deleted after 30 days; paid files stay in your account<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
-        <tr><th scope="row">Uses AI on your documents</th><td data-label="Own Your Underwriting"><span>No</span></td><td data-label="CleanRoll"><span>Yes, Anthropic's API; says it never trains on your files<sup><a href="#src-1">1</a></sup></span></td><td data-label="Radix"><span>Connects to Claude, ChatGPT and Copilot<sup><a href="#src-3">3</a></sup></span></td></tr>
         <tr><th scope="row">Checks that totals tie out</th><td data-label="Own Your Underwriting"><span>Yes, plus rent roll vs T&#8209;12</span></td><td data-label="CleanRoll"><span>Yes, a "Does it foot?" report<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Shows the source of each number</th><td data-label="Own Your Underwriting"><span>Yes, the cell</span></td><td data-label="CleanRoll"><span>Yes, click-to-verify<sup><a href="#src-2">2</a></sup></span></td><td data-label="Radix"><span>Not stated</span></td></tr>
         <tr><th scope="row">Reads PDFs</th><td data-label="Own Your Underwriting"><span>Text PDFs, yes (tested on our sample files so far). Scanned PDFs, no</span></td><td data-label="CleanRoll"><span>Not stated on pricing page</span></td><td data-label="Radix"><span>Yes, Excel and PDF<sup><a href="#src-3">3</a></sup></span></td></tr>
@@ -293,20 +345,25 @@ uvicorn oyu.web:app
   <h2 id="faq-h">Questions</h2>
 
   <details>
+    <summary>Is it an underwriting model or just a cleanup tool?</summary>
+    <p>Both. The cleanup is the foundation; on top of it the workbook builds a quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, value-add renovations, exit cap sensitivity, a downside case and a one-page deal summary, all as live Excel formulas, with revenue and every expense line built year by year. It's a first underwriting, not a replacement for your firm's model yet: there's no sources and uses table, partial interest-only period or floating-rate debt so far. If you have your own model, point it at the Model Link tab.</p>
+  </details>
+
+  <details>
     <summary>Do you keep my files?</summary>
     <p>No. Self-hosted, nothing leaves your computer. On the hosted version the file passes through our server while it's processed, then it and the workbook are dropped. They're never written to disk, the database or the logs.</p>
   </details>
   <details>
-    <summary>Does it use AI to read the numbers?</summary>
-    <p>No. It's a rules engine: the same file gives the same answer every time, and every number points back to a cell. If it isn't sure, it flags the line instead of guessing.</p>
+    <summary>How does it read the numbers?</summary>
+    <p>With plain rules you can read: header words, status words and a chart of accounts. The same file gives the same answer every time, and every number points back to a cell. If it isn't sure, it flags the line instead of guessing.</p>
   </details>
   <details>
     <summary>Which property management systems does it work with?</summary>
-    <p>It reads Excel and CSV exports. It's been tested on files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, not on real ones yet. If yours breaks, describe what happened in an issue and I'll build a test file in that shape and fix it.</p>
+    <p>It reads Excel, CSV and text PDF exports. It's been tested on files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports, not on real ones yet. If yours breaks, describe what happened in an issue and I'll build a test file in that shape and fix it.</p>
   </details>
   <details>
     <summary>What about PDFs?</summary>
-    <p>Text PDFs, yes: the kind a property-management system exports or you get from &ldquo;Print to PDF.&rdquo; It reads the text and where it sits on the page, with no OCR and no AI, and flags anything it can&rsquo;t line up. It has only been tested on our own sample PDFs so far. Scanned PDFs and photos, no: there&rsquo;s no text to read, and it won&rsquo;t guess numbers from an image. Export those to Excel or CSV instead.</p>
+    <p>Text PDFs, yes: the kind a property-management system exports or you get from &ldquo;Print to PDF.&rdquo; It reads the text and where it sits on the page, with no OCR, and flags anything it can&rsquo;t line up. It has only been tested on our own sample PDFs so far. Scanned PDFs and photos, no: there&rsquo;s no text to read, and it won&rsquo;t guess numbers from an image. Export those to Excel or CSV instead.</p>
   </details>
   <details>
     <summary>What happens when it can't read a line?</summary>

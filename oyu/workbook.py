@@ -213,6 +213,17 @@ def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
     ws.cell(row=3, column=1, value=_dates_line(rep)).font = _font(GREY, italic=True)
     for col in range(1, cols + 1):
         ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+    _error_banner(ws, rep)
+
+
+def _error_banner(ws, rep: Report) -> None:
+    """Row 4, in red, on every summary-style tab when the run has errors: the workbook still opens (flag, never block),
+    but nobody should read a number off it without seeing that something didn't tie."""
+    n = len(rep.errors)
+    if n:
+        ws.cell(row=4, column=1, value=(
+            f"{n} error(s): something in these files doesn't tie out (see the Flags tab). Check them before you rely on any number here.")
+        ).font = _font("B91C1C", True)
 
 
 def _property(rep: Report) -> tuple[str | None, str]:
@@ -1290,7 +1301,10 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
     # Year 0: unlevered = price, closing costs and cash spent at closing; levered = the equity from sources and uses.
     unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)+N($B${SU + 3})+N($B${SU + 4})))', "")}
-    lev = {"B": (f'IF(N({price})=0,"",-$B${SU + 17})', "")}
+    # A loan with no interest rate would be free money: debt service reads 0 and levered returns balloon. So levered
+    # returns stay blank until the rate is typed, and when the loan covers the whole cost (no equity, so no IRR).
+    no_lev = f'OR(N({price})=0,AND(N({loan})>0,N({rate})<=0),N($B${SU + 17})<=0)'
+    lev = {"B": (f'IF({no_lev},"",-$B${SU + 17})', "")}
     for c in five:
         last = c == "G"
         unlev[c] = (f"{c}19" + ('+IF(G24="",0,G24+G25)' if last else ""), inc0 - exp0)
@@ -1307,6 +1321,9 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
         book.formula(ws, r, 2, f, "", fmt, bold=True)
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
+    why = (f'IF(AND(N({loan})>0,N({rate})<=0),"Levered returns are blank: type the interest rate on Quick Underwrite (row 8).",'
+           f'IF(AND(N({price})>0,{price}+N($B$10)-N({loan})<=0),"Levered returns are blank: the loan covers the whole cost, so there is no equity.",""))')
+    book.formula(ws, 29, 2, why, "", "General").font = _font("B91C1C", True)
     _rehab_block(book, ws, ctx, row, years)
     _exit_cap_sensitivity(book, ws)
     _downside_case(book, ws, inc0, exp0)
@@ -1613,7 +1630,7 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
         "Green = link to another tab; black = worked out here. Blank = not typed yet on Quick Underwrite or Pro Forma. "
         "Nothing on this page is assumed.")).font = _font(GREY, italic=True)
     ws.freeze_panes = "A4"
-    _widths(ws, [40, 18, 70])
+    _widths(ws, [40, 22, 70])  # 22 fits "0 error(s), 1 warning(s)"
     _print_setup(ws, landscape=False)
 
 
@@ -1628,6 +1645,7 @@ def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
             "Every number is a formula back to the data tabs, or traced on the Sources tab.").font = _font(GREY, italic=True)
     for col in range(1, 5):
         ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+    _error_banner(ws, rep)
 
     def info(r: int, label: str, v: Any, note: str, fmt: str | None = None, color: str = BLUE) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
