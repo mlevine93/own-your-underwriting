@@ -1,8 +1,12 @@
 name: tests
 
+# Pushes to a PR branch are tested by the pull_request run; testing the push too ran every job twice and spent
+# double the Actions minutes (the repo is private, so minutes count against the account's allowance).
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
