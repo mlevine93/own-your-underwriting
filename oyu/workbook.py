@@ -1134,8 +1134,8 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         ("Price per sq ft", lambda c: f'IF(OR($B$6="",{sqft or 0}=0),"",$B$6/{sqft or 0})', MONEY2, "Price / rentable sq ft"),
         ("Loan-to-value", lambda c: 'IF(OR($B$6="",$B$6=0,$B$7=""),"",$B$7/$B$6)', PCT, "Loan / price"),
         ("Debt yield", lambda c: f'IF(OR($B$7="",$B$7=0),"",{c}23/$B$7)', '0.00%', "Underwritten NOI / loan"),
-        ("Annual debt service", lambda c: 'IF(OR($B$7="",$B$8=""),"",IF(OR($B$9="",$B$9=0),$B$7*$B$8,-PMT($B$8/12,$B$9*12,$B$7)*12))', MONEY,
-         "Interest-only: loan x rate. Amortizing: 12 monthly payments"),
+        ("Annual debt service", lambda c: f'IF(OR($B$7="",$B$8=""),"",{q(PF_SHEET)}!$C${DB + 15})', MONEY,
+         "Year 1 of the Pro Forma debt schedule: interest-only years, floating rate and amortization all count"),
         ("DSCR (net cash flow / debt service)", lambda c: f'IF(OR(B{r0 + 6}="",B{r0 + 6}=0),"",{c}25/B{r0 + 6})', '0.00"x"', "After reserves, before debt service"),
         ("Cash flow after debt service", lambda c: f'IF(B{r0 + 6}="","",{c}25-B{r0 + 6})', MONEY, "Net cash flow - debt service"),
     ]
@@ -1363,14 +1363,13 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     row(17, "Replacement reserves", {c: (f"N({u}$B$24)", 0.0) for c in five})
     row(18, "Capital spending (incl. renovations)", {c: (f"N({chr(ord('B') + i)}11)+{c}{RH + 6}", 0.0) for i, c in enumerate(five)})
     row(19, "Cash flow before debt service", {c: (f"{c}16-{c}17-{c}18", inc0 - exp0) for c in five}, bold=True)
-    row(20, "Debt service", {c: (f"N({u}$B$33)", 0.0) for c in five})
+    row(20, "Debt service", {c: (f"{c}{DB + 15}", 0.0) for c in five})
     row(21, "Cash flow after debt service", {c: (f"{c}19-{c}20", inc0 - exp0) for c in five}, bold=True)
 
     ws.cell(row=23, column=1, value="Sale at the end of year 5").font = _font(NAVY, True)
-    bal = (f"IF(N({loan})=0,0,IF(N({amort})=0,{loan},-FV({rate}/12,60,PMT({rate}/12,{amort}*12,{loan}),{loan})))")
     row(24, "Sale price (year-6 NOI / exit cap)", {"G": ('IF(N($B$8)=0,"",H16/$B$8)', "")})
     row(25, "Selling costs", {"G": ('IF(G24="","",-G24*N($B$9))', "")})
-    row(26, "Loan payoff", {"G": (f'IF(G24="","",-{bal})', "")})
+    row(26, "Loan payoff", {"G": (f'IF(G24="","",-G{DB + 18})', "")})
     row(27, "Net sale proceeds", {"G": ('IF(G24="","",G24+G25+G26)', "")}, bold=True)
 
     ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
@@ -1383,7 +1382,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     for c in five:
         last = c == "G"
         unlev[c] = (f"{c}19" + ('+IF(G24="",0,G24+G25)' if last else ""), inc0 - exp0)
-        lev[c] = (f"{c}21" + ("+N(G27)" if last else ""), inc0 - exp0)
+        lev[c] = (f"{c}21+{c}{DB + 22}" + ("+N(G27)" if last else ""), inc0 - exp0)  # + net refinance proceeds
     row(30, "Unlevered cash flows", unlev)
     row(31, "Levered cash flows", lev)
     outs = [
@@ -1403,6 +1402,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _exit_cap_sensitivity(book, ws)
     _downside_case(book, ws, inc0, exp0)
     _sources_uses(book, ws, ctx)
+    _debt_schedule(book, ws)
     ws.cell(row=37, column=1, value=(
         "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
         "management changes, and each line grows by the rates above unless you set its own there. "
@@ -1528,7 +1528,7 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
     put("exp", "Operating expenses", {c: ("C15" if i == 0 else f"{years[i - 1]}{R['exp']}*({ratio(c, years[i - 1], 15, '')}+N($B${DN + 3}))", exp0)
                                        for i, c in enumerate(years)})
     put("noi", "Net operating income", {c: (f"{c}{R['inc']}-{c}{R['exp']}", inc0 - exp0) for c in years}, bold=True)
-    put("cf", "Cash flow after debt service", {c: (f"{c}{R['noi']}-{c}17-{c}18-{c}20", inc0 - exp0) for c in five})
+    put("cf", "Cash flow after debt service (and any refinance)", {c: (f"{c}{R['noi']}-{c}17-{c}18-{c}20+{c}{DB + 22}", inc0 - exp0) for c in five})
     put("dscr", "DSCR (after reserves)", {c: (f'IF(N({c}20)=0,"",({c}{R["noi"]}-{c}17)/{c}20)', "") for c in five}, '0.00"x"')
     sale = f'IF(OR(N($B$8)=0,{cap}<=0),0,H{R["noi"]}/{cap}*(1-N($B$9))+N(G26))'
     flows = {"B": ("B31", "")}
@@ -1608,6 +1608,76 @@ def _sources_uses(book: Book, ws, ctx: Ctx) -> None:
         "pays the price, closing costs and cash spent at closing, but not loan fees or financing costs.")).font = _font(GREY, italic=True)
 
 
+DB = 106  # debt schedule on the Pro Forma tab, below sources and uses
+DB_INPUTS = [
+    (DB + 1, "Interest-only years", "0", "Blank = none (fully interest-only if amortization on Quick Underwrite is blank)"),
+    (DB + 2, "Floating rate: spread over the index", '0.00%', "Blank = fixed at the Quick Underwrite rate"),
+    (DB + 3, "Floating rate: index by year", '0.00%', "Years 1 to 5 across (C to G). Your forecast; used only with a spread"),
+    (DB + 4, "Rate cap strike (highest index you pay)", '0.00%', "Blank = no cap. The cap's cost goes in sources and uses"),
+    (DB + 5, "Refinance at the end of year", "0", "1 to 4. Blank = no refinance"),
+    (DB + 6, "Refinance loan amount ($)", MONEY, "The new loan. Pays off the old one; the rest goes to equity"),
+    (DB + 7, "Refinance interest rate", '0.00%', "Fixed"),
+    (DB + 8, "Refinance amortization (years)", "0", "Blank = interest-only"),
+    (DB + 9, "Refinance costs (% of new loan)", '0.00%', "Blank = none"),
+]
+
+
+def _debt_schedule(book: Book, ws) -> None:
+    """Year-by-year loan: rate (fixed, or index capped plus spread), interest-only years then amortizing on the remaining
+    term, an optional refinance at the end of a year, and the balance paid off at the sale. Debt service is computed as
+    12 monthly payments, so with the new inputs blank it equals the old fixed-rate loan exactly."""
+    ws.cell(row=DB, column=1, value="Debt schedule (yellow cells; blank = the Quick Underwrite loan as typed)").font = _font(NAVY, True)
+    for r, label, fmt, note in DB_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        for col in ("C", "D", "E", "F", "G") if r == DB + 3 else ("B",):
+            c = ws[f"{col}{r}"]
+            c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=8 if r == DB + 3 else 4, value=note).font = _font(GREY, italic=True)
+    u = f"{q(UW_SHEET)}!"
+    loan, rate, amort = f"N({u}$B$7)", f"N({u}$B$8)", f"N({u}$B$9)"
+    io, sp, cap, ry = f"N($B${DB + 1})", f"$B${DB + 2}", f"$B${DB + 4}", f"N($B${DB + 5})"
+    ramt, rrate, ram, rcost = f"N($B${DB + 6})", f"N($B${DB + 7})", f"N($B${DB + 8})", f"N($B${DB + 9})"
+    refi_ok = f"AND({ry}>=1,{ry}<=4,{ramt}>0)"
+    five = ["C", "D", "E", "F", "G"]
+    _header_row(ws, DB + 11, ["", ""] + [f"Year {i}" for i in range(1, 6)], {1})
+    rows = {"year": DB + 12, "rate": DB + 13, "begin": DB + 14, "ds": DB + 15, "int": DB + 16, "prin": DB + 17, "end": DB + 18,
+            "payoff": DB + 19, "new": DB + 20, "cost": DB + 21, "net": DB + 22}
+    R = rows
+
+    def put(key: str, label: str, f, val, fmt: str = MONEY, bold: bool = False) -> None:
+        ws.cell(row=R[key], column=1, value=label).font = _font(bold=bold)
+        for i, c in enumerate(five):
+            book.formula(ws, R[key], 3 + i, f(i, c), val, fmt, bold=bold)
+
+    for i, c in enumerate(five):
+        book.value(ws, R["year"], 3 + i, i + 1, "0", color=BLACK)
+    ws.cell(row=R["year"], column=1, value="Year")
+    after = lambda c: f"AND({refi_ok},{c}{R['year']}>{ry})"  # noqa: E731  this year is on the refinance loan
+    put("rate", "Interest rate", lambda i, c: (
+        f'IF({after(c)},{rrate},IF(AND({sp}<>"",{c}{DB + 3}<>""),IF({cap}="",{c}{DB + 3},MIN({c}{DB + 3},{cap}))+{sp},{rate}))'), 0.0, '0.00%')
+    put("begin", "Beginning balance", lambda i, c: f"{loan}" if i == 0 else
+        f"IF(AND({refi_ok},{five[i - 1]}{R['year']}={ry}),{ramt},{five[i - 1]}{R['end']})", 0.0)
+    # Amortizing months already paid before this year: original loan after its IO years; refinance loan since it began.
+    orig = (f"IF(OR({amort}=0,{c_}{R['year']}<={io}),{c_}{R['begin']}*{c_}{R['rate']},"
+            f"-PMT({c_}{R['rate']}/12,{amort}*12-12*MAX(0,{c_}{R['year']}-1-{io}),{c_}{R['begin']})*12)") if (c_ := "{c}") else ""
+    new = (f"IF({ram}=0,{c_}{R['begin']}*{c_}{R['rate']},"
+           f"-PMT({c_}{R['rate']}/12,{ram}*12-12*({c_}{R['year']}-1-{ry}),{c_}{R['begin']})*12)")
+    put("ds", "Debt service", lambda i, c: f"IF({c}{R['begin']}=0,0,IF({after(c)},{new.format(c=c)},{orig.format(c=c)}))", 0.0, bold=True)
+    put("end", "Ending balance", lambda i, c: (
+        f"IF({c}{R['begin']}=0,0,IF({c}{R['rate']}=0,{c}{R['begin']}-{c}{R['ds']},FV({c}{R['rate']}/12,12,{c}{R['ds']}/12,-{c}{R['begin']})))"), 0.0)
+    put("prin", "Principal paid", lambda i, c: f"{c}{R['begin']}-{c}{R['end']}", 0.0)
+    put("int", "Interest paid", lambda i, c: f"{c}{R['ds']}-{c}{R['prin']}", 0.0)
+    put("payoff", "Refinance: old loan paid off", lambda i, c: f"IF(AND({refi_ok},{c}{R['year']}={ry}),-{c}{R['end']},0)", 0.0)
+    put("new", "Refinance: new loan", lambda i, c: f"IF(AND({refi_ok},{c}{R['year']}={ry}),{ramt},0)", 0.0)
+    put("cost", "Refinance: costs", lambda i, c: f"-{c}{R['new']}*{rcost}", 0.0)
+    put("net", "Net refinance proceeds to equity", lambda i, c: f"SUM({c}{R['payoff']}:{c}{R['cost']})", 0.0, bold=True)
+    ws.cell(row=R["net"] + 2, column=1, value=(
+        "Debt service is 12 monthly payments. After the interest-only years the loan amortizes over what's left of its term. "
+        "A floating rate is your index forecast, capped at the strike, plus the spread. Net refinance proceeds go to equity in "
+        "the refinance year (row 31); a negative number means cash in to close the refinance. The year-5 ending balance is "
+        "paid off at the sale (row 26).")).font = _font(GREY, italic=True)
+
+
 VAL_SHEET = "Deal Summary"
 VAL_TARGET = 6  # target cap rate input row
 
@@ -1653,6 +1723,9 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("DSCR, year 1", f"{u}$B$34", '0.00"x"', "Quick Underwrite, after reserves"),
             ("Max loan from your lender's limits", f"{u}$B$46", MONEY, "Quick Underwrite debt sizing"),
             ("Binding limit", f"{u}$B$47", "General", "Quick Underwrite debt sizing"),
+            ("Interest-only years", f"{p}$B${DB + 1}", "0", "Pro Forma debt schedule input"),
+            ("Refinance at the end of year", f"{p}$B${DB + 5}", "0", "Pro Forma debt schedule input"),
+            ("Net refinance proceeds", f'IF(N({p}$B${DB + 5})=0,"",SUM({p}$C${DB + 22}:$G${DB + 22}))', MONEY, "Pro Forma debt schedule"),
         ]),
         ("Sources and uses", [
             ("Total uses", f"{p}$B${SU + 13}", MONEY, "Pro Forma sources and uses: price, closing and financing costs, cash spent at closing"),
