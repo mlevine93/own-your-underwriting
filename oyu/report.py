@@ -287,6 +287,8 @@ def deal_figs(m: Model) -> dict[str, Fig]:
         "dscr": m.find(DS, "DSCR, year 1"),
         "max_loan": m.find(DS, "Max loan", dollars=True, as_label="Max loan from your lender's limits"),
         "binding": m.find(DS, "Binding limit"),
+        "hold": m.find(DS, "Hold period (years)"),
+        "breakeven": m.find(DS, "Breakeven occupancy, year 1"),
         "irr_unlev": m.find(DS, "Unlevered IRR", after="Returns, base case"),
         "irr_lev": m.find(DS, "Levered IRR", after="Returns, base case"),
         "em": m.find(DS, "Equity multiple", after="Returns, base case"),
@@ -355,7 +357,14 @@ PF_ROWS = ["Total income", "Operating expenses", "Net operating income", "Replac
            "Cash flow before debt service", "Debt service", "Cash flow after debt service"]
 
 
+def _hold_years(m: Model) -> int | None:
+    """The hold in use, from the Deal Summary row (older workbooks have none: show every year)."""
+    v = m.find(DS, "Hold period (years)").value
+    return int(v) if isinstance(v, (int, float)) and 1 <= v <= 10 else None
+
+
 def pro_forma_table(m: Model) -> Table | None:
+    """Years 1 to the hold (cash flows after the sale are 0, so later years would only add noise)."""
     ws = m._rows(PF)
     if ws is None:
         return None
@@ -368,6 +377,9 @@ def pro_forma_table(m: Model) -> Table | None:
         return None
     ycols = [c for c in range(2, ws.max_column + 1)
              if isinstance(ws.cell(row=h, column=c).value, str) and re.fullmatch(r"Year ([1-9]|10)", ws.cell(row=h, column=c).value)]
+    hold = _hold_years(m)
+    if hold:
+        ycols = [c for c in ycols if int(str(ws.cell(row=h, column=c).value).split()[1]) <= hold]
     rows = []
     for lab in PF_ROWS:
         r = m._row_of(ws, lab, 1, h + 1)
@@ -520,12 +532,13 @@ def build_memo(m: Model) -> Memo:
     memo.sections.append(("Valuation", [facts([d["target_cap"], d["value_target"], d["value_unit"], d["price_less_value"],
                                                d["cap_t3"]])]))
     debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["breakeven"],) if f.ref]
     debt += [f for f in (d["io_years"], d["refi_year"], d["refi_proceeds"]) if f.ref]  # only where the workbook has them
     memo.sections.append(("Debt", [facts(debt)]))
     su = [f for f in (d["total_uses"], d["equity"], d["equity_pct"]) if f.ref]
     if su:
         memo.sections.append(("Sources and uses", [facts(su)]))
-    sec = [facts([d["irr_unlev"], d["irr_lev"], d["em"], d["coc"], d["exit_cap"], d["sale_price"],
+    sec = [facts([f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["coc"], d["exit_cap"], d["sale_price"],
                   d["dn_irr"], d["dn_em"], d["dn_dscr"]])]
     ec = exit_cap_table(m)
     if ec:
