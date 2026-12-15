@@ -211,7 +211,7 @@ def test_deck_slides_numbers_and_no_shadows():
     prs = Presentation(io.BytesIO(data))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
     assert len(prs.slides) == 9
-    for i, title in ((1, "Deal at a glance"), (4, "Five-year pro forma"), (8, "Where every number comes from")):
+    for i, title in ((1, "Deal at a glance"), (4, "5-year pro forma"), (8, "Where every number comes from")):
         assert title in texts[i]
     all_text = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     noi = round(T12["total_income"] - T12["total_expenses"])
@@ -240,3 +240,33 @@ def test_web_report_endpoint():
     assert r.status_code == 422 and "Open it in Excel" in r.json()["detail"]
     r = c.post("/api/report", files={"model": ("notes.txt", b"hi")}, data={"kind": "md"})
     assert r.status_code == 422
+
+
+@needs_lo
+def test_hold_period_trims_the_pro_forma_and_shows_in_memo_and_deck():
+    """A 7-year hold typed on Pro Forma B12: the memo and deck show years 1-7 only (flows after the sale are 0),
+    and the hold and year-1 breakeven occupancy are printed with their Deal Summary cells."""
+    from pptx import Presentation
+
+    from oyu.deck import to_pptx
+    from oyu.report import pro_forma_table
+
+    wb = load_workbook(io.BytesIO(filled_book()))
+    wb["Pro Forma"]["B12"] = 7
+    buf = io.BytesIO()
+    wb.save(buf)
+    data = recalculate(buf.getvalue())
+    m = Model(data, "hold7.xlsx")
+    d = deal_figs(m)
+    assert d["hold"].value == 7 and d["hold"].ref.startswith("Deal Summary!B")
+    assert d["breakeven"].ref.startswith("Deal Summary!B") and isinstance(d["breakeven"].value, float)
+    pf = pro_forma_table(m)
+    assert pf.header[1:] == [f"Year {i}" for i in range(1, 8)]
+    memo = build_memo(m)
+    assert_traceable(data, memo)
+    md = to_markdown(memo)
+    assert "| Hold period (years) | 7 |" in md and "Breakeven occupancy, year 1" in md
+    assert "Year 8" not in md
+    prs = Presentation(io.BytesIO(to_pptx(m)))
+    titles = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
+    assert "7-year pro forma" in titles[4]

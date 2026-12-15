@@ -258,9 +258,13 @@ def to_pptx(m: Model) -> bytes:
 
     # 5. Pro forma
     pf = pro_forma_table(m)
-    s = new_slide("Five-year pro forma", "Year 1 is the underwritten T-12; later years grow at the rates typed on the Pro Forma tab")
+    n = len(pf.header) - 1 if pf else 0
+    pf_title = f"{n}-year pro forma" if n else "Pro forma"
+    s = new_slide(pf_title, "Year 1 is the underwritten T-12; later years grow at the rates typed on the Pro Forma tab. "
+                  "The sale is at the end of the hold")
     if pf:
-        table(s, pf, Inches(0.5), Inches(2.0), Inches(12.33), row_h=Inches(0.34), size=10, first_w=Inches(3.6))
+        table(s, pf, Inches(0.5), Inches(2.0), Inches(12.33), row_h=Inches(0.34), size=10 if n <= 6 else 8,
+              first_w=Inches(3.6 if n <= 6 else 2.9))
         noi = next((r for r in pf.rows if r[0].value == "Net operating income"), None)
         if noi and all(isinstance(c.value, (int, float)) for c in noi[1:]):
             cd = CategoryChartData()
@@ -285,13 +289,14 @@ def to_pptx(m: Model) -> bytes:
             ca = ch.category_axis
             ca.tick_labels.font.size, ca.tick_labels.font.name = Pt(9), FONT
             ca.format.line.color.rgb = rgb(LINE)
-    footer(s, refs_of(*([pf] if pf else [])), "Five-year pro forma")
+    footer(s, refs_of(*([pf] if pf else [])), pf_title)
 
     # 6. Debt and returns
     s = new_slide("Debt and returns", "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
     debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["breakeven"],) if f.ref]
     debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
-    rets = [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
+    rets = [f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
     rt = Table("Returns", ["Returns", "Value"], [[Fig("", f.label, ""), f] for f in rets])
     table(s, dt, Inches(0.5), Inches(2.0), Inches(5.9), row_h=Inches(0.4), size=11)
