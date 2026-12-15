@@ -1,11 +1,15 @@
-/* Own Your Underwriting landing page. Same system as ownyouremail.io/welcome
+/* Own Your Underwriting landing page. Same system as ownyouremail.io and ownyourpost.io
    (the "Own Your ___" family): one stylesheet, no outside fonts or files.
-   Only the accent color and the mark differ. */
+   Colors: teal, gold and black (inspired by Jacksonville's NFL team colors; colors only, no marks).
+   Every token, rule and do/don't is in DESIGN.md at the repo root. Change colors there first. */
 :root {
-  --ink: #15181c; --ink-2: #414856; --line: #dcd9d1;
-  --canvas: #f6f5f1; --surface: #ffffff;
-  --accent: #63e6be; --accent-dark: #38d9a9; --accent-ink: #1c1917; --focus: #1f4fd8;
-  --warn-bg: #fff3bf; --ok: #2b8a3e; --bad: #c92a2a;
+  --ink: #101820; --ink-2: #4a5361; --line: #ddd8cc;
+  --canvas: #f7f5ef; --surface: #ffffff;
+  --teal: #006778; --teal-dark: #004f5c; --teal-tint: #e2f0f1;
+  --gold: #d7a22a; --gold-dark: #c4901c; --gold-tint: #fbf3dc; --gold-ink: #7a5a14;
+  --accent: var(--gold); --accent-dark: var(--gold-dark); --accent-ink: var(--ink); --focus: var(--teal);
+  --warn-bg: var(--gold-tint); --warn: #8a5a00; --ok: #157f3d; --bad: #b42318; --bad-bg: #fdecea;
+  --field: #8f8a7d;
   --radius: 14px;
   --font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 }
@@ -34,13 +38,13 @@ section { padding: 52px 0; }
 section.wrap { padding: 52px 22px; }
 
 /* header */
-.top { border-bottom: 1px solid var(--line); background: var(--canvas); }
+.top { border-top: 4px solid var(--teal); border-bottom: 1px solid var(--line); background: var(--canvas); }
 .top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; padding-top: 14px; padding-bottom: 14px; }
 .mark { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; color: var(--ink); text-decoration: none; letter-spacing: -.01em; }
-.mark-icon { width: 26px; height: 26px; border-radius: 7px; background: var(--accent); position: relative; flex: none; }
+.mark-icon { width: 26px; height: 26px; border-radius: 7px; background: var(--teal); position: relative; flex: none; }
 /* a small ledger: three ruled lines */
-.mark-icon::after { content: ""; position: absolute; inset: 7px 6px; border-top: 2px solid var(--accent-ink); border-bottom: 2px solid var(--accent-ink);
-  background: linear-gradient(var(--accent-ink), var(--accent-ink)) center / 100% 2px no-repeat; }
+.mark-icon::after { content: ""; position: absolute; inset: 7px 6px; border-top: 2px solid #fff; border-bottom: 2px solid #fff;
+  background: linear-gradient(var(--gold), var(--gold)) center / 100% 2px no-repeat; }
 .top nav { display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .top nav a { color: var(--ink-2); text-decoration: none; font-size: 15px; font-weight: 600; padding: 6px 0; }
 .top nav a:hover { color: var(--ink); text-decoration: underline; }
@@ -84,7 +88,7 @@ section.wrap { padding: 52px 22px; }
 /* compare table */
 .compare { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; font-size: 16px; }
 .compare th, .compare td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.compare thead th { background: var(--canvas); font-size: 15px; }
+.compare thead th { background: var(--ink); color: #fff; font-size: 15px; }
 .compare tbody th { font-weight: 650; width: 30%; }
 .compare td { color: var(--ink-2); }
 .compare tr:last-child th, .compare tr:last-child td { border-bottom: 0; }
@@ -107,7 +111,7 @@ details p { padding: 0 20px 18px; margin: 0; color: var(--ink-2); }
 /* waitlist */
 .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; text-align: left; }
 .form label { display: grid; gap: 6px; font-weight: 650; font-size: 15px; }
-.form input, .form select { font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid #bfbcb3; border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; }
+.form input, .form select { font: inherit; font-size: 16px; padding: 11px 12px; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); color: var(--ink); width: 100%; }
 .form .full { grid-column: 1 / -1; }
 .form .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .form-status { min-height: 1.6em; margin: 4px 0 0; font-weight: 650; }
@@ -188,3 +192,22 @@ sup a { display: inline-block; padding: 0 3px; }
 /* Second button next to a main one (home hero: Try it now + Join the waitlist). */
 .btn.btn-alt { background: var(--surface); }
 .btn.btn-alt:hover { background: var(--canvas); }
+
+/* Teal, gold and black pass (Dec 15, 2026). See DESIGN.md. */
+::selection { background: var(--gold); color: var(--ink); }
+.btn { transition: background .15s, transform .06s; }
+.btn:active { transform: translateY(1px); }
+.eyebrow { border-color: var(--teal); color: var(--teal-dark); background: var(--teal-tint); }
+.steps li::before { background: var(--teal); color: #fff; }
+.proof li::before { background: var(--teal); }
+.tag { background: var(--ink); color: var(--gold); }
+.card.pick { border: 2px solid var(--ink); background: var(--gold-tint); }
+.top nav a:hover, .top nav a[aria-current] { color: var(--teal-dark); }
+a:hover { color: var(--teal-dark); }
+.btn:hover, .btn.btn-alt:hover, .btn.secondary:hover { color: var(--ink); }
+/* The closing call to action is the one black panel on a page. */
+.cta { background: var(--ink); border-color: var(--ink); color: #fff; }
+.cta p { color: #d5dbe1; }
+.cta .btn { border-color: var(--gold); }
+.cta a:not(.btn) { color: #fff; }
+.foot { border-top: 4px solid var(--ink); }

@@ -19,6 +19,7 @@ from starlette.formparsers import MultiPartParser
 
 from . import __version__
 from .coa import Mapping
+from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
 from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides  # noqa: F401  (re-exported)
@@ -81,22 +82,8 @@ app.add_middleware(UploadLimit)
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>
-<style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:980px;margin:40px auto;padding:0 20px;color:#111}
-h1{font-size:28px;margin:0 0 6px} h2{font-size:20px;margin:28px 0 8px} p.lead{color:#555;margin:0 0 24px}
-form{border:1px solid #ddd;border-radius:12px;padding:20px;display:grid;gap:14px}
-label{font-weight:600;display:grid;gap:6px} input[type=file],input[type=date],select{font:inherit}
-button{font:inherit;font-weight:600;background:#111;color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
-button.secondary{background:#fff;color:#111;border:1px solid #111}
-small,.muted{color:#666;font-weight:400} footer{margin-top:28px;color:#777;font-size:14px}
-table{border-collapse:collapse;width:100%;font-size:14px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
-th{background:#f6f6f6} td.num{text-align:right;font-variant-numeric:tabular-nums}
-tr.review{background:#fef3c7} .res-ok{color:#166534;font-weight:600} .res-close{color:#1e40af;font-weight:600} .res-check{color:#92400e;font-weight:600} .sev-error{color:#b91c1c;font-weight:600} .sev-warning{color:#92400e;font-weight:600}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0} #status{margin:10px 0;color:#555} .hidden{display:none}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .kpi{border:1px solid #eee;border-radius:10px;padding:10px}
-.kpi b{display:block;font-size:18px}
-</style></head><body>
-{topbar}<h1>Own Your Underwriting</h1>
+{style}</head><body><main class="app">
+{topbar}<h1 class="brand"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</h1>
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
@@ -110,32 +97,32 @@ and a Sources tab that traces every number to its cell.</p>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
-<p id="error-banner" class="hidden" role="alert" style="border:2px solid #b91c1c;color:#b91c1c;background:#fef2f2;border-radius:8px;padding:10px 14px;font-weight:600"></p>
+<p id="error-banner" class="error-banner hidden" role="alert"></p>
 <h2>Summary</h2><div class="kpis" id="kpis"></div>
-<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><table id="flags"></table>
-<h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><table id="checks"></table>
+<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
+<h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
 <div id="t12-block">
 <h2>T-12 line items</h2>
 <p class="muted">Highlighted lines weren't mapped with confidence. Pick a category, press Recheck to see the new tie-outs, then download.</p>
-<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
-<table id="lines"></table>
+<label class="check"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
+<div class="table-scroll"><table id="lines"></table></div>
 </div>
 <div id="units-block">
 <h2>Rent roll units</h2>
 <p class="muted">Highlighted units have a status we couldn't read or a flag on their row. Set the status if the file got it wrong, then press Recheck. Your choice is listed on the Flags tab.</p>
-<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all-units"> Show all units</label>
-<table id="units"></table>
+<label class="check"><input type="checkbox" id="show-all-units"> Show all units</label>
+<div class="table-scroll"><table id="units"></table></div>
 </div>
 <div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button></div>
 <h2>Fill your own model</h2>
 <p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. See <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/TEMPLATES.md">how to write the map</a>.</p>
-<div style="display:grid;gap:10px">
+<div class="stack">
 <label>Your template <small>.xlsx or .xlsm</small><input type="file" id="tpl" accept=".xlsx,.xlsm"></label>
 <label>Cell map <small>.csv with sheet,cell,key. Not needed if your template names its input cells oyu_&lt;key&gt;</small><input type="file" id="tplmap" accept=".csv"></label>
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
-{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
+{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer></main>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
@@ -247,10 +234,10 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 </body></html>"""
 
 
-SCRUB_SECTION = """<div class="card" style="margin-top:24px"><h2>Scrub a file before you share it</h2>
+SCRUB_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Scrub a file before you share it</h2>
 <p class="muted">Takes out tenant names, emails, phone numbers, IDs, notes and the property name. Every number stays exactly as it was,
 and the tool checks that by reading the file before and after. Runs on this computer only.</p>
-<div style="display:grid;gap:10px">
+<div class="stack">
 <label>Rent roll or T-12 <small>.xlsx or .csv</small><input type="file" id="scrub-file" accept=".xlsx,.xlsm,.csv"></label>
 <label>Other text to take out <small>optional: property name, address, owner, separated by commas</small><input type="text" id="scrub-names"></label>
 </div>
@@ -261,7 +248,7 @@ and the tool checks that by reading the file before and after. Runs on this comp
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer."""
-    return (PAGE.replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
+    return (PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
             .replace("{scrub}", SCRUB_SECTION if scrub else ""))
 
 
