@@ -27,7 +27,7 @@ section.try-panel { padding-top: 12px; }
 .out-head .note { margin: 0; }
 .results h3 { margin-top: 34px; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
-.kpi { background: var(--surface); border: 1px solid var(--line); box-shadow: inset 0 3px 0 var(--teal); border-radius: 12px; padding: 12px 14px; }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .kpi span { display: block; color: var(--ink-2); font-size: 14px; }
 .kpi b { display: block; font-size: 20px; letter-spacing: -.01em; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 6px 0 10px; min-height: 44px; }
