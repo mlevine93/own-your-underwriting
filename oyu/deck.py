@@ -22,6 +22,7 @@ from .report import (
     exit_cap_table,
     operating_table,
     present,
+    two_way_tables,
     pro_forma_table,
     rent_roll_figs,
     review_items,
@@ -299,7 +300,7 @@ def to_pptx(m: Model) -> bytes:
     debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
     rets = [f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
     rets += present(d["lp_irr"], d["lp_em"], d["gp_irr"], d["gp_promote"])
-    va = [f for f in (d["va_proven"], d["va_uw"]) if f.ref]
+    va = present(d["va_proven"], d["va_uw"])
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
     rt = Table("Returns", ["Returns", "Value"], [[Fig("", f.label, ""), f] for f in rets])
     vt = Table("Value-add", ["Value-add", "Value"], [[Fig("", f.label, ""), f] for f in va]) if va else None
@@ -313,11 +314,18 @@ def to_pptx(m: Model) -> bytes:
         table(s, vt, Inches(0.5), Inches(2.0) + rh * (len(debt) + 1) + int(rh / 2), Inches(5.9), row_h=rh, size=size)
     ec = exit_cap_table(m)
     footer(s, refs_of(*debt, *rets, *va), "Debt and returns")
-    if ec:  # its own slide: it no longer fits under a long debt table
-        s = new_slide("Exit cap sensitivity", "Levered IRR at other exit cap rates, from the Pro Forma tab")
-        table(s, ec, Inches(0.5), Inches(2.0), Inches(5.9), row_h=min(Inches(0.4), int(Inches(4.8) / (len(ec.rows) + 1))),
-              size=11)
-        footer(s, refs_of(ec), "Exit cap sensitivity")
+    grids = two_way_tables(m)
+    if ec or grids:  # their own slide: they don't fit under a long debt table
+        s = new_slide("Sensitivity", "Levered returns at other exit caps and prices, from the Pro Forma tab")
+        x = Inches(0.5)
+        if ec:
+            table(s, ec, x, Inches(2.0), Inches(3.6), row_h=min(Inches(0.4), int(Inches(4.8) / (len(ec.rows) + 1))), size=11)
+            x = Inches(4.4)
+        for i, g in enumerate(grids):
+            top = Inches(2.0) + i * Inches(2.45)
+            text(s, x, top - Inches(0.05), Inches(8.4), Inches(0.3), g.title, 11, bold=True)
+            table(s, g, x, top + Inches(0.3), Inches(12.83) - x, row_h=Inches(0.3), size=10, first_w=Inches(1.9))
+        footer(s, refs_of(*([ec] if ec else []), *grids), "Sensitivity")
 
     # 7. Items to review
     items = review_items(m)

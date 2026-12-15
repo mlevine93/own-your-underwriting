@@ -430,6 +430,34 @@ def exit_cap_table(m: Model) -> Table | None:
     return Table("Exit cap sensitivity (levered IRR)", ["Exit cap", "Levered IRR"], rows) if rows else None
 
 
+def two_way_tables(m: Model) -> list[Table]:
+    """The price x exit cap grids (levered IRR, equity multiple), found by their titles on the Pro Forma tab; only when
+    both steps are typed (otherwise every cell is blank). Each cell keeps its own ref."""
+    ws = m._rows(PF)
+    if ws is None:
+        return []
+    out = []
+    for title, name in (("Levered IRR: price", "Levered IRR by price and exit cap"),
+                        ("Equity multiple: price", "Equity multiple by price and exit cap")):
+        h = next((r for r in range(1, ws.max_row + 1) if str(ws.cell(row=r, column=1).value or "").startswith(title)), None)
+        if h is None:
+            continue
+        caps = [ws.cell(row=h, column=c) for c in range(2, 7)]
+        if not all(isinstance(c.value, (int, float)) for c in caps):
+            continue
+        rows = []
+        for r in range(h + 1, h + 6):
+            price = ws.cell(row=r, column=1)
+            if not isinstance(price.value, (int, float)):
+                break
+            rows.append([Fig("Price", price.value, f"{PF}!A{r}", price.number_format, dollars=True)] +
+                        [Fig(name, ws.cell(row=r, column=c).value, f"{PF}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format)
+                         for c in range(2, 7)])
+        if len(rows) == 5:
+            out.append(Table(name, ["Price / exit cap"] + [fmt_value(c.value, c.number_format) for c in caps], rows))
+    return out
+
+
 def operating_table(m: Model) -> Table | None:
     """Category totals from the Operating Statement tab: T-12, T-3 annualized and per unit."""
     ws = m._rows("Operating Statement")
@@ -540,7 +568,7 @@ def build_memo(m: Model) -> Memo:
     ]))
     pf = pro_forma_table(m)
     sec = [pf] if pf else [Para("No Pro Forma tab in this workbook.")]
-    va = [f for f in (d["va_proven"], d["va_uw"]) if f.ref]
+    va = present(d["va_proven"], d["va_uw"])
     if va:
         sec.append(Para("Renovation premium: what the rent roll proves (renovated vs classic units) next to what you underwrote."))
         sec.append(facts(va))
@@ -564,6 +592,7 @@ def build_memo(m: Model) -> Memo:
     ec = exit_cap_table(m)
     if ec:
         sec.append(ec)
+    sec += two_way_tables(m)
     memo.sections.append(("Returns", sec))
     memo.sections.append(("Market and comps", [
         Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "
