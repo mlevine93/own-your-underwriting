@@ -14,7 +14,7 @@ import os
 import re
 from datetime import date
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.formparsers import MultiPartParser
 
@@ -287,10 +287,12 @@ if (saveDeal) saveDeal.onclick = async () => {
 """
 SAVE_DEAL_BUTTON = '<button class="secondary" id="save-deal" type="button">Save to my deals</button>'
 DEALS_TOPBAR = '<div class="topbar"><span></span><span><a href="/deals">Your deals</a></span></div>'
+DEALS_OFFER_TOPBAR = '<div class="topbar"><span></span><span><a href="/deals">Save deals on this computer</a></span></div>'
 DEALS_NOTE = " Saved deals are on: only the workbooks you choose to save are kept, in a folder on this computer."
 
 
-def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False) -> str:
+def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False,
+                deals_offer: bool = False) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
@@ -298,15 +300,18 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     report = scrub if report is None else report
     if deals and not topbar:
         topbar = DEALS_TOPBAR
+    elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
+        topbar = DEALS_OFFER_TOPBAR
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
             .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else ""))
 
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
-    from .deals import workspace_from_env
+    from .deals import is_desktop, workspace_from_env
 
-    return render_page(deals=workspace_from_env() is not None)
+    on = workspace_from_env() is not None
+    return render_page(deals=on, deals_offer=is_desktop() and not on)
 
 
 @app.get("/health")
@@ -567,11 +572,60 @@ def _deals_json(ws) -> dict:
     from .deals import PIPELINE_FIGS, STAGES
 
     return {"stages": [{"key": k, "name": n} for k, n in STAGES], "columns": PIPELINE_FIGS,
-            "deals": ws.deals(), "rollup": ws.rollup(), "folder": str(ws.root)}
+            "deals": ws.deals(), "rollup": ws.rollup(), "folder": str(ws.root), "desktop": _desktop()}
+
+
+def _desktop() -> bool:
+    from .deals import is_desktop
+
+    return is_desktop()
+
+
+@app.post("/api/workspace")
+def workspace_on(request: Request, folder: str | None = Form(None)) -> JSONResponse:
+    """Desktop app only: turn saved deals on in this folder (blank = Documents/Own Your Underwriting Deals), and
+    remember it for the next launch."""
+    from .deals import turn_on
+
+    _changing(request)
+    if not _desktop():
+        raise HTTPException(404, "Only the desktop app can turn saved deals on from the page.")
+    path = _deal_call(lambda: turn_on(folder))
+    return JSONResponse({"folder": str(path)})
+
+
+@app.post("/api/workspace/off")
+def workspace_off(request: Request) -> JSONResponse:
+    """Desktop app only: turn saved deals off. The folder and the deals in it stay; turn it back on to see them."""
+    from .deals import turn_off
+
+    _changing(request)
+    if not _desktop():
+        raise HTTPException(404, "Only the desktop app can turn saved deals off from the page.")
+    turn_off()
+    return JSONResponse({"off": True})
+
+
+@app.get("/api/deals/compare")
+def deals_compare(ids: list[str] = Query(default=[])) -> JSONResponse:
+    ws = _workspace()
+    return JSONResponse(_deal_call(lambda: ws.compare(ids)))
+
+
+@app.get("/api/deals/compare.csv")
+def deals_compare_csv(ids: list[str] = Query(default=[])) -> Response:
+    ws = _workspace()
+    return Response(_deal_call(lambda: ws.compare_csv(ids)), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="deal-comparison.csv"'})
 
 
 @app.get("/deals", response_class=HTMLResponse)
 def deals_page() -> str:
+    from .deals import default_folder, is_desktop, workspace_from_env
+
+    if workspace_from_env() is None and is_desktop():
+        return (SETUP_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__)
+                .replace("{folder}", html.escape(str(default_folder()), quote=True)))
     ws = _workspace()
     return DEALS_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{folder}", html.escape(str(ws.root)))
 
@@ -666,6 +720,7 @@ td [data-ref]{cursor:help;border-bottom:1px dotted var(--field)}
 .mode{display:inline-block;background:var(--teal);color:#fff;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
 details.deal{margin:6px 0} details.deal summary{cursor:pointer;color:var(--teal);font-weight:650}
 .vers td,.vers th{font-size:13px;padding:6px 8px}
+button:disabled{opacity:.55;cursor:not-allowed} button:disabled:hover{background:var(--gold)}
 </style></head><body><main class="app">
 <div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><span class="mode">Workspace on</span> <a href="/">Underwrite files</a></span></div>
 <h1>Your deals</h1>
@@ -674,7 +729,11 @@ their cell: hover a number to see it. A dash means that cell is blank in the wor
 <div class="stages" id="stages"></div>
 <p class="muted" id="rollup"></p>
 <div class="table-scroll"><table id="deals"></table></div>
-<div class="actions"><a href="/api/deals.csv"><button type="button" class="secondary">Download pipeline (.csv)</button></a></div>
+<div class="actions"><button type="button" id="compare-btn" disabled>Compare selected</button><a href="/api/deals.csv"><button type="button" class="secondary">Download pipeline (.csv)</button></a></div>
+<div id="compare-out" class="hidden"><h2>Side by side</h2>
+<p class="muted">Each deal's latest saved version. Hover a number to see its cell. A dash means that cell is blank in that workbook.</p>
+<div class="table-scroll"><table id="compare"></table></div>
+<div class="actions"><a id="compare-csv" href="#"><button type="button" class="secondary">Download comparison (.csv)</button></a><button type="button" class="secondary" id="compare-close">Close</button></div></div>
 <form class="card" id="add"><h2 style="margin:0">Save a deal</h2>
 <p class="muted" style="margin:0">Pick a workbook this tool made, after you filled in the yellow cells in Excel and saved it. To update a deal, pick it
 under "New version of": the old version is kept and you can download it any time.</p>
@@ -684,11 +743,13 @@ under "New version of": the old version is kept and you can download it any time
 <label>Stage <small>a new deal starts at Screening unless you pick another; a new version keeps its stage unless you pick one</small><select name="stage" id="add-stage"><option value="">-- default --</option></select></label>
 <div class="actions" style="margin:0"><button type="submit">Save deal</button></div><div id="add-status" class="muted"></div></form>
 <footer>Saved deals hold only the workbooks you chose to save, in the folder above, never your rent roll, T-12 or OM files.
-Delete is real: the deal and every saved version are removed from the folder. Open source under AGPLv3, v{version}.</footer></main>
+Delete is real: the deal and every saved version are removed from the folder.<span id="off-wrap" class="hidden"> <button type="button" class="link" id="turn-off">Turn saved deals off</button> (your deals stay in the folder).</span> Open source under AGPLv3, v{version}.</footer></main>
 <script>
 const H = {'X-OYU-Deals': '1'};
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 let data = null, filter = '';
+const picked = new Set();
+const MAX_COMPARE = 4;
 async function api(url, body) {
   const r = await fetch(url, body ? {method: 'POST', body, headers: H} : {});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} throw new Error(m); }
@@ -714,9 +775,10 @@ function draw() {
   const t = document.getElementById('deals'); t.replaceChildren();
   const first = data.deals.find(d => d.latest) || null;
   const labels = data.columns.map(k => { const f = first && fig(first, k); return f ? f.label : k; });
-  const h = el('tr'); ['Deal', 'Stage', ...labels, ''].forEach(x => h.append(el('th', x))); t.append(h);
+  const h = el('tr'); ['Compare', 'Deal', 'Stage', ...labels, ''].forEach(x => h.append(el('th', x))); t.append(h);
+  [...picked].forEach(id => { if (!data.deals.some(d => d.id === id)) picked.delete(id); });
   const rows = data.deals.filter(d => !filter || d.stage === filter);
-  if (!rows.length) { const tr = el('tr'); const td = el('td', data.deals.length ? 'No deals at this stage.' : 'No saved deals yet. Save one below, or press "Save to my deals" after a review.'); td.colSpan = labels.length + 3; tr.append(td); t.append(tr); }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', data.deals.length ? 'No deals at this stage.' : 'No saved deals yet. Save one below, or press "Save to my deals" after a review.'); td.colSpan = labels.length + 4; tr.append(td); t.append(tr); }
   rows.forEach(d => {
     const tr = el('tr', null, 'main'), n = el('td', null, 'name'); n.append(el('b', d.name), el('small', `v${d.latest ? d.latest.n : 0}, saved ${(d.updated_at || '').slice(0, 10)}`, 'muted'));
     const det = document.createElement('details'); det.className = 'deal'; det.append(el('summary', 'Versions and notes'));
@@ -728,15 +790,21 @@ function draw() {
     const del = el('button', 'Delete deal', 'secondary'); del.type = 'button'; del.onclick = async () => {
       if (!confirm(`Delete ${d.name} and all ${d.versions.length} saved version(s)? This can't be undone.`)) return; await api(`/api/deals/${d.id}/delete`, new FormData()); load(); };
     const acts = el('div', null, 'actions'); acts.append(save, del); det.append(vt, notes, acts);
-    const sub = el('tr', null, 'sub'), sd = el('td'); sd.colSpan = labels.length + 3; sd.append(det); sub.append(sd);
+    const sub = el('tr', null, 'sub'), sd = el('td'); sd.colSpan = labels.length + 4; sd.append(det); sub.append(sd);
     const sel = document.createElement('select'); data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; sel.append(o); }); sel.value = d.stage;
     sel.onchange = async () => { const f = new FormData(); f.append('stage', sel.value); await api(`/api/deals/${d.id}`, f); load(); };
     const sc = el('td'); sc.append(sel);
     const dl = el('td'); const a = el('a', 'Workbook'); a.href = `/api/deals/${d.id}/workbook`; dl.append(a);
-    tr.append(n, sc, ...data.columns.map(k => cell(fig(d, k), k === 'flags' ? '' : 'num')), dl); t.append(tr, sub);
+    const pc = el('td'), box = document.createElement('input'); box.type = 'checkbox'; box.checked = picked.has(d.id);
+    box.setAttribute('aria-label', 'Compare ' + d.name);
+    box.onchange = () => { if (box.checked) { if (picked.size >= MAX_COMPARE) { box.checked = false; alert(`Compare up to ${MAX_COMPARE} deals at a time.`); return; } picked.add(d.id); } else picked.delete(d.id); pickState(); };
+    pc.append(box);
+    tr.append(pc, n, sc, ...data.columns.map(k => cell(fig(d, k), k === 'flags' ? '' : 'num')), dl); t.append(tr, sub);
   });
   const ad = document.getElementById('add-deal'), keep = ad.value; ad.replaceChildren(el('option', '-- a new deal --')); ad.firstChild.value = '';
   data.deals.forEach(d => { const o = el('option', d.name); o.value = d.id; ad.append(o); }); ad.value = keep;
+  pickState();
+  document.getElementById('off-wrap').classList.toggle('hidden', !data.desktop);
   const as = document.getElementById('add-stage'); if (as.options.length === 1) data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; as.append(o); });
 }
 document.getElementById('add').addEventListener('submit', async e => {
@@ -744,5 +812,49 @@ document.getElementById('add').addEventListener('submit', async e => {
   try { const d = await api('/api/deals', new FormData(e.target)); st.textContent = `Saved ${d.name}, version ${d.latest.n}.`; e.target.reset(); load(); }
   catch (err) { st.textContent = err.message; }
 });
+function pickState() {
+  const b = document.getElementById('compare-btn'); b.disabled = picked.size < 2;
+  b.textContent = picked.size >= 2 ? `Compare ${picked.size} deals` : 'Compare selected (pick 2 to 4)';
+}
+const q = () => [...picked].map(id => 'ids=' + encodeURIComponent(id)).join('&');
+document.getElementById('compare-btn').onclick = async () => {
+  const c = await api('/api/deals/compare?' + q()), t = document.getElementById('compare'); t.replaceChildren();
+  const h = el('tr'); h.append(el('th', 'Line')); c.deals.forEach(d => h.append(el('th', `${d.name} (v${d.version}, ${d.stage_name})`))); t.append(h);
+  c.rows.forEach(r => { const tr = el('tr'); tr.append(el('td', r.label)); r.cells.forEach(f => tr.append(cell(f, r.key === 'flags' ? '' : 'num'))); t.append(tr); });
+  document.getElementById('compare-csv').href = '/api/deals/compare.csv?' + q();
+  const o = document.getElementById('compare-out'); o.classList.remove('hidden'); o.scrollIntoView({behavior: 'smooth'});
+};
+document.getElementById('compare-close').onclick = () => document.getElementById('compare-out').classList.add('hidden');
+document.getElementById('turn-off').onclick = async () => {
+  if (!confirm('Turn saved deals off? Nothing is deleted: your deals stay in the folder, and turning it back on shows them again.')) return;
+  await api('/api/workspace/off', new FormData()); location.href = '/';
+};
 load().catch(err => { document.getElementById('rollup').textContent = err.message; });
+</script></body></html>"""
+
+
+SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saved deals · Own Your Underwriting</title>
+{style}</head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><a href="/">Underwrite files</a></span></div>
+<h1>Save deals on this computer</h1>
+<p class="lead">Right now nothing is saved: your files are read in memory and forgotten when you close the app. Turn on saved deals to
+keep the workbooks you choose, track each deal by stage, keep versions and compare deals side by side.</p>
+<form class="card" id="on">
+<ul style="margin:0;padding-left:20px">
+<li>Only the finished workbooks you choose to save are kept, never your rent roll, T-12 or OM files.</li>
+<li>They stay in the folder below, on this computer. Nothing is sent anywhere.</li>
+<li>Turn it off any time from the deals page. Your deals stay in the folder until you delete them.</li>
+</ul>
+<label>Folder <small>a full path; it's made if it isn't there</small><input type="text" name="folder" value="{folder}" autocomplete="off" spellcheck="false"></label>
+<div class="actions" style="margin:0"><button type="submit">Turn on saved deals</button><a href="/"><button type="button" class="secondary">Not now</button></a></div>
+<div id="on-status" class="muted"></div></form>
+<footer>Open source under AGPLv3, v{version}.</footer></main>
+<script>
+document.getElementById('on').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('on-status'); st.textContent = 'Turning on...';
+  const r = await fetch('/api/workspace', {method: 'POST', body: new FormData(e.target), headers: {'X-OYU-Deals': '1'}});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (x) {} st.textContent = m; return; }
+  location.href = '/deals';
+});
 </script></body></html>"""

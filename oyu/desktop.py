@@ -123,12 +123,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-browser", action="store_true", help="Don't open the browser (for testing)")
     p.add_argument("--workspace", help="Turn on saved deals, kept in this folder (off by default: nothing is saved)")
     a = p.parse_args(argv)
+    import os
+
+    from .deals import DESKTOP_ENV, ENV, saved_workspace
+
+    os.environ[DESKTOP_ENV] = "1"  # lets the page offer the saved-deals on/off switch (this computer only)
     if a.workspace:
-        import os
-
-        from .deals import ENV
-
         os.environ[ENV] = str(Path(a.workspace).expanduser().resolve())
+    elif not os.environ.get(ENV):
+        remembered = saved_workspace()  # turned on from the page on an earlier run
+        if remembered is not None and remembered.is_dir():
+            os.environ[ENV] = str(remembered)
 
     if a.port is None and _our_app_on(PREFERRED_PORT):
         url = f"http://{HOST}:{PREFERRED_PORT}/"
@@ -150,11 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Own Your Underwriting {__version__}")
     print(f"Running on this computer only: {url}")
     print("Your files are read in memory and never saved. Close this window to stop.")
-    if a.workspace:
-        import os
-
-        from .deals import ENV
-
+    if os.environ.get(ENV):
         print(f"Saved deals are on: only workbooks you choose to save are kept, in {os.environ[ENV]}")
     server.run()
     return 0
