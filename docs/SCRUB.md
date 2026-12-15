@@ -27,6 +27,33 @@ After scrubbing, the tool reads the scrubbed copy and compares every number it c
 rents, loss-to-lease, income, expenses, NOI ...) with the original. If anything moved, it says
 "NUMBERS CHECK FAILED" and exits with an error: don't share that file, tell us instead.
 
+## Shape only: for a file going outside your firm
+
+Rents and NOI are confidential even with the names gone. `--shape-only` (or the "Shape only" box on the web
+page) keeps the file's layout and takes the real numbers out too:
+
+```bash
+oyu-scrub "worst rent roll ever.xlsx" --shape-only
+```
+
+- Every dollar amount is multiplied by one hidden random factor, between 0.6 and 0.9 or 1.1 and 1.4. The
+  factor isn't shown, printed or saved anywhere, and it's drawn fresh each run.
+- Unit numbers become `U001`, `U002` ... (the same unit gets the same stand-in everywhere in the run).
+- Kept as they were: header rows, merged cells, subtotal and recap rows, column order, floorplans, charge and
+  GL codes, statuses, dates, square feet, bedrooms, counts and percentages.
+- Which columns are money comes from the header: rent, amount, charge, balance, deposit and so on are money;
+  unit, sq ft, beds, type, term and codes aren't. A T-12's month columns are money. Rows labelled like a count
+  (occupancy, total units, %) aren't scaled.
+
+Because every dollar moves by the same factor, the file's own totals still tie, so whatever breaks the parser on
+your file breaks it on the copy too. The check is stricter here: counts and square feet must be exactly the same,
+every dollar figure must have moved by the factor (within $1 or 1%, since each cell is rounded to the cent), and
+the parser can't raise a new error or warning. If it fails, a new factor is tried, up to five times, before it
+says "NUMBERS CHECK FAILED".
+
+What it doesn't hide: the number of units, the unit mix, square feet and lease dates. Only send a shape-only
+file if you're allowed to share that much.
+
 ## What it can't promise
 
 No rule catches every name. A vendor named in a T-12 line ("Repairs - Joe Smith Plumbing"), a name typed into

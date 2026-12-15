@@ -233,7 +233,7 @@ const scrubBtn = document.getElementById('scrub');
 if (scrubBtn) scrubBtn.onclick = async () => {
   const file = document.getElementById('scrub-file').files[0], st = document.getElementById('scrub-status');
   if (!file) { st.textContent = 'Pick a file first.'; return; }
-  const d = new FormData(); d.append('file', file); const extra = document.getElementById('scrub-names').value; if (extra) d.append('names', extra);
+  const d = new FormData(); d.append('file', file); const extra = document.getElementById('scrub-names').value; if (extra) d.append('names', extra); if (document.getElementById('scrub-shape').checked) d.append('shape_only', '1');
   st.textContent = 'Working...';
   const r = await fetch('/api/scrub', {method: 'POST', body: d});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
@@ -267,6 +267,7 @@ and the tool checks that by reading the file before and after. Runs on this comp
 <div class="stack">
 <label>Rent roll or T-12 <small>.xlsx or .csv</small><input type="file" id="scrub-file" accept=".xlsx,.xlsm,.csv"></label>
 <label>Other text to take out <small>optional: property name, address, owner, separated by commas</small><input type="text" id="scrub-names"></label>
+<label><input type="checkbox" id="scrub-shape"> Shape only <small>also scale every dollar by one hidden factor and replace unit numbers. The layout stays, totals still tie, no real rent or NOI survives. For sending a file outside your firm: only if you're allowed to.</small></label>
 </div>
 <div class="actions"><button id="scrub" type="button">Download scrubbed copy</button></div><div id="scrub-status" class="muted"></div></div>
 """
@@ -350,7 +351,7 @@ async def process_upload(
 
 
 @app.post("/api/scrub")
-async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None)) -> Response:
+async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None), shape_only: str | None = Form(None)) -> Response:
     """One file in, its scrubbed copy out (in memory, never stored). Notes ride in the X-OYU-Scrub header."""
     from .scrub import scrub_file, scrubbed_name
 
@@ -359,7 +360,7 @@ async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(No
         raise HTTPException(422, "Pick a rent roll or T-12 to scrub.")
     data, name = got
     try:
-        res = scrub_file(data, name, [n.strip() for n in (names or "").split(",") if n.strip()])
+        res = scrub_file(data, name, [n.strip() for n in (names or "").split(",") if n.strip()], shape_only=bool(shape_only))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     media = "text/csv" if name.lower().endswith(".csv") else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

@@ -117,7 +117,7 @@ Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook i
 
 ## Share a file safely
 
-`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
+`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Add `--shape-only` to also scale every dollar by one hidden factor and replace unit numbers, so the layout survives but no real rent or NOI does. Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
 
 ## Review and re-map
 
