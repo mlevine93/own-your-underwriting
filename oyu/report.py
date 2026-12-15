@@ -292,10 +292,10 @@ def deal_figs(m: Model) -> dict[str, Fig]:
         "em": m.find(DS, "Equity multiple", after="Returns, base case"),
         "coc": m.find(DS, "Cash-on-cash, year 1"),
         "exit_cap": m.find(DS, "Exit cap rate", after="Returns, base case"),
-        "sale_price": m.find(DS, "Sale price, end of year 5", dollars=True),
+        "sale_price": m.find(DS, "Sale price at exit", dollars=True),
         "dn_irr": m.find(DS, "Levered IRR", after="Returns, downside", as_label="Levered IRR, downside"),
         "dn_em": m.find(DS, "Equity multiple", after="Returns, downside", as_label="Equity multiple, downside"),
-        "dn_dscr": m.find(DS, "Lowest DSCR", after="Returns, downside", as_label="Lowest DSCR, years 1-5, downside"),
+        "dn_dscr": m.find(DS, "Lowest DSCR", after="Returns, downside", as_label="Lowest DSCR during the hold, downside"),
         "flags": m.find(DS, "Flags", after="From your files", as_label="Flags"),
         # Sources and uses (PR 50) and the debt schedule (PR 54); older workbooks don't have these rows.
         "total_uses": m.find(DS, "Total uses", dollars=True),
@@ -367,7 +367,7 @@ def pro_forma_table(m: Model) -> Table | None:
     if h is None:
         return None
     ycols = [c for c in range(2, ws.max_column + 1)
-             if isinstance(ws.cell(row=h, column=c).value, str) and re.fullmatch(r"Year [1-5]", ws.cell(row=h, column=c).value)]
+             if isinstance(ws.cell(row=h, column=c).value, str) and re.fullmatch(r"Year ([1-9]|10)", ws.cell(row=h, column=c).value)]
     rows = []
     for lab in PF_ROWS:
         r = m._row_of(ws, lab, 1, h + 1)
@@ -378,7 +378,7 @@ def pro_forma_table(m: Model) -> Table | None:
                                                 f"{PF}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format) for c in ycols])
     if not rows:
         return None
-    return Table("5-year pro forma", [""] + [ws.cell(row=h, column=c).value for c in ycols], rows)
+    return Table("Pro forma", [""] + [ws.cell(row=h, column=c).value for c in ycols], rows)
 
 
 def exit_cap_table(m: Model) -> Table | None:
