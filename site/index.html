@@ -12,7 +12,7 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<meta name="theme-color" content="#f6f5f1">
+<meta name="theme-color" content="#f7f5ef">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -36,7 +36,7 @@
 
 <section class="hero wrap">
   <p class="eyebrow">Version 0.2, private beta</p>
-  <h1>Clean up the rent roll and T&#8209;12. Keep the file to yourself.</h1>
+  <h1>Clean up the rent roll and T&#8209;12. Keep the file <span class="hl">to yourself.</span></h1>
   <!-- Source: README.md opening line and "The accuracy rules"; pyproject.toml (no AI libraries); docs/HOSTED.md "What's stored". -->
   <p class="lede">Drop in a multifamily rent roll and T-12. Get back one clean, standardized workbook, with every number traced to the cell it came from. No AI reads your numbers, and your files are never stored. Anything it can't read with confidence is flagged, never guessed.</p>
   <p class="actions">
@@ -51,10 +51,10 @@
   </ul>
   <p class="note">Free and open source. The code goes public on GitHub at launch; private beta testers run it on their own computers today. <a href="#waitlist">Get on the list</a> to hear first.</p>
   <figure class="shot hero-shot">
-    <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="835" alt="Review screen for a 48-unit sample deal: summary numbers and two warnings. One for a T-12 line called Kiosk Revenue that matched no rule, with its source cell; one because the T-12's last month of rent runs 5.6% above the rent roll's in-place rent"></a>
+    <a href="shots/review-flag.webp"><img src="shots/review-flag.webp" srcset="shots/review-flag-640.webp 640w, shots/review-flag-960.webp 960w, shots/review-flag.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 1036px" width="1200" height="793" alt="Review screen for a 48-unit sample deal: summary numbers and two warnings. One for a T-12 line called Kiosk Revenue that matched no rule, with its source cell; one because the T-12's last month of rent runs 5.6% above the rent roll's in-place rent"></a>
     <figcaption>The review screen. One T-12 line didn't match any rule, so it's flagged with the cell it came from, and NOI still ties to the file. The second warning is a cross-check: the T-12's last month of rent runs 5.6% above what the rent roll's leases pay.</figcaption>
   </figure>
-  <!-- Screenshots: oyu web app on main, run on samples/larkspur-flats-* with "Parking Income" renamed "Kiosk Revenue", retaken Dec 11, 2026 after the rent cross-check landed (PR 22). -->
+  <!-- Screenshots: oyu web app on main, run on samples/larkspur-flats-* with "Parking Income" renamed "Kiosk Revenue", retaken Dec 11, 2026 after the rent cross-check landed (PR 22), and again Dec 15, 2026 in the new look. -->
   <p class="caption">Screenshots use Larkspur Flats, the made-up 48-unit sample deal in the repo. For the flag example, one T-12 line ("Parking Income") was renamed "Kiosk Revenue".</p>
 </section>
 
@@ -104,11 +104,11 @@
 
   <div class="shots">
     <figure class="shot">
-      <a href="shots/traced.webp"><img src="shots/traced.webp" srcset="shots/traced-640.webp 640w, shots/traced-960.webp 960w, shots/traced.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="817" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
+      <a href="shots/traced.webp"><img src="shots/traced.webp" srcset="shots/traced-640.webp 640w, shots/traced-960.webp 960w, shots/traced.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="816" loading="lazy" alt="List of T-12 line items with section, twelve-month total, category, the rule that mapped it, and the source cell in the file"></a>
       <figcaption>Every T-12 line: the category it went to, why, and the cell it came from</figcaption>
     </figure>
     <figure class="shot">
-      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" srcset="shots/review-fixed-640.webp 640w, shots/review-fixed-960.webp 960w, shots/review-fixed.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="1922" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors and 1 warning, the rent cross-check, plus the table of tie-outs and cross-checks"></a>
+      <a href="shots/review-fixed.webp"><img src="shots/review-fixed.webp" srcset="shots/review-fixed-640.webp 640w, shots/review-fixed-960.webp 960w, shots/review-fixed.webp 1200w" sizes="(max-width: 720px) calc(100vw - 44px), 520px" width="1200" height="1488" loading="lazy" alt="The same review screen after the flagged line was mapped to Other income: 0 errors and 1 warning, the rent cross-check, plus the table of tie-outs and cross-checks"></a>
       <figcaption>After picking "Other income" and pressing Recheck, the Kiosk Revenue warning is gone. The rent cross-check warning stays, because it's about the numbers, not the mapping.</figcaption>
     </figure>
   </div>
