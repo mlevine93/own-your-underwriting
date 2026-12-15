@@ -1,8 +1,16 @@
 name: tests
 
+# Branch pushes are covered by their pull request, so only main runs on push. A newer push to the same
+# PR cancels the older run. Both save Actions minutes (private repo, capped monthly allowance).
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
