@@ -46,6 +46,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 - `tests/test_deal_summary.py` the "Deal Summary" tab (`workbook._deal_summary_tab`, target cap in B6): links to Quick Underwrite rows 6-7, 23, 28-34, 46-47 and Pro Forma B8, B32-B35, G24, B76-B78, so move those cells only with this tab
 - `tests/test_debt_sizing.py` debt sizing on Quick Underwrite rows 39-48 (`workbook._debt_sizing_block`, inputs `DS_INPUTS`): max loan by LTV / DSCR / debt yield, binding limit; recalculated in LibreOffice
 - `tests/test_review_units.py` unit status fixes from the review screen (`unit_status` in `pipeline.process`)
+- `tests/test_audit_dec15.py` Dec 15 outside-audit fixes: CSV from the browser (memoryview), plain error for a damaged .xlsx, levered returns blank without a rate or with no equity (Pro Forma B29 says why), red error note in row 4 of every summary tab
 - `tests/test_panel_audit.py` the Dec 11 expert panel audit fixes (hand-worked numbers; Quick Underwrite recalculated in LibreOffice)
 - `tests/test_core.py` (Larkspur Flats sample), `tests/test_pms_formats.py` (export shapes; known gaps are `xfail(strict=True)`, so remove the mark when a fix lands)
 

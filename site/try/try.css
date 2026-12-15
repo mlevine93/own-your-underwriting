@@ -95,3 +95,4 @@ section.try-hero { padding-bottom: 20px; }
   .early-row { flex-direction: column; }
   .early-row .btn { width: 100%; }
 }
+.error-banner { border: 2px solid var(--bad); color: var(--bad); background: #fef2f2; border-radius: 8px; padding: 10px 14px; font-weight: 650; margin: 12px 0; }
