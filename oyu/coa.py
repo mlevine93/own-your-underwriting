@@ -62,6 +62,32 @@ INCOME_RULES: list[tuple[str, list[str]]] = [
     ]),
 ]
 
+# Other income broken out by type, for the Operating Statement's "Other income by type" table. Read from the line's
+# label only, first match wins; a line that matches none is "other". The type is a column on the T-12 (mapped) tab,
+# so an analyst can retype a line there and the table follows.
+OTHER_INCOME_TYPES: list[tuple[str, str, list[str]]] = [
+    ("utility_reimb", "Utility reimbursement (RUBS)", ["utility reimb", "utilities reimb", "rubs", "water reimb", "sewer reimb", "trash reimb",
+                                                       "electric reimb", "gas reimb", "utility recovery", "utility income", "reimbursement"]),
+    ("parking", "Parking and garage", ["parking", "garage", "carport", "covered space"]),
+    ("pet", "Pet rent and fees", ["pet"]),
+    ("storage", "Storage", ["storage"]),
+    ("tech", "Cable, internet, technology", ["cable", "internet", "wifi", "technology", "tech package"]),
+    ("laundry", "Laundry and vending", ["laundry", "vending"]),
+    ("fees", "Fees (late, application, admin, termination)", ["late", "application", "admin fee", "administrative fee", "fee", "forfeit",
+                                                            "termination", "damage", "nsf", "lease break", "month to month", "mtm"]),
+]
+OTHER_TYPE_NAMES = {k: n for k, n, _ in OTHER_INCOME_TYPES} | {"other": "Other / not typed by label"}
+
+
+def other_income_type(label: str) -> str:
+    """The other-income type key for a line's label ("other" when no rule matches)."""
+    n = normalize_label(label)
+    for key, _, patterns in OTHER_INCOME_TYPES:
+        if _hits(n, patterns):
+            return key
+    return "other"
+
+
 EXPENSE_RULES: list[tuple[str, list[str]]] = [
     # Payroll first, so "Property Management Salaries" is payroll and not the management fee.
     ("payroll", [
