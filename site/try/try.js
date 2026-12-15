@@ -7,6 +7,7 @@ const STATUSES = [["occupied", "Occupied"], ["vacant", "Vacant"], ["non_revenue"
 
 const files = { rentRoll: null, t12: null }; // { name, bytes: ArrayBuffer }
 let overrides = {}, unitOverrides = {}, lastData = null, workbook = null, worker = null, busy = false, pending = null;
+let filesVersion = 0; // goes up whenever a file changes, so a run that finishes after a new pick is thrown away
 
 function getWorker() {
   if (!worker) {
@@ -33,21 +34,35 @@ async function runParser() {
   busy = true; $("run").disabled = true; $("recheck").disabled = true;
   const ov = Object.keys(unitOverrides).length ? { ...overrides, __units__: unitOverrides } : overrides;
   const pick = (f) => (f ? { name: f.name, bytes: f.bytes.slice(0) } : null); // a copy, so the originals stay here for Recheck
-  const t0 = performance.now();
+  const t0 = performance.now(), version = filesVersion;
   const res = await ask({ type: "run", rentRoll: pick(files.rentRoll), t12: pick(files.t12), asOf: $("as-of").value || null, overrides: JSON.stringify(ov) });
   busy = false; $("run").disabled = false; $("recheck").disabled = false;
-  if (res.type === "error") { status("Couldn't read that: " + res.message, "err"); return; }
+  if (version !== filesVersion) { clearResults(); status("The files changed while that ran. Press Run again."); return; }
+  if (res.type === "error") { clearResults(); status("Couldn't read that: " + res.message, "err"); return; }
   const d = JSON.parse(res.json);
-  if (d.error) { status("Couldn't read that: " + d.error, "err"); return; }
+  if (d.error) { clearResults(); status("Couldn't read that: " + d.error, "err"); return; }
   workbook = res.xlsx;
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   status(`Done in ${secs} s, on this computer.`, "ok");
   render(d);
 }
 
+// Results always belong to the files on screen: a failed run or a new file clears the old ones, so the Download
+// button can never hand over a different property's workbook.
+function clearResults() {
+  workbook = null; lastData = null;
+  $("out").classList.add("hidden");
+  $("error-banner").classList.add("hidden");
+}
+
 function render(d) {
   lastData = d;
   $("out").classList.remove("hidden");
+  const errs = d.flags.filter((x) => x.severity === "error").length;
+  $("error-banner").textContent = errs
+    ? `${errs} error${errs > 1 ? "s" : ""}: something in these files doesn't tie out (see the list below). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.`
+    : "";
+  $("error-banner").classList.toggle("hidden", !errs);
   const names = [files.rentRoll?.name, files.t12?.name].filter(Boolean).join(" and ");
   $("out-sub").textContent = (d.property ? d.property + ". " : "") + "From " + names + ".";
   const k = $("kpis"); k.replaceChildren();
@@ -131,7 +146,7 @@ function drawUnits() {
 }
 
 function saveWorkbook() {
-  if (!workbook) return;
+  if (!workbook || !lastData) return;
   const blob = new Blob([workbook], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const base = (lastData?.property || "underwriting").replace(/\s*\(.*?\)\s*/g, " ").trim().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-").toLowerCase();
   const a = el("a"); a.href = URL.createObjectURL(blob); a.download = `${base || "underwriting"}-underwriting.xlsx`;
@@ -141,6 +156,8 @@ function saveWorkbook() {
 
 function setFile(role, name, bytes) {
   files[role] = { name, bytes };
+  filesVersion++;
+  clearResults();
   document.querySelector(`.drop[data-role="${role}"] .drop-file`).textContent = name;
   document.querySelector(`.drop[data-role="${role}"]`).classList.add("has-file");
   overrides = {}; unitOverrides = {};

@@ -110,6 +110,7 @@ and a Sources tab that traces every number to its cell.</p>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
+<p id="error-banner" class="hidden" role="alert" style="border:2px solid #b91c1c;color:#b91c1c;background:#fef2f2;border-radius:8px;padding:10px 14px;font-weight:600"></p>
 <h2>Summary</h2><div class="kpis" id="kpis"></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><table id="flags"></table>
 <h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><table id="checks"></table>
@@ -150,8 +151,14 @@ async function call(url, extra) {
   const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
   statusEl.textContent = ''; return r;
 }
+// The review on screen always belongs to the files in the form: a new file or a failed review clears it.
+function clearResults() { lastData = null; out.classList.add('hidden'); }
+f.addEventListener('change', e => { if (e.target.type === 'file') clearResults(); });
 function render(d) {
   lastData = d; out.classList.remove('hidden');
+  const errs = d.flags.filter(x => x.severity === 'error').length, eb = document.getElementById('error-banner');
+  eb.textContent = errs ? `${errs} error(s): something in these files doesn't tie out (see Flags). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.` : '';
+  eb.classList.toggle('hidden', !errs);
   const k = document.getElementById('kpis'); k.replaceChildren();
   d.summary.forEach(s => { const b = el('div', null, 'kpi'); b.append(el('span', s.name, 'muted'), el('b', s.text)); k.append(b); });
   const ft = document.getElementById('flags'); ft.replaceChildren();
@@ -207,11 +214,12 @@ async function download(url, name, extra) {
 }
 f.addEventListener('submit', async e => {
   if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; unitOverrides = {}; await download('/process', 'underwriting.xlsx'); return; }
-  e.preventDefault(); overrides = {}; unitOverrides = {}; render(await (await call('/api/review')).json());
+  e.preventDefault(); overrides = {}; unitOverrides = {};
+  try { render(await (await call('/api/review')).json()); } catch (err) { clearResults(); }
 });
 document.getElementById('show-all').onchange = drawLines;
 document.getElementById('show-all-units').onchange = drawUnits;
-document.getElementById('recheck').onclick = async () => render(await (await call('/api/review')).json());
+document.getElementById('recheck').onclick = async () => { try { render(await (await call('/api/review')).json()); } catch (err) { clearResults(); } };
 document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
 document.getElementById('fill').onclick = async () => {
   const t = document.getElementById('tpl').files[0], m = document.getElementById('tplmap').files[0], fs = document.getElementById('fill-status');
