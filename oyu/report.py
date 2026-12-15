@@ -306,6 +306,13 @@ def deal_figs(m: Model) -> dict[str, Fig]:
         "io_years": m.find(DS, "Interest-only years"),
         "refi_year": m.find(DS, "Refinance at the end of year"),
         "refi_proceeds": m.find(DS, "Net refinance proceeds", dollars=True),
+        # GP / LP waterfall (PR 63) and value-add (PR 64); blank until typed, missing in older workbooks.
+        "lp_irr": m.find(DS, "LP IRR", after="GP / LP waterfall"),
+        "lp_em": m.find(DS, "LP equity multiple", after="GP / LP waterfall"),
+        "gp_irr": m.find(DS, "GP IRR", after="GP / LP waterfall"),
+        "gp_promote": m.find(DS, "GP promote earned", after="GP / LP waterfall", dollars=True),
+        "va_proven": m.find(DS, "Proven renovation premium", after="Value-add", dollars=True),
+        "va_uw": m.find(DS, "Renovation premium you underwrote", after="Value-add", dollars=True),
     }
     return f
 
@@ -355,6 +362,12 @@ def assumption_figs(m: Model) -> list[Fig]:
 
 PF_ROWS = ["Total income", "Operating expenses", "Net operating income", "Replacement reserves", "Capital spending",
            "Cash flow before debt service", "Debt service", "Cash flow after debt service"]
+
+
+def present(*figs: Fig) -> list[Fig]:
+    """The figures the workbook has, or none at all when every one of them is blank (an optional block not used)."""
+    have = [f for f in figs if f.ref]
+    return have if any(not f.blank for f in have) else []
 
 
 def _hold_years(m: Model) -> int | None:
@@ -415,6 +428,34 @@ def exit_cap_table(m: Model) -> Table | None:
         rows.append([Fig("Exit cap", cap.value, f"{PF}!A{r}", cap.number_format),
                      Fig("Levered IRR", irr.value, f"{PF}!{_col(irr_col)}{r}", irr.number_format)])
     return Table("Exit cap sensitivity (levered IRR)", ["Exit cap", "Levered IRR"], rows) if rows else None
+
+
+def two_way_tables(m: Model) -> list[Table]:
+    """The price x exit cap grids (levered IRR, equity multiple), found by their titles on the Pro Forma tab; only when
+    both steps are typed (otherwise every cell is blank). Each cell keeps its own ref."""
+    ws = m._rows(PF)
+    if ws is None:
+        return []
+    out = []
+    for title, name in (("Levered IRR: price", "Levered IRR by price and exit cap"),
+                        ("Equity multiple: price", "Equity multiple by price and exit cap")):
+        h = next((r for r in range(1, ws.max_row + 1) if str(ws.cell(row=r, column=1).value or "").startswith(title)), None)
+        if h is None:
+            continue
+        caps = [ws.cell(row=h, column=c) for c in range(2, 7)]
+        if not all(isinstance(c.value, (int, float)) for c in caps):
+            continue
+        rows = []
+        for r in range(h + 1, h + 6):
+            price = ws.cell(row=r, column=1)
+            if not isinstance(price.value, (int, float)):
+                break
+            rows.append([Fig("Price", price.value, f"{PF}!A{r}", price.number_format, dollars=True)] +
+                        [Fig(name, ws.cell(row=r, column=c).value, f"{PF}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format)
+                         for c in range(2, 7)])
+        if len(rows) == 5:
+            out.append(Table(name, ["Price / exit cap"] + [fmt_value(c.value, c.number_format) for c in caps], rows))
+    return out
 
 
 def operating_table(m: Model) -> Table | None:
@@ -527,6 +568,10 @@ def build_memo(m: Model) -> Memo:
     ]))
     pf = pro_forma_table(m)
     sec = [pf] if pf else [Para("No Pro Forma tab in this workbook.")]
+    va = present(d["va_proven"], d["va_uw"])
+    if va:
+        sec.append(Para("Renovation premium: what the rent roll proves (renovated vs classic units) next to what you underwrote."))
+        sec.append(facts(va))
     sec.append(Placeholder("Deal team: business plan (renovations, rent growth, expense changes) and why the inputs above are reasonable."))
     memo.sections.append(("Business plan and pro forma", sec))
     memo.sections.append(("Valuation", [facts([d["target_cap"], d["value_target"], d["value_unit"], d["price_less_value"],
@@ -540,9 +585,14 @@ def build_memo(m: Model) -> Memo:
         memo.sections.append(("Sources and uses", [facts(su)]))
     sec = [facts([f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["coc"], d["exit_cap"], d["sale_price"],
                   d["dn_irr"], d["dn_em"], d["dn_dscr"]])]
+    wf = present(d["lp_irr"], d["lp_em"], d["gp_irr"], d["gp_promote"])
+    if wf:
+        sec.append(Para("GP / LP waterfall (base case)."))
+        sec.append(facts(wf))
     ec = exit_cap_table(m)
     if ec:
         sec.append(ec)
+    sec += two_way_tables(m)
     memo.sections.append(("Returns", sec))
     memo.sections.append(("Market and comps", [
         Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "

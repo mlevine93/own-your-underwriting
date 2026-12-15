@@ -3,10 +3,12 @@ name: windows app
 # Builds the double-click Windows app and its installer, installs it on a clean Windows machine, runs the
 # sample deal through the installed app, and uninstalls it. Runs only when app code or packaging changes
 # (Windows minutes count double against the free Actions allowance on a private repo).
+# Not on pull requests any more: nearly every PR touches oyu/, and a Windows minute counts double. It still runs on
+# main (which keeps a fresh installer artifact for beta testers), on demand, and on PRs that change packaging.
 on:
   workflow_dispatch:
   pull_request:
-    paths: ["oyu/**", "packaging/**", "pyproject.toml", "samples/**", ".github/workflows/windows.yml"]
+    paths: ["packaging/**", ".github/workflows/windows.yml"]
   push:
     branches: [main]
     paths: ["oyu/**", "packaging/**", "pyproject.toml", "samples/**", ".github/workflows/windows.yml"]

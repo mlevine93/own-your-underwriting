@@ -43,7 +43,15 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Warnings, never changes: the OM's T-12 NOI differs from yours, its occupancy or unit count differs from the rent roll, a broker column doesn't foot, or the OM prints two different values for one fact (left blank).
 - Test OMs: `scripts/make_om_samples.py` (synthetic, our own layout).
 - The IC memo and deck also pick up the new Deal Summary rows: sources and uses, interest-only years, refinance.
+- The memo and deck carry the price x exit cap grids (levered IRR and equity multiple) once both steps are typed, on a "Sensitivity" slide next to the exit cap table. Value-add rows show only when one has a value.
+- The memo and deck show the GP / LP waterfall (LP and GP IRR, LP multiple, promote) once an LP share is typed, and the value-add renovation premium rows when the workbook has them. The exit cap sensitivity moved to its own slide so a long debt table never overlaps it.
 - The memo and deck follow your hold period: the pro forma shows years 1 to the hold (up to 10), and the hold and year-1 breakeven occupancy are printed with their cells.
+
+### Optional AI reader for offering memos (Dec 15, 2026)
+- `oyu --om memo.pdf --om-ai` also has Claude read the OM with your own Anthropic API key (`pip install "own-your-underwriting[ai]"`). It finds facts the rules can't, like ones inside sentences. The PDF is sent to Anthropic's API under your account; nothing is sent without the flag.
+- Every value must come with its page and the exact words printed there. Code checks both against the PDF's own text; a value that fails (quote not on that page, number not in the quote, column header not on the page) is a warning that names the page, never a number.
+- The rules reader runs first and wins; Claude only fills blanks, and a disagreement is a warning. Scanned OMs give warnings only, since nothing can be checked. Refusals and cut-off answers stop with a plain message.
+- Test file `tests/fixtures/om/narrative.pdf` (facts only in sentences); tests use a fake client, no network.
 
 ### IC memo and deck (Dec 15, 2026)
 - `oyu-report model.xlsx` (and a new section on the web page) turns a finished workbook into an investment committee memo (Word and Markdown) and a 9-slide PowerPoint deck: deal at a glance, rent roll and unit mix, in-place operations, 5-year pro forma with an NOI chart, debt and returns (base and downside, exit cap sensitivity), items to review from the Flags tab, a page for the thesis, business plan and market, and a slide listing the cell behind every number.

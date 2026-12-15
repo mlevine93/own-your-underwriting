@@ -270,3 +270,78 @@ def test_hold_period_trims_the_pro_forma_and_shows_in_memo_and_deck():
     prs = Presentation(io.BytesIO(to_pptx(m)))
     titles = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
     assert "7-year pro forma" in titles[4]
+
+
+@needs_lo
+def test_waterfall_and_exit_cap_slide():
+    """With an LP share typed, the memo and deck show the LP/GP returns from the Deal Summary; with an exit cap step,
+    the sensitivity gets its own slide. Without them (other tests) neither appears."""
+    from pptx import Presentation
+
+    from oyu.deck import to_pptx
+    from oyu.workbook import WF
+
+    wb = load_workbook(io.BytesIO(filled_book()))
+    qu, pf = wb["Quick Underwrite"], wb["Pro Forma"]
+    qu["B8"], qu["B9"] = 0.06, 30
+    for cell, v in (("B6", 0.03), ("B7", 0.025), ("B8", 0.055), ("B51", 0.0025)):
+        pf[cell] = v
+    pf.cell(row=WF + 1, column=2, value=0.9)
+    pf.cell(row=WF + 2, column=2, value=0.08)
+    pf.cell(row=WF + 3, column=2, value=0.2)
+    buf = io.BytesIO()
+    wb.save(buf)
+    data = recalculate(buf.getvalue())
+    m = Model(data, "wf.xlsx")
+    d = deal_figs(m)
+    for k in ("lp_irr", "lp_em", "gp_irr", "gp_promote"):
+        assert d[k].ref.startswith("Deal Summary!B") and isinstance(d[k].value, (int, float)), k
+    memo = build_memo(m)
+    assert_traceable(data, memo)
+    md = to_markdown(memo)
+    assert "| LP IRR |" in md and "| GP promote earned |" in md
+    prs = Presentation(io.BytesIO(to_pptx(m)))
+    texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
+    assert len(prs.slides) == 10 and "Sensitivity" in texts[6]
+    cells = " ".join(c.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_table
+                     for row in sh.table.rows for c in row.cells)
+    assert "LP IRR" in cells and "GP IRR" in cells
+
+
+def test_waterfall_left_out_when_not_typed():
+    md = to_markdown(build_memo(Model(larkspur_book(), "x.xlsx")))
+    assert "LP IRR" not in md
+
+
+@needs_lo
+def test_two_way_grid_and_value_add_rows():
+    """Price and exit cap steps typed: the memo and the deck's sensitivity slide carry the 5x5 grids, each cell with its
+    own Pro Forma ref; the middle cell is the base case levered IRR. Value-add rows show only when one has a value."""
+    from pptx import Presentation
+
+    from oyu.deck import to_pptx
+    from oyu.report import two_way_tables
+
+    wb = load_workbook(io.BytesIO(filled_book()))
+    qu, pf = wb["Quick Underwrite"], wb["Pro Forma"]
+    qu["B8"], qu["B9"] = 0.06, 30
+    for cell, v in (("B6", 0.03), ("B7", 0.025), ("B8", 0.055), ("B179", 250_000), ("B180", 0.0025)):
+        pf[cell] = v
+    buf = io.BytesIO()
+    wb.save(buf)
+    data = recalculate(buf.getvalue())
+    m = Model(data, "grid.xlsx")
+    irr, em = two_way_tables(m)
+    assert [r[0].value for r in irr.rows] == [PRICE - 500_000 + 250_000 * i for i in range(5)]
+    assert irr.header[1:] == ["5.00%", "5.25%", "5.50%", "5.75%", "6.00%"]
+    mid = irr.rows[2][3]
+    assert mid.value == pytest.approx(deal_figs(m)["irr_lev"].value) and mid.ref.startswith("Pro Forma!")
+    assert em.rows[2][3].value == pytest.approx(deal_figs(m)["em"].value)
+    memo = build_memo(m)
+    assert_traceable(data, memo)
+    md = to_markdown(memo)
+    assert "Levered IRR by price and exit cap" in md
+    assert "Renovation premium" not in md  # both value-add rows blank in this workbook
+    prs = Presentation(io.BytesIO(to_pptx(m)))
+    texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
+    assert "Sensitivity" in texts[6] and "Equity multiple by price and exit cap" in texts[6]

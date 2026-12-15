@@ -21,6 +21,8 @@ from .report import (
     deal_figs,
     exit_cap_table,
     operating_table,
+    present,
+    two_way_tables,
     pro_forma_table,
     rent_roll_figs,
     review_items,
@@ -297,14 +299,33 @@ def to_pptx(m: Model) -> bytes:
     debt += [f for f in (d["breakeven"],) if f.ref]
     debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
     rets = [f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
+    rets += present(d["lp_irr"], d["lp_em"], d["gp_irr"], d["gp_promote"])
+    va = present(d["va_proven"], d["va_uw"])
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
     rt = Table("Returns", ["Returns", "Value"], [[Fig("", f.label, ""), f] for f in rets])
-    table(s, dt, Inches(0.5), Inches(2.0), Inches(5.9), row_h=Inches(0.4), size=11)
-    table(s, rt, Inches(6.93), Inches(2.0), Inches(5.9), row_h=Inches(0.4), size=11)
+    vt = Table("Value-add", ["Value-add", "Value"], [[Fig("", f.label, ""), f] for f in va]) if va else None
+    left = len(debt) + 1 + (len(va) + 1 + 0.5 if va else 0)
+    rows = max(left, len(rets) + 1)
+    rh = min(Inches(0.4), int(Inches(4.8) / rows))  # rows 2.0" to 6.8", clear of the footer at 7.0"
+    size = 11 if rh >= Inches(0.36) else 10 if rh >= Inches(0.3) else 9
+    table(s, dt, Inches(0.5), Inches(2.0), Inches(5.9), row_h=rh, size=size)
+    table(s, rt, Inches(6.93), Inches(2.0), Inches(5.9), row_h=rh, size=size)
+    if vt:
+        table(s, vt, Inches(0.5), Inches(2.0) + rh * (len(debt) + 1) + int(rh / 2), Inches(5.9), row_h=rh, size=size)
     ec = exit_cap_table(m)
-    if ec:
-        table(s, ec, Inches(0.5), Inches(5.0), Inches(5.9), row_h=Inches(0.3), size=10)
-    footer(s, refs_of(*debt, *rets, *([ec] if ec else [])), "Debt and returns")
+    footer(s, refs_of(*debt, *rets, *va), "Debt and returns")
+    grids = two_way_tables(m)
+    if ec or grids:  # their own slide: they don't fit under a long debt table
+        s = new_slide("Sensitivity", "Levered returns at other exit caps and prices, from the Pro Forma tab")
+        x = Inches(0.5)
+        if ec:
+            table(s, ec, x, Inches(2.0), Inches(3.6), row_h=min(Inches(0.4), int(Inches(4.8) / (len(ec.rows) + 1))), size=11)
+            x = Inches(4.4)
+        for i, g in enumerate(grids):
+            top = Inches(2.0) + i * Inches(2.45)
+            text(s, x, top - Inches(0.05), Inches(8.4), Inches(0.3), g.title, 11, bold=True)
+            table(s, g, x, top + Inches(0.3), Inches(12.83) - x, row_h=Inches(0.3), size=10, first_w=Inches(1.9))
+        footer(s, refs_of(*([ec] if ec else []), *grids), "Sensitivity")
 
     # 7. Items to review
     items = review_items(m)

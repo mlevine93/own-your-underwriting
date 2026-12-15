@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "reportlab>=4", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12"]
+ai = ["anthropic>=2.21"]  # optional AI reader for offering memos (oyu/om_ai.py), your own API key
 hosted = ["sqlalchemy>=2.0", "stripe>=12", "psycopg[binary]>=3.1"]
 
 [project.scripts]
