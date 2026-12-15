@@ -1403,6 +1403,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _downside_case(book, ws, inc0, exp0)
     _sources_uses(book, ws, ctx)
     _debt_schedule(book, ws)
+    _breakeven(book, ws, ctx)
     ws.cell(row=37, column=1, value=(
         "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
         "management changes, and each line grows by the rates above unless you set its own there. "
@@ -1678,6 +1679,37 @@ def _debt_schedule(book: Book, ws) -> None:
         "paid off at the sale (row 26).")).font = _font(GREY, italic=True)
 
 
+BE = DB + 25  # breakeven occupancy on the Pro Forma tab, below the debt schedule
+
+
+def _breakeven(book: Book, ws, ctx: Ctx) -> None:
+    """Breakeven occupancy each year: the share of potential income needed to pay operating expenses and debt service.
+    Potential income = gross potential rent + other income (Operating Build, plus any renovation premium). Reserves and
+    capital spending are left out, as the note says."""
+    b = f"{q(OB_SHEET)}!"
+    ws.cell(row=BE, column=1, value="Breakeven occupancy").font = _font(NAVY, True)
+    _header_row(ws, BE + 1, ["", ""] + [f"Year {i}" for i in range(1, 6)], {1})
+    five = ["C", "D", "E", "F", "G"]
+    pot = lambda c: f"({b}{c}{OB_REV}+{b}{c}{OB_OTHER}+{b}{c}{OB_UNMAPPED}+{c}{RH + 7})"  # noqa: E731
+    v = {k: x[0] for k, x in ctx.os_vals.items()}
+    p0 = v.get("gpr", 0.0) + v.get("other_income", 0.0) + v.get("unmapped_income", 0.0)
+    e0 = v.get("expense", 0.0)
+    lines = [
+        ("Potential income (GPR + other income)", lambda c: pot(c), MONEY, p0),
+        ("Operating expenses + debt service", lambda c: f"{c}15+{c}20", MONEY, e0),
+        ("Breakeven occupancy", lambda c: f'IFERROR(({c}15+{c}20)/{pot(c)},"")', PCT, e0 / p0 if p0 else ""),
+    ]
+    for j, (label, f, fmt, val) in enumerate(lines):
+        r = BE + 2 + j
+        ws.cell(row=r, column=1, value=label).font = _font(bold=j == 2)
+        for i, c in enumerate(five):
+            book.formula(ws, r, 3 + i, f(c), val, fmt, bold=j == 2)
+    ws.cell(row=BE + 6, column=1, value=(
+        "Breakeven occupancy = (operating expenses + debt service) / (gross potential rent + other income). The share of potential "
+        "income the property must collect to cover both. Reserves and capital spending are not in it. Compare with the economic "
+        "occupancy on the Operating Build tab.")).font = _font(GREY, italic=True)
+
+
 VAL_SHEET = "Deal Summary"
 VAL_TARGET = 6  # target cap rate input row
 
@@ -1723,6 +1755,7 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("DSCR, year 1", f"{u}$B$34", '0.00"x"', "Quick Underwrite, after reserves"),
             ("Max loan from your lender's limits", f"{u}$B$46", MONEY, "Quick Underwrite debt sizing"),
             ("Binding limit", f"{u}$B$47", "General", "Quick Underwrite debt sizing"),
+            ("Breakeven occupancy, year 1", f"{p}$C${BE + 4}", PCT, "Pro Forma: (operating expenses + debt service) / (GPR + other income)"),
             ("Interest-only years", f"{p}$B${DB + 1}", "0", "Pro Forma debt schedule input"),
             ("Refinance at the end of year", f"{p}$B${DB + 5}", "0", "Pro Forma debt schedule input"),
             ("Net refinance proceeds", f'IF(N({p}$B${DB + 5})=0,"",SUM({p}$C${DB + 22}:$G${DB + 22}))', MONEY, "Pro Forma debt schedule"),
@@ -1752,6 +1785,8 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
     cached["Units"] = mv.get("Total units")
     cached["Underwritten NOI"] = ctx.os_vals["income"][0] - ctx.os_vals["expense"][0]
     cached["Flags"] = f"{errs} error(s), {warns} warning(s)"
+    _p0 = sum(ctx.os_vals.get(k, (0.0, 0.0))[0] for k in ("gpr", "other_income", "unmapped_income"))
+    cached["Breakeven occupancy, year 1"] = ctx.os_vals["expense"][0] / _p0 if _p0 else ""
     cached = {k: ("" if v is None else v) for k, v in cached.items()}
     r = 8
     rows: dict[str, int] = {}
