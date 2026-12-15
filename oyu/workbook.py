@@ -1288,8 +1288,9 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     row(27, "Net sale proceeds", {"G": ('IF(G24="","",G24+G25+G26)', "")}, bold=True)
 
     ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
-    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)))', "")}
-    lev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)-N({loan})))', "")}
+    # Year 0: unlevered = price, closing costs and cash spent at closing; levered = the equity from sources and uses.
+    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)+N($B${SU + 3})+N($B${SU + 4})))', "")}
+    lev = {"B": (f'IF(N({price})=0,"",-$B${SU + 17})', "")}
     for c in five:
         last = c == "G"
         unlev[c] = (f"{c}19" + ('+IF(G24="",0,G24+G25)' if last else ""), inc0 - exp0)
@@ -1309,6 +1310,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _rehab_block(book, ws, ctx, row, years)
     _exit_cap_sensitivity(book, ws)
     _downside_case(book, ws, inc0, exp0)
+    _sources_uses(book, ws, ctx)
     ws.cell(row=37, column=1, value=(
         "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
         "management changes, and each line grows by the rates above unless you set its own there. "
@@ -1459,6 +1461,61 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
         "are the same as the base case; only the shocks above change.")).font = _font(GREY, italic=True)
 
 
+SU = 83  # sources and uses block on the Pro Forma tab, below the downside case
+SU_INPUTS = [
+    (SU + 1, "Loan fees (% of loan)", '0.00%', "Origination and lender fees. Blank = none. Financing cost: in equity, not in the unlevered return"),
+    (SU + 2, "Other financing costs ($)", MONEY, "Rate cap, lender legal, and so on. Blank = none"),
+    (SU + 3, "Capital spending funded at closing ($)", MONEY, "Renovations paid at closing. Blank = none. Don't also put it in row 11 or the renovation block"),
+    (SU + 4, "Reserves and working capital funded at closing ($)", MONEY, "Blank = none. Treated as spent, not added back at the sale"),
+]
+
+
+def _sources_uses(book: Book, ws, ctx: Ctx) -> None:
+    """Every dollar needed at closing and where it comes from. Equity is the plug (total uses less the loan) and is the
+    year-0 levered cash flow. Blank inputs add nothing, so with only a price and loan this matches the old equity."""
+    ws.cell(row=SU, column=1, value="Sources and uses at closing (yellow cells; blank = none)").font = _font(NAVY, True)
+    for r, label, fmt, note in SU_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    u = f"{q(UW_SHEET)}!"
+    price, loan = f"{u}$B$6", f"{u}$B$7"
+    units = ctx.summary_cell.get("Total units")
+    has = f"N({price})=0"
+    _header_row(ws, SU + 6, ["Uses", "$", "% of total", "Per unit"], {1})
+    uses = [
+        ("Purchase price", f"N({price})"),
+        ("Closing costs (row 10)", "N($B$10)"),
+        ("Loan fees", f"N($B${SU + 1})*N({loan})"),
+        ("Other financing costs", f"N($B${SU + 2})"),
+        ("Capital spending funded at closing", f"N($B${SU + 3})"),
+        ("Reserves and working capital", f"N($B${SU + 4})"),
+    ]
+    tot = SU + 7 + len(uses)  # SU + 13
+
+    def line(r: int, label: str, f: str, bold: bool = False) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        book.formula(ws, r, 2, f'IF({has},"",{f})', "", MONEY, bold=bold)
+        book.formula(ws, r, 3, f'IF(OR(B{r}="",N($B${tot})=0),"",B{r}/$B${tot})', "", PCT, bold=bold)
+        if units:
+            book.formula(ws, r, 4, f'IF(B{r}="","",B{r}/{units})', "", MONEY, bold=bold)
+        if bold:
+            for col in range(1, 5):
+                ws.cell(row=r, column=col).border = TOTAL_BORDER
+
+    for i, (label, f) in enumerate(uses):
+        line(SU + 7 + i, label, f)
+    line(tot, "Total uses", f"SUM(B{SU + 7}:B{tot - 1})", bold=True)
+    _header_row(ws, SU + 15, ["Sources", "$", "% of total", "Per unit"], {1})
+    line(SU + 16, "Loan", f"N({loan})")
+    line(SU + 17, "Equity required", f"B{tot}-B{SU + 16}")
+    line(SU + 18, "Total sources", f"B{SU + 16}+B{SU + 17}", bold=True)
+    ws.cell(row=SU + 20, column=1, value=(
+        "Equity is what's left after the loan, and it is the year-0 levered cash flow (row 31). The unlevered return (row 30) "
+        "pays the price, closing costs and cash spent at closing, but not loan fees or financing costs.")).font = _font(GREY, italic=True)
+
+
 VAL_SHEET = "Deal Summary"
 VAL_TARGET = 6  # target cap rate input row
 
@@ -1504,6 +1561,11 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("DSCR, year 1", f"{u}$B$34", '0.00"x"', "Quick Underwrite, after reserves"),
             ("Max loan from your lender's limits", f"{u}$B$46", MONEY, "Quick Underwrite debt sizing"),
             ("Binding limit", f"{u}$B$47", "General", "Quick Underwrite debt sizing"),
+        ]),
+        ("Sources and uses", [
+            ("Total uses", f"{p}$B${SU + 13}", MONEY, "Pro Forma sources and uses: price, closing and financing costs, cash spent at closing"),
+            ("Equity required", f"{p}$B${SU + 17}", MONEY, "Pro Forma sources and uses: total uses less the loan"),
+            ("Equity % of total uses", f"{p}$C${SU + 17}", PCT, "Pro Forma sources and uses"),
         ]),
         ("Returns, base case (5-year hold)", [
             ("Unlevered IRR", f"{p}$B$32", PCT, "Pro Forma"),
