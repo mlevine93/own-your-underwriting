@@ -292,7 +292,9 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
         if any(isinstance(c.value, str) and RECAP_CELL.search(c.text) for c in row):
             continue  # "Unit Count: 2 | Market Rent: $3,000" is a recap, not a header
         candidates = [(1, row)]
-        if r + 1 < len(grid):
+        # A title line like "As Of = 11/30/2026" sits right above the header in printed reports; it is never half of a header.
+        titled = any(isinstance(c.value, str) and (_AS_OF.search(c.value) or _TITLE_DATE.search(c.value)) for c in row)
+        if r + 1 < len(grid) and not titled:
             combined = _combine_header_rows(row, grid[r + 1], carry_labels=not getattr(grid, "from_pdf", False))
             if combined is not None:
                 candidates.append((2, combined))
@@ -470,6 +472,9 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
     return with_header or first or []
 
 
+# Report titles that mean the file is an A/R aging or delinquency report, not a rent roll.
+NOT_A_RENT_ROLL = re.compile(r"\baged\s+receivables?\b|\breceivables?\s+aging\b|\ba\s*/\s*r\s+aging\b|\baging\s+(report|detail|summary)\b|"
+                             r"\bdelinquen(cy|t)\s+(report|detail|summary)\b", re.I)
 _AS_OF = re.compile(r"\bas\s+of\b(?:\s+date)?\s*[:=]?\s*(.*)$", re.I)
 # A title like "Rent Roll - November 30, 2026" or "Rent Roll for 11/30/2026".
 _TITLE_DATE = re.compile(r"rent\s*roll\b.*?(\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\s*$", re.I)
@@ -929,6 +934,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             "floorplan, sq ft, market rent, rent, status, lease dates."
         )
     h_idx, h_rows, cols, header_row = found
+    title = next((c for row in grid[:h_idx] for c in row if isinstance(c.value, str) and NOT_A_RENT_ROLL.search(c.value)), None)
+    if title is not None and "market_rent" not in cols:
+        flags.append(Flag("error", "rent_roll", f"This looks like a receivables / delinquency report ('{title.text}'), not a rent roll: it lists who owes "
+                          "money, not every unit. Its unit count, occupancy and rents would be wrong. Upload the rent roll here; the aging report "
+                          "is for checking balances.", title.ref))
     printed_as_of = find_as_of(grid, h_idx)
     if as_of is not None:
         as_of_source = "the date you entered"

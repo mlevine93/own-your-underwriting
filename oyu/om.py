@@ -32,7 +32,8 @@ FACTS: list[tuple[str, str, str, str]] = [
     ("price", "Asking price", r"(asking|offering|list(ing)?|purchase|sale|guidance)\s+price\b|price\s+guidance\b|pricing\b", "money"),
     ("cap_pro_forma", "Pro forma cap rate", r"(pro[\s-]?forma|year\s*1|stabilized|projected)\s+cap(italization)?\s+rate\b", "pct"),
     ("cap_in_place", "In-place cap rate", r"((in[\s-]?place|current|actual|t-?12|trailing|going[\s-]?in)\s+)?cap(italization)?\s+rate\b", "pct"),
-    ("units", "Units", r"(total\s+|number\s+of\s+|no\.?\s+of\s+)?(apartment\s+|residential\s+)?units\b|unit\s+count\b", "count"),
+    # "Units Renovated to Date 62" or "Units Remaining 154" is a different fact: a word right after "Units" means it isn't the unit count.
+    ("units", "Units", r"(total\s+|number\s+of\s+|no\.?\s+of\s+)?(apartment\s+|residential\s+)?units\b(?!\s+[a-z])|unit\s+count\b", "count"),
     ("year_built", "Year built", r"year\s+built\b|built\b|construct(ed|ion)\s+(year|date)?\b", "year"),
     ("occupancy", "Occupancy", r"(current\s+|physical\s+|economic\s+)?occupancy\b|(percent|%)\s+occupied\b|occupied\b", "pct"),
     ("rentable_sf", "Rentable sq ft", r"(net\s+|total\s+)?rentable\s+(area|square\s+f(oo|ee)t|sq\.?\s*ft|sf)\b|(total\s+)?(net\s+)?rentable\s+sf\b", "count"),
@@ -143,7 +144,9 @@ def read_om(data: bytes, name: str) -> OfferingMemo:
             # A header row for a financial table: 2+ pieces of text, none of them numbers, right of a label column.
             if len(segs) >= 2 and not any(_is_number(s.text) for s in segs) and all(len(s.text) <= 40 for s in segs) \
                     and any(ACTUAL_HEADER.search(s.text) or PROJECTED_HEADER.search(s.text) for s in segs):
-                header = [s for s in segs if ACTUAL_HEADER.search(s.text) or PROJECTED_HEADER.search(s.text)]
+                # Every header piece is kept for lining numbers up, so a number under "Per Unit" or "% of EGI" lands there
+                # (and is skipped) instead of under the nearest T-12 or pro forma column.
+                header = [s for s in segs if s.text.strip()]
                 continue
             # Financial line: first piece is a known label, the rest are numbers lined up under the header.
             first = segs[0].text.strip().rstrip(":")
@@ -153,8 +156,14 @@ def read_om(data: bytes, name: str) -> OfferingMemo:
                 for s in nums:
                     col = _nearest(s, header)
                     v = parse_number(s.text.strip().replace(" ", ""))
-                    if col is not None and v is not None:
-                        ol.values[col.text.strip()] = (v, ref)
+                    if col is None or v is None or not (ACTUAL_HEADER.search(col.text) or PROJECTED_HEADER.search(col.text)):
+                        continue  # a per-unit, per-sq-ft or % column: not a T-12 or pro forma number
+                    name_ = col.text.strip()
+                    if name_ in ol.values and abs(ol.values[name_][0] - v) > 0.5:
+                        om.flags.append(Flag("warning", "om", f"Two numbers on '{first}' sit under the {name_} column ({ol.values[name_][0]:,.0f} "
+                                             f"and {v:,.0f}) at {ref}. The first is used; check the PDF.", ref))
+                        continue
+                    ol.values.setdefault(name_, (v, ref))
                 if ol.values:
                     line_hits.setdefault(fin[0], []).append((ol, ref))
                     for c in ol.values:
