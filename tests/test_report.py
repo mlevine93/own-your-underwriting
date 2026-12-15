@@ -1,0 +1,242 @@
+"""IC memo (Markdown, Word) and deck (PowerPoint) from a finished workbook: oyu/report.py, oyu/deck.py.
+
+Expected numbers come from samples/expected.json and the inputs typed in the test, worked by hand. The memo must never
+show a number that isn't in the workbook: every figure is checked against the cell it names.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+from oyu.pipeline import process, to_workbook
+from oyu.report import (
+    DASH,
+    Model,
+    NotRecalculated,
+    build_memo,
+    deal_figs,
+    fmt_value,
+    load_model,
+    recalculate,
+    to_docx,
+    to_markdown,
+)
+
+try:
+    from test_workbook import needs_lo
+except ImportError:  # pragma: no cover
+    from tests.test_workbook import needs_lo
+
+ROOT = Path(__file__).parent.parent
+EXPECTED = json.loads((ROOT / "samples" / "expected.json").read_text())
+T12 = EXPECTED["t12"]
+RR = EXPECTED["rent_roll"]
+
+
+def larkspur_book(cached_values: bool = True) -> bytes:
+    s = ROOT / "samples"
+    rep = process(rent_roll=((s / "larkspur-flats-rent-roll.xlsx").read_bytes(), "larkspur-flats-rent-roll.xlsx"),
+                  t12=((s / "larkspur-flats-t12.xlsx").read_bytes(), "larkspur-flats-t12.xlsx"))
+    return to_workbook(rep, cached_values=cached_values)
+
+
+PRICE, LOAN, TARGET = 10_000_000, 6_500_000, 0.0525
+
+
+def filled_book() -> bytes:
+    """The sample workbook with a price, a loan and a target cap typed in, saved without results (like openpyxl does)."""
+    wb = load_workbook(io.BytesIO(larkspur_book(cached_values=False)))
+    wb["Quick Underwrite"]["B6"] = PRICE
+    wb["Quick Underwrite"]["B7"] = LOAN
+    wb["Deal Summary"]["B6"] = TARGET
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def assert_traceable(data: bytes, memo) -> None:
+    """Every figure the memo prints is the saved value of the cell it names."""
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    assert memo.figs
+    for f in memo.figs:
+        if not f.ref:
+            continue
+        sheet, cell = f.ref.split("!")
+        v = wb[sheet][cell].value
+        assert f.value == v, f"{f.label}: memo has {f.value!r}, {f.ref} holds {v!r}"
+
+
+# ---------- formatting ----------
+
+def test_number_formats_match_the_workbook():
+    assert fmt_value(None) == DASH and fmt_value("") == DASH
+    assert fmt_value(487916.18, '#,##0_);(#,##0);"-"_)', dollars=True) == "$487,916"
+    assert fmt_value(-18060, '#,##0_);(#,##0);"-"_)') == "(18,060)"
+    assert fmt_value(0, '#,##0_);(#,##0);"-"_)') == "-"
+    assert fmt_value(0, '#,##0_);\\(#,##0\\);\\-_)') == "-"  # the same format after LibreOffice saves it
+    assert fmt_value(0.0525, "0.00%") == "5.25%"
+    assert fmt_value(0.8958, '0.0%_);(0.0%);"-"_)') == "89.6%"
+    assert fmt_value(-0.14, '0.0%_);(0.0%);"-"_)') == "(14.0%)"
+    assert fmt_value(1.234, '0.00"x"') == "1.23x"
+    assert fmt_value(0.0444, "+0.0%;-0.0%;0.0%") == "+4.4%"
+
+
+# ---------- blank inputs: numbers from the files only ----------
+
+def test_blank_model_shows_file_numbers_and_dashes_for_inputs():
+    data = larkspur_book()
+    m = Model(data, "larkspur.xlsx")
+    d = deal_figs(m)
+    assert d["units"].value == RR["total_units"]
+    assert d["noi_t12"].value == pytest.approx(T12["total_income"] - T12["total_expenses"])
+    for k in ("price", "price_unit", "cap_t12", "loan", "ltv", "irr_lev", "em", "dn_irr"):
+        assert d[k].blank and d[k].text == DASH, k  # nothing typed, nothing assumed
+    memo = build_memo(m)
+    assert_traceable(data, memo)
+    md = to_markdown(memo)
+    assert md.startswith("# Larkspur Flats (sample data)")
+    assert f"| Purchase price | {DASH} | Deal Summary!B17 |" in md
+    noi = round(T12["total_income"] - T12["total_expenses"])
+    assert f"| NOI (T-12) | ${noi:,} |" in md
+    assert "Rent roll as of: 2026-11-30" in md
+
+
+def test_refs_point_at_the_labeled_row():
+    data = larkspur_book()
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    d = deal_figs(Model(data, "x.xlsx"))
+    # Found by label, not by a fixed row: the cell to the left of each ref carries the label.
+    for key, label in (("price", "Price"), ("loan", "Loan"), ("irr_lev", "Levered IRR"), ("dn_irr", "Levered IRR"),
+                       ("noi_uw", "Underwritten NOI"), ("binding", "Binding limit")):
+        sheet, cell = d[key].ref.split("!")
+        row = int(re.sub(r"[A-Z]", "", cell))
+        assert wb[sheet].cell(row=row, column=1).value == label, key
+    assert d["irr_lev"].ref != d["dn_irr"].ref  # base case and downside are different rows
+
+
+def test_missing_label_prints_a_dash_not_a_guess():
+    data = larkspur_book()
+    m = Model(data, "x.xlsx")
+    f = m.find("Deal Summary", "A row that does not exist")
+    assert f.value is None and f.ref == "" and f.source == "not in this workbook"
+
+
+def test_placeholders_and_no_market_data():
+    md = to_markdown(build_memo(Model(larkspur_book(), "x.xlsx")))
+    for head in ("## Recommendation", "## Investment thesis", "## Market and comps", "## Risks and items to review"):
+        assert head in md
+    assert "This tool includes no market data and never estimates it." in md
+    # The sample's one warning (net rent vs rent roll) is listed for review.
+    assert "Warning: Net rental income in Nov 2026" in md
+
+
+# ---------- saved results ----------
+
+def test_workbook_without_saved_results_is_refused():
+    with pytest.raises(NotRecalculated, match="Open it in Excel"):
+        load_model(filled_book(), "filled.xlsx", recalc=False)
+
+
+def test_not_our_workbook_is_refused():
+    from openpyxl import Workbook
+
+    buf = io.BytesIO()
+    Workbook().save(buf)
+    with pytest.raises(ValueError, match="doesn't look like an Own Your Underwriting workbook"):
+        Model(buf.getvalue(), "other.xlsx")
+    with pytest.raises(ValueError, match="isn't a readable .xlsx"):
+        Model(b"not a zip", "broken.xlsx")
+
+
+@needs_lo
+def test_filled_model_by_hand():
+    data = recalculate(filled_book())
+    assert data is not None
+    m = load_model(data, "filled.xlsx", recalc=False)
+    d = deal_figs(m)
+    noi = T12["total_income"] - T12["total_expenses"]  # no tax/insurance/fee changes typed, so underwritten NOI = T-12 NOI
+    assert d["price"].value == PRICE and d["price"].text == "$10,000,000"
+    assert d["price_unit"].value == pytest.approx(PRICE / RR["total_units"])
+    assert d["cap_t12"].value == pytest.approx(noi / PRICE)
+    assert d["cap_t12"].text == f"{noi / PRICE * 100:.2f}%"
+    assert d["ltv"].value == pytest.approx(LOAN / PRICE)
+    assert d["debt_yield"].value == pytest.approx(noi / LOAN)
+    assert d["value_target"].value == pytest.approx(noi / TARGET)
+    assert d["price_less_value"].value == pytest.approx(PRICE - noi / TARGET)
+    assert d["irr_lev"].blank  # no rate and no exit cap typed: no returns
+    memo = build_memo(m)
+    assert_traceable(data, memo)
+    assert "| Purchase price | $10,000,000 | Deal Summary!B17 |" in to_markdown(memo)
+
+
+@needs_lo
+def test_load_model_recalculates_when_it_can():
+    m = load_model(filled_book(), "filled.xlsx")  # no saved results: recalculated in LibreOffice
+    assert deal_figs(m)["price"].value == PRICE
+
+
+# ---------- Word and PowerPoint ----------
+
+def test_docx_has_the_numbers_and_their_cells():
+    from docx import Document
+
+    memo = build_memo(Model(larkspur_book(), "x.xlsx"))
+    doc = Document(io.BytesIO(to_docx(memo)))
+    text = "\n".join(p.text for p in doc.paragraphs)
+    cells = "\n".join(c.text for t in doc.tables for row in t.rows for c in row.cells)
+    assert "Larkspur Flats (sample data)" in text
+    noi = round(T12["total_income"] - T12["total_expenses"])
+    assert f"${noi:,}" in cells and "Summary!C53" in cells
+    assert "Deal Summary!B17" in cells
+
+
+def _xml(data: bytes) -> dict[str, str]:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return {n: z.read(n).decode("utf-8", "replace") for n in z.namelist() if n.endswith(".xml")}
+
+
+def test_deck_slides_numbers_and_no_shadows():
+    from pptx import Presentation
+
+    from oyu.deck import to_pptx
+
+    data = to_pptx(Model(larkspur_book(), "larkspur.xlsx"))
+    prs = Presentation(io.BytesIO(data))
+    texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
+    assert len(prs.slides) == 9
+    for i, title in ((1, "Deal at a glance"), (4, "Five-year pro forma"), (8, "Where every number comes from")):
+        assert title in texts[i]
+    all_text = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
+    noi = round(T12["total_income"] - T12["total_expenses"])
+    assert f"${noi:,}" in all_text
+    assert "Deal Summary!B17" in all_text  # the sources slide names the cells
+    # DESIGN.md: no shadows of any kind. No theme style refs on slide shapes and no shadow effects anywhere on slides.
+    for name, xml in _xml(data).items():
+        if name.startswith("ppt/slides/slide"):
+            assert "<p:style>" not in xml, name
+            assert "outerShdw" not in xml and "innerShdw" not in xml and "prstShdw" not in xml, name
+
+
+def test_web_report_endpoint():
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    c = TestClient(app)
+    assert "Make an IC memo and deck" in c.get("/").text
+    data = larkspur_book()
+    r = c.post("/api/report", files={"model": ("larkspur.xlsx", data)}, data={"kind": "md"})
+    assert r.status_code == 200 and r.text.startswith("# Larkspur Flats")
+    r = c.post("/api/report", files={"model": ("larkspur.xlsx", data)}, data={"kind": "deck"})
+    assert r.status_code == 200 and r.content[:2] == b"PK"
+    r = c.post("/api/report", files={"model": ("filled.xlsx", filled_book())}, data={"kind": "memo"})
+    assert r.status_code == 422 and "Open it in Excel" in r.json()["detail"]
+    r = c.post("/api/report", files={"model": ("notes.txt", b"hi")}, data={"kind": "md"})
+    assert r.status_code == 422
