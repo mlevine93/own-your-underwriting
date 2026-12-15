@@ -290,6 +290,7 @@ def to_pptx(m: Model) -> bytes:
     # 6. Debt and returns
     s = new_slide("Debt and returns", "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
     debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
     rets = [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
     rt = Table("Returns", ["Returns", "Value"], [[Fig("", f.label, ""), f] for f in rets])

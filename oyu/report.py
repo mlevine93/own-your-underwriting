@@ -297,6 +297,13 @@ def deal_figs(m: Model) -> dict[str, Fig]:
         "dn_em": m.find(DS, "Equity multiple", after="Returns, downside", as_label="Equity multiple, downside"),
         "dn_dscr": m.find(DS, "Lowest DSCR", after="Returns, downside", as_label="Lowest DSCR, years 1-5, downside"),
         "flags": m.find(DS, "Flags", after="From your files", as_label="Flags"),
+        # Sources and uses (PR 50) and the debt schedule (PR 54); older workbooks don't have these rows.
+        "total_uses": m.find(DS, "Total uses", dollars=True),
+        "equity": m.find(DS, "Equity required", dollars=True),
+        "equity_pct": m.find(DS, "Equity % of total uses"),
+        "io_years": m.find(DS, "Interest-only years"),
+        "refi_year": m.find(DS, "Refinance at the end of year"),
+        "refi_proceeds": m.find(DS, "Net refinance proceeds", dollars=True),
     }
     return f
 
@@ -512,7 +519,12 @@ def build_memo(m: Model) -> Memo:
     memo.sections.append(("Business plan and pro forma", sec))
     memo.sections.append(("Valuation", [facts([d["target_cap"], d["value_target"], d["value_unit"], d["price_less_value"],
                                                d["cap_t3"]])]))
-    memo.sections.append(("Debt", [facts([d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]])]))
+    debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["io_years"], d["refi_year"], d["refi_proceeds"]) if f.ref]  # only where the workbook has them
+    memo.sections.append(("Debt", [facts(debt)]))
+    su = [f for f in (d["total_uses"], d["equity"], d["equity_pct"]) if f.ref]
+    if su:
+        memo.sections.append(("Sources and uses", [facts(su)]))
     sec = [facts([d["irr_unlev"], d["irr_lev"], d["em"], d["coc"], d["exit_cap"], d["sale_price"],
                   d["dn_irr"], d["dn_em"], d["dn_dscr"]])]
     ec = exit_cap_table(m)
