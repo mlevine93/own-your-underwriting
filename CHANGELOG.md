@@ -43,6 +43,7 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Warnings, never changes: the OM's T-12 NOI differs from yours, its occupancy or unit count differs from the rent roll, a broker column doesn't foot, or the OM prints two different values for one fact (left blank).
 - Test OMs: `scripts/make_om_samples.py` (synthetic, our own layout).
 - The IC memo and deck also pick up the new Deal Summary rows: sources and uses, interest-only years, refinance.
+- The memo and deck show the GP / LP waterfall (LP and GP IRR, LP multiple, promote) once an LP share is typed, and the value-add renovation premium rows when the workbook has them. The exit cap sensitivity moved to its own slide so a long debt table never overlaps it.
 - The memo and deck follow your hold period: the pro forma shows years 1 to the hold (up to 10), and the hold and year-1 breakeven occupancy are printed with their cells.
 
 ### IC memo and deck (Dec 15, 2026)
