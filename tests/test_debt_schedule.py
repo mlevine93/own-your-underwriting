@@ -77,7 +77,7 @@ def test_interest_only_then_amortizing():
     assert yrs(pf, DS) == pytest.approx([io_ds, io_ds, p * 12, p * 12, p * 12], abs=0.01)
     bal = after(LOAN, RATE, p, 36)
     assert pf.cell(row=END, column=7).value == pytest.approx(bal, abs=0.01)
-    assert pf["G26"].value == pytest.approx(-bal, abs=0.01)
+    assert pf["B26"].value == pytest.approx(-bal, abs=0.01)
     assert yrs(pf, 20) == pytest.approx(yrs(pf, DS))
     assert qu["B33"].value == pytest.approx(io_ds)
 
@@ -104,7 +104,7 @@ def test_refinance_at_end_of_year_3():
     assert yrs(pf, DS) == pytest.approx([p1 * 12] * 3 + [p2 * 12] * 2, abs=0.01)
     net = new - bal3 - new * cost
     assert yrs(pf, NET) == pytest.approx([0, 0, net, 0, 0], abs=0.01)
-    assert pf["G26"].value == pytest.approx(-after(new, new_rate, p2, 24), abs=0.01)
+    assert pf["B26"].value == pytest.approx(-after(new, new_rate, p2, 24), abs=0.01)
     assert pf["E31"].value == pytest.approx(pf["E21"].value + net, abs=0.01)  # proceeds in the levered flow
     labels = {ds.cell(row=r, column=1).value: ds.cell(row=r, column=2).value for r in range(1, ds.max_row + 1)}
     assert labels["Refinance at the end of year"] == 3

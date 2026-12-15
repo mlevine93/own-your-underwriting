@@ -1,4 +1,4 @@
-"""5-year pro forma tab: growth, a sale at the end of year 5, IRR. Recalculated in LibreOffice.
+"""Pro forma tab: growth, a sale at the end of the hold (blank = 5 years), IRR. Recalculated in LibreOffice.
 
 Expected values are worked out here from the Larkspur sample's expected.json (income, expenses) and the inputs typed
 in the test, with plain Python, never by reading the parser's output.
@@ -82,9 +82,9 @@ def test_pro_forma_by_hand():
     lev = [-(price + closing - loan)] + cf_after[:4] + [cf_after[4] + net_sale]
 
     assert [out.cell(row=16, column=c).value for c in range(3, 9)] == pytest.approx(noi, abs=0.01)
-    assert out["G24"].value == pytest.approx(sale, abs=0.01)
-    assert out["G26"].value == pytest.approx(-balance, abs=0.01)
-    assert out["G27"].value == pytest.approx(net_sale, abs=0.01)
+    assert out["B24"].value == pytest.approx(sale, abs=0.01)
+    assert out["B26"].value == pytest.approx(-balance, abs=0.01)
+    assert out["B27"].value == pytest.approx(net_sale, abs=0.01)
     assert [out.cell(row=31, column=c).value for c in range(2, 8)] == pytest.approx(lev, abs=0.01)
     assert out["B32"].value == pytest.approx(irr(unlev), abs=1e-6)
     assert out["B33"].value == pytest.approx(irr(lev), abs=1e-6)
@@ -138,7 +138,7 @@ def test_renovations_by_hand():
     assert [out.cell(row=14, column=c).value for c in range(3, 9)] == pytest.approx(inc, abs=0.01)
     assert [out.cell(row=16, column=c).value for c in range(3, 9)] == pytest.approx(noi, abs=0.01)
     assert [out.cell(row=18, column=c).value for c in range(3, 8)] == pytest.approx(spend, abs=0.01)
-    assert out["G24"].value == pytest.approx(noi[5] / exit_cap, abs=0.01)
+    assert out["B24"].value == pytest.approx(noi[5] / exit_cap, abs=0.01)
     assert out["B47"].value == "OK"  # 36 of 48 units
 
 
@@ -185,10 +185,11 @@ def test_exit_cap_sensitivity_by_hand():
         lev = [-(price - loan)] + cf[:4] + [cf[4] + sale * (1 - sell) - loan]
         assert out[f"A{r}"].value == pytest.approx(cap)
         assert [out.cell(row=r, column=c).value for c in range(2, 8)] == pytest.approx(lev, abs=0.01)
-        assert out[f"H{r}"].value == pytest.approx(irr(lev), abs=1e-6)
-        assert out[f"I{r}"].value == pytest.approx(sum(lev[1:]) / -lev[0])
-    assert out["H55"].value == pytest.approx(out["B33"].value)  # middle row = the headline levered IRR
-    assert out["H53"].value > out["H55"].value > out["H57"].value  # lower exit cap, higher IRR
+        assert [out.cell(row=r, column=c).value for c in range(8, 13)] == pytest.approx([0] * 5)  # years 6-10: after the sale
+        assert out[f"M{r}"].value == pytest.approx(irr(lev), abs=1e-6)  # IRR and multiple sit after the 10 year columns
+        assert out[f"N{r}"].value == pytest.approx(sum(lev[1:]) / -lev[0])
+    assert out["M55"].value == pytest.approx(out["B33"].value)  # middle row = the headline levered IRR
+    assert out["M53"].value > out["M55"].value > out["M57"].value  # lower exit cap, higher IRR
 
 
 def _deal(pf_extra: dict[int, float]):
