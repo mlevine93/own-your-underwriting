@@ -39,7 +39,7 @@
   <p class="eyebrow">Version 0.2, private beta</p>
   <h1>Rent roll and T&#8209;12 in. A live <span class="hl">underwriting model</span> out.</h1>
   <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; docs/HOSTED.md "What's stored". -->
-  <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a 5&#8209;year pro forma with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
+  <p class="lede">Drop in a multifamily rent roll and T&#8209;12, even a messy export or a text PDF. Get back an Excel model with live formulas: a quick underwrite with debt sizing, a line&#8209;by&#8209;line 5&#8209;year pro forma with a sale and IRR, a downside case and a one&#8209;page deal summary, all built on cleaned, tied&#8209;out numbers. Type your price and loan into the yellow cells and it recalculates.</p>
   <p class="actions">
     <a class="btn" href="/try/">Try it now, in your browser</a>
     <a class="btn btn-alt" href="#waitlist">Join the waitlist</a>
@@ -76,15 +76,15 @@
     </article>
     <article class="card">
       <h3>Quick underwrite</h3>
-      <p>Your price, loan, rate and amortization against the cleaned T&#8209;12. Swap in your own taxes, insurance and management fee. Cap rate, price per unit, debt yield, DSCR and cash flow after debt service.</p>
+      <p>Your price, loan, rate and amortization against the cleaned T&#8209;12. Swap in your own insurance and management fee, and your taxes or a reassessment on the price from your county's ratio and millage. Cap rate, debt yield, DSCR and cash flow after debt service.</p>
     </article>
     <article class="card">
       <h3>Debt sizing</h3>
       <p>Type your lender's max LTV, min DSCR and min debt yield. It works out the biggest loan each one allows, takes the lowest, and tells you which limit binds.</p>
     </article>
     <article class="card">
-      <h3>5-year pro forma</h3>
-      <p>Income and expense growth, reserves, capital spending, debt service and a sale at the end of year 5 on your exit cap. Unlevered and levered IRR, equity multiple and year&#8209;1 cash-on-cash.</p>
+      <h3>5-year pro forma, line by line</h3>
+      <p>Revenue from gross potential rent down, with your rent growth each year and each loss as a % of GPR. Every expense line grows at its own rate. A sale at the end of year 5 on your exit cap, unlevered and levered IRR, equity multiple and cash-on-cash.</p>
     </article>
     <article class="card">
       <h3>Value-add renovations</h3>
@@ -172,7 +172,7 @@
   <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
   <div class="plainbox">
     <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
-    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. The pro forma grows total income and total expenses, not each line, and there's no sources and uses table yet. Treat the model as a first underwriting to check against your own. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. There's no sources and uses table, partial interest-only period or floating-rate debt yet. Treat the model as a first underwriting to check against your own. The hosted version isn't live, so there are no accounts or billing yet.</p>
     <p>Check every output against the Flags tab before you rely on it. Beta testers: report what breaks on GitHub. Describe the problem; never send the file.</p>
   </div>
 </section>
@@ -346,7 +346,7 @@ uvicorn oyu.web:app
 
   <details>
     <summary>Is it an underwriting model or just a cleanup tool?</summary>
-    <p>Both. The cleanup is the foundation; on top of it the workbook builds a quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, value-add renovations, exit cap sensitivity, a downside case and a one-page deal summary, all as live Excel formulas. It's a first underwriting, not a replacement for your firm's model yet: the pro forma grows total income and expenses rather than each line. If you have your own model, point it at the Model Link tab.</p>
+    <p>Both. The cleanup is the foundation; on top of it the workbook builds a quick underwrite, debt sizing, a 5-year pro forma with a sale and IRR, value-add renovations, exit cap sensitivity, a downside case and a one-page deal summary, all as live Excel formulas, with revenue and every expense line built year by year. It's a first underwriting, not a replacement for your firm's model yet: there's no sources and uses table, partial interest-only period or floating-rate debt so far. If you have your own model, point it at the Model Link tab.</p>
   </details>
 
   <details>
