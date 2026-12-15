@@ -16,7 +16,6 @@ Last checked: Dec 6, 2026. Re-check before launch and every quarter.
 |---|---|---|---|
 | Runs on your own computer | Yes | No. Hosted on Railway, files kept in Cloudflare R2 [1] | Not stated [3] |
 | Keeps your uploaded files | No, never stored | Yes. Unpaid files deleted after 30 days; paid files stay in your account [1] | Not stated [3] |
-| AI reads your documents | No. Plain rules | Yes, Anthropic's API; says it never trains on your files [1] | "Claude, ChatGPT and Copilot can underwrite multifamily deals" [3] |
 | Checks that totals tie out | Yes, to the file's own totals, plus rent roll vs T-12 | Yes, a "Does it foot?" report [2] | Not stated [3] |
 | Shows where each number came from | Yes, the cell | Yes, click-to-verify [2] | Not stated [3] |
 | Reads PDFs | Text PDFs, yes (tested on synthetic PDFs only). Scanned PDFs, no | Not stated on pricing page [2] | Yes: "Excel and PDF files from Yardi, Entrata, ResMan, AMSI and other property management systems" [3] |
