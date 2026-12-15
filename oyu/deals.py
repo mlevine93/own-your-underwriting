@@ -1,0 +1,429 @@
+"""Saved deals and the pipeline: the opt-in workspace.
+
+Private mode (the default) stores nothing, exactly as before. The workspace is on only when you name a folder for it
+(`OYU_WORKSPACE`, `oyu-app --workspace`, `oyu-deals --workspace`). Then you can save a finished workbook as a deal, move
+it through pipeline stages and save new versions of it. Everything lives in that folder on your own computer:
+
+    <workspace>/deals.json            the list of deals, stages, notes and each version's headline numbers
+    <workspace>/deals/<id>/v<n>.xlsx  the workbook you saved, one file per version
+
+Only the finished workbook is kept, never the rent roll, T-12 or OM it was built from. Delete removes the deal's
+folder and its entry for real; there is no trash.
+
+Numbers come from the saved workbook only, read by row label the same way the IC memo reads them (report.deal_figs).
+Each one keeps its cell (e.g. "Deal Summary!B12"). A blank cell stays blank. The pipeline roll-up only adds up those
+saved numbers, and says how many deals had a blank.
+
+No web framework here: the web app (oyu/web.py) and the command line (`oyu-deals`) both use this module.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .report import DASH, SU, Model, NotRecalculated, deal_figs, fmt_value, recalculate
+
+ENV = "OYU_WORKSPACE"
+INDEX = "deals.json"
+FORMAT = 1
+
+# Pipeline stages, in order. Keys are stored; names are shown.
+STAGES: list[tuple[str, str]] = [
+    ("screening", "Screening"),
+    ("underwriting", "Underwriting"),
+    ("loi", "LOI sent"),
+    ("contract", "Under contract"),
+    ("closed", "Closed"),
+    ("passed", "Passed"),
+]
+STAGE_NAMES = dict(STAGES)
+ACTIVE = ("screening", "underwriting", "loi", "contract")  # still being worked
+
+# The headline numbers kept with each version (keys of report.deal_figs) and shown in the pipeline, in this order.
+PIPELINE_FIGS: list[str] = [
+    "units", "occupancy", "price", "price_unit", "noi_uw", "cap_t12", "irr_lev", "em", "dscr", "flags",
+]
+# Kept with each version too, so a later screen can show them without opening the workbook.
+KEPT_FIGS: list[str] = PIPELINE_FIGS + [
+    "avg_rent", "noi_t12", "loan", "ltv", "debt_yield", "hold", "irr_unlev", "coc", "exit_cap", "equity", "breakeven",
+]
+
+MAX_NAME = 120
+MAX_NOTES = 4000
+
+
+class WorkspaceError(ValueError):
+    """Something the user can fix (no workspace, unknown deal, bad stage). The message says what."""
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def workspace_from_env() -> Path | None:
+    """The workspace folder named in OYU_WORKSPACE, or None (private mode)."""
+    v = os.environ.get(ENV, "").strip()
+    return Path(v).expanduser() if v else None
+
+
+def _slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
+    return s or "deal"
+
+
+def _clean_name(name: str | None) -> str:
+    name = " ".join((name or "").split())
+    return name[:MAX_NAME]
+
+
+def _check_stage(stage: str) -> str:
+    stage = (stage or "").strip().lower()
+    if stage not in STAGE_NAMES:
+        raise WorkspaceError(f"Pick a stage: {', '.join(STAGE_NAMES.values())}.")
+    return stage
+
+
+@dataclass
+class Snapshot:
+    """What we keep from one saved workbook: its property name (if printed) and the headline numbers with their cells."""
+
+    property_name: str
+    figs: dict[str, dict[str, Any]]
+
+
+def snapshot(m: Model) -> Snapshot:
+    f = deal_figs(m)
+    figs = {}
+    for k in KEPT_FIGS:
+        g = f[k]
+        v = g.value
+        if isinstance(v, datetime):
+            v = v.isoformat()
+        figs[k] = {"label": g.label, "value": v, "ref": g.ref, "text": g.text}
+    return Snapshot(property_name=m.text(SU, "B5"), figs=figs)
+
+
+class Workspace:
+    """The deals in one workspace folder. Every change rewrites deals.json in one step (write, then rename)."""
+
+    def __init__(self, root: str | os.PathLike):
+        self.root = Path(root).expanduser()
+        self.index = self.root / INDEX
+
+    # -- storage
+
+    def _load(self) -> dict:
+        if not self.index.exists():
+            return {"format": FORMAT, "deals": []}
+        try:
+            data = json.loads(self.index.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise WorkspaceError(f"{self.index} can't be read ({type(e).__name__}). Nothing was changed.") from None
+        if not isinstance(data, dict) or not isinstance(data.get("deals"), list):
+            raise WorkspaceError(f"{self.index} isn't a deals file this version understands. Nothing was changed.")
+        return data
+
+    def _save(self, data: dict) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.root, prefix=".deals-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, self.index)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+
+    def _deal_dir(self, deal_id: str) -> Path:
+        if not re.fullmatch(r"[a-z0-9-]{1,60}", deal_id or ""):
+            raise WorkspaceError("Unknown deal.")
+        return self.root / "deals" / deal_id
+
+    @staticmethod
+    def _find(data: dict, deal_id: str) -> dict:
+        for d in data["deals"]:
+            if d["id"] == deal_id:
+                return d
+        raise WorkspaceError("Unknown deal. It may have been deleted.")
+
+    # -- reading
+
+    def deals(self) -> list[dict]:
+        """Every deal, newest change first, each with its latest version's numbers under `latest`."""
+        out = []
+        for d in self._load()["deals"]:
+            d = dict(d)
+            d["latest"] = d["versions"][-1] if d.get("versions") else None
+            d["stage_name"] = STAGE_NAMES.get(d.get("stage"), d.get("stage", ""))
+            out.append(d)
+        out.sort(key=lambda d: d.get("updated_at", ""), reverse=True)
+        return out
+
+    def get(self, deal_id: str) -> dict:
+        for d in self.deals():
+            if d["id"] == deal_id:
+                return d
+        raise WorkspaceError("Unknown deal. It may have been deleted.")
+
+    def workbook(self, deal_id: str, version: int | None = None) -> tuple[bytes, str]:
+        """The saved .xlsx for a version (latest if None) and a download name."""
+        d = self.get(deal_id)
+        vs = d.get("versions") or []
+        v = vs[-1] if version is None else next((x for x in vs if x["n"] == version), None)
+        if v is None:
+            raise WorkspaceError("That version isn't saved.")
+        if not re.fullmatch(r"v\d{1,6}\.xlsx", str(v.get("file", ""))):
+            raise WorkspaceError("That version's file name in deals.json isn't one this tool wrote.")
+        p = self._deal_dir(deal_id) / v["file"]
+        if not p.exists():
+            raise WorkspaceError(f"The workbook for version {v['n']} is missing from the workspace folder.")
+        return p.read_bytes(), f"{d['name']} v{v['n']}.xlsx"
+
+    # -- changing
+
+    def save(self, data: bytes, filename: str = "underwriting.xlsx", name: str | None = None, stage: str | None = None,
+             deal_id: str | None = None, recalc: bool = False) -> dict:
+        """Save a finished workbook. A new deal, or (with deal_id) a new version of one. Returns the deal.
+
+        The workbook must be one this tool made, with saved results (open and save it in Excel first), so the numbers
+        we keep are the ones Excel shows. With recalc=True and LibreOffice installed, a file without results is
+        recalculated first (the command line does this; the web app doesn't).
+        """
+        try:
+            m = Model(data, filename)
+        except NotRecalculated:
+            fixed = recalculate(data) if recalc else None
+            if fixed is None:
+                raise
+            data = fixed  # keep the recalculated file, so the saved copy matches the numbers we keep
+            m = Model(data, filename)
+        snap = snapshot(m)
+        stored = data
+        idx = self._load()
+        now = _now()
+        if deal_id:
+            d = self._find(idx, deal_id)
+            n = max((v["n"] for v in d["versions"]), default=0) + 1
+            if name:
+                d["name"] = _clean_name(name) or d["name"]
+            if stage:
+                d["stage"] = _check_stage(stage)
+        else:
+            stage = _check_stage(stage or "screening")
+            shown = _clean_name(name) or _clean_name(snap.property_name) or "Untitled deal"
+            taken = {x["id"] for x in idx["deals"]}
+            deal_id = f"{_slug(shown)}-{secrets.token_hex(3)}"
+            while deal_id in taken:
+                deal_id = f"{_slug(shown)}-{secrets.token_hex(3)}"
+            d = {"id": deal_id, "name": shown, "stage": stage, "notes": "", "created_at": now, "versions": []}
+            idx["deals"].append(d)
+            n = 1
+        folder = self._deal_dir(deal_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        fname = f"v{n}.xlsx"
+        (folder / fname).write_bytes(stored)
+        d["versions"].append({"n": n, "file": fname, "saved_at": now, "source_name": os.path.basename(filename)[:200],
+                              "property_name": snap.property_name, "figs": snap.figs})
+        d["updated_at"] = now
+        try:
+            self._save(idx)
+        except BaseException:
+            (folder / fname).unlink(missing_ok=True)
+            raise
+        return self.get(deal_id)
+
+    def update(self, deal_id: str, stage: str | None = None, name: str | None = None, notes: str | None = None) -> dict:
+        idx = self._load()
+        d = self._find(idx, deal_id)
+        if stage is not None:
+            d["stage"] = _check_stage(stage)
+        if name is not None:
+            n = _clean_name(name)
+            if not n:
+                raise WorkspaceError("A deal needs a name.")
+            d["name"] = n
+        if notes is not None:
+            d["notes"] = notes[:MAX_NOTES]
+        d["updated_at"] = _now()
+        self._save(idx)
+        return self.get(deal_id)
+
+    def delete(self, deal_id: str) -> None:
+        """Remove the deal and every saved version of its workbook. Real delete: no trash, no undo."""
+        idx = self._load()
+        d = self._find(idx, deal_id)
+        idx["deals"].remove(d)
+        self._save(idx)
+        folder = self._deal_dir(deal_id)
+        if folder.exists():
+            shutil.rmtree(folder)
+
+    # -- roll-up and export
+
+    def rollup(self) -> dict:
+        """Counts by stage, and the active pipeline's total units and price: sums of each deal's saved Deal Summary
+        lines. A deal with a blank line is counted in `*_blank`, never as zero."""
+        ds = self.deals()
+        by_stage = {k: 0 for k, _ in STAGES}
+        units = price = 0.0
+        units_blank = price_blank = 0
+        active = 0
+        for d in ds:
+            by_stage[d["stage"]] = by_stage.get(d["stage"], 0) + 1
+            if d["stage"] not in ACTIVE:
+                continue
+            active += 1
+            figs = (d["latest"] or {}).get("figs", {})
+            u, p = _num(figs.get("units")), _num(figs.get("price"))
+            if u is None:
+                units_blank += 1
+            else:
+                units += u
+            if p is None:
+                price_blank += 1
+            else:
+                price += p
+        return {"by_stage": by_stage, "active": active, "units": units, "units_blank": units_blank,
+                "price": price, "price_blank": price_blank, "total": len(ds)}
+
+    def to_csv(self) -> str:
+        """The pipeline as a CSV: one row per deal, each number next to the cell it came from."""
+        out = io.StringIO()
+        w = csv.writer(out)
+        head = ["Deal", "Stage", "Version", "Saved", "Property name in file"]
+        labels = {}
+        for d in self.deals():
+            for k in PIPELINE_FIGS:
+                f = ((d["latest"] or {}).get("figs") or {}).get(k)
+                if f and k not in labels:
+                    labels[k] = f["label"]
+        for k in PIPELINE_FIGS:
+            lab = labels.get(k, k)
+            head += [lab, f"{lab} (cell)"]
+        w.writerow(head)
+        for d in self.deals():
+            v = d["latest"] or {}
+            row = [d["name"], d["stage_name"], v.get("n", ""), v.get("saved_at", ""), v.get("property_name", "")]
+            for k in PIPELINE_FIGS:
+                f = (v.get("figs") or {}).get(k) or {}
+                val = f.get("value")
+                row += ["" if val is None else val, f.get("ref", "")]
+            w.writerow(row)
+        return out.getvalue()
+
+
+def _num(f: dict | None) -> float | None:
+    if not f:
+        return None
+    v = f.get("value")
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v)
+
+
+def money(v: float) -> str:
+    return fmt_value(v, "#,##0", dollars=True)
+
+
+# ---------------------------------------------------------------- command line
+
+
+def main(argv: list[str] | None = None) -> int:
+    """oyu-deals: save finished workbooks as deals and see the pipeline, in a workspace folder on this computer."""
+    import argparse
+    import sys
+
+    p = argparse.ArgumentParser(prog="oyu-deals", description="Saved deals and pipeline (opt-in). Everything stays in "
+                                "the workspace folder you name; without one, nothing is saved.")
+    p.add_argument("--workspace", help=f"workspace folder (or set {ENV})")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("add", help="save a finished workbook as a new deal, or a new version of one")
+    a.add_argument("workbook")
+    a.add_argument("--name")
+    a.add_argument("--stage", help="default: screening for a new deal, unchanged for a new version", choices=[k for k, _ in STAGES])
+    a.add_argument("--deal", help="deal id: save as a new version of this deal")
+    sub.add_parser("list", help="show the pipeline")
+    s = sub.add_parser("stage", help="move a deal to another stage")
+    s.add_argument("deal")
+    s.add_argument("stage", choices=[k for k, _ in STAGES])
+    e = sub.add_parser("export", help="write the pipeline as a CSV")
+    e.add_argument("out", nargs="?", help="file to write (default: print it)")
+    g = sub.add_parser("get", help="write a deal's saved workbook to a file")
+    g.add_argument("deal")
+    g.add_argument("out")
+    g.add_argument("--version", type=int)
+    r = sub.add_parser("delete", help="delete a deal and every saved version (no undo)")
+    r.add_argument("deal")
+    r.add_argument("--yes", action="store_true", help="skip the question")
+    args = p.parse_args(argv)
+
+    root = Path(args.workspace).expanduser() if args.workspace else workspace_from_env()
+    if root is None:
+        print(f"No workspace. Name a folder with --workspace or {ENV}; without one, nothing is ever saved.", file=sys.stderr)
+        return 2
+    ws = Workspace(root)
+    try:
+        if args.cmd == "add":
+            path = Path(args.workbook)
+            d = ws.save(path.read_bytes(), path.name, name=args.name, stage=args.stage, deal_id=args.deal, recalc=True)
+            v = d["latest"]
+            print(f"Saved {d['name']} (id {d['id']}), version {v['n']}, stage {d['stage_name']}.")
+            for k in PIPELINE_FIGS:
+                f = v["figs"][k]
+                print(f"  {f['label']}: {f['text']}" + (f"  [{f['ref']}]" if f["ref"] else ""))
+        elif args.cmd == "list":
+            ds = ws.deals()
+            if not ds:
+                print("No saved deals yet.")
+            for d in ds:
+                f = d["latest"]["figs"] if d["latest"] else {}
+                show = lambda k, f=f: (f.get(k) or {}).get("text", DASH)
+                print(f"{d['id']}  {d['name']}  [{d['stage_name']}]  v{d['latest']['n'] if d['latest'] else 0}  "
+                      f"units {show('units')}  price {show('price')}  cap {show('cap_t12')}  levered IRR {show('irr_lev')}")
+            ru = ws.rollup()
+            if ds:
+                print(f"Active: {ru['active']} deal(s), {ru['units']:,.0f} units, {money(ru['price'])} in price"
+                      + (f" ({ru['price_blank']} with no price yet)" if ru["price_blank"] else ""))
+        elif args.cmd == "stage":
+            d = ws.update(args.deal, stage=args.stage)
+            print(f"{d['name']} is now {d['stage_name']}.")
+        elif args.cmd == "export":
+            text = ws.to_csv()
+            if args.out:
+                Path(args.out).write_text(text, encoding="utf-8", newline="")
+                print(f"Wrote {args.out}")
+            else:
+                sys.stdout.write(text)
+        elif args.cmd == "get":
+            data, _ = ws.workbook(args.deal, args.version)
+            Path(args.out).write_bytes(data)
+            print(f"Wrote {args.out}")
+        elif args.cmd == "delete":
+            d = ws.get(args.deal)
+            if not args.yes:
+                ans = input(f"Delete {d['name']} and all {len(d['versions'])} saved version(s)? This can't be undone. [y/N] ")
+                if ans.strip().lower() not in ("y", "yes"):
+                    print("Kept it.")
+                    return 1
+            ws.delete(args.deal)
+            print(f"Deleted {d['name']}.")
+    except (WorkspaceError, ValueError, OSError) as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -66,9 +66,9 @@ def _desktop_args(argv: list[str]) -> bool:
     while i < len(argv):
         if argv[i] in ("--no-browser", "-h", "--help"):
             i += 1
-        elif argv[i] == "--port":
+        elif argv[i] in ("--port", "--workspace"):
             i += 2
-        elif argv[i].startswith("--port="):
+        elif argv[i].startswith(("--port=", "--workspace=")):
             i += 1
         else:
             return False
@@ -121,7 +121,14 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="oyu-app", description="Start Own Your Underwriting on this computer and open it in your browser.")
     p.add_argument("--port", type=int, default=None, help=f"Port to use (default {PREFERRED_PORT}, or any free one)")
     p.add_argument("--no-browser", action="store_true", help="Don't open the browser (for testing)")
+    p.add_argument("--workspace", help="Turn on saved deals, kept in this folder (off by default: nothing is saved)")
     a = p.parse_args(argv)
+    if a.workspace:
+        import os
+
+        from .deals import ENV
+
+        os.environ[ENV] = str(Path(a.workspace).expanduser().resolve())
 
     if a.port is None and _our_app_on(PREFERRED_PORT):
         url = f"http://{HOST}:{PREFERRED_PORT}/"
@@ -143,6 +150,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Own Your Underwriting {__version__}")
     print(f"Running on this computer only: {url}")
     print("Your files are read in memory and never saved. Close this window to stop.")
+    if a.workspace:
+        import os
+
+        from .deals import ENV
+
+        print(f"Saved deals are on: only workbooks you choose to save are kept, in {os.environ[ENV]}")
     server.run()
     return 0
 
