@@ -14,6 +14,7 @@ There is no multi-property (portfolio) set. Each set is one property, and the pr
 | Birch Hollow (`tests/fixtures/pms/`) | 24 | One property written as 5 rent rolls + 5 T-12s, each shaped like a different property-management export | `scripts/make_pms_samples.py` | Test file: each isolates one export quirk | Parser tests, `scripts/coverage.py` |
 | Juniper Court (`tests/fixtures/edge/`, `tests/fixtures/pdf/`) | 16 | Cover sheet, subtotal rows with a recap block, future residents and MTM leases; two as PDFs | `scripts/make_edge_samples.py`, `make_pdf_samples.py` | Test file | Edge-case tests |
 | Alder Commons (`tests/fixtures/subsidy/`) | 12 | Section 8 / LIHTC / HAP units three ways | `scripts/make_subsidy_samples.py` | Test file | Subsidy tests |
+| Cedarline Court (`tests/fixtures/ar/`) | 14 residents | A/R aging two more ways: a one-row-per-resident delinquency CSV ("$" text, a credit as a negative balance, no prepaid column) and a sectioned Excel report (91-120 and over-120 columns, subtotals); plus a copy with a total that no longer ties | `scripts/make_ar_samples.py` | Test file | A/R reader tests (`tests/test_ar.py`) |
 
 ## Wrenfield Commons: what's planted in it
 
@@ -33,7 +34,9 @@ The files tie to each other the way a real package does, with the usual problems
 
 What our tool reads today (all covered by `tests/test_wrenfield.py`): the Excel and PDF rent rolls and T-12s read exactly; the OM's
 facts and both broker columns read; the insurance claim is flagged and left unmapped; the NOI and occupancy gaps are flagged.
-Not read yet: the A/R aging itself (no reader; uploading it as a rent roll now gets an error), the scanned copies (refused, no OCR),
+The A/R aging reads too (Excel and PDF, `--ar` / the self-host "A/R aging" field): all 48 residents, every unit and section
+total tied, and all 37 current balances match the rent roll (`tests/test_ar.py`). Uploading it in the rent roll slot is an error.
+Not read yet: the scanned copies (refused, no OCR),
 and the bedroom mix (this rent roll's unit types don't say bedrooms; the OM does).
 
 ## Copies and old outputs in the project folder

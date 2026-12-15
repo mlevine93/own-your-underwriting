@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
                    "The PDF is sent to Anthropic's API. Every value must quote its page, checked by code; unchecked values are warnings, not used")
     p.add_argument("--docs-ai", action="store_true", help="Also let Claude read the tax bill / insurance quote / loan quote (scanned ones too) with your own "
                    "Anthropic API key. Each PDF is sent to Anthropic's API. Same page + quote check as --om-ai; the rules reader wins")
+    p.add_argument("--ar", type=Path, help="A/R aging / delinquency report (.xlsx, .csv or text .pdf): an AR Aging tab, each current resident checked against the rent roll balance")
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
     p.add_argument("--fill", type=Path, metavar="TEMPLATE", help="Your own model (.xlsx/.xlsm): write our numbers into a copy of it (see docs/TEMPLATES.md)")
@@ -76,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
             om_ai=a.om_ai,
             docs_ai=a.docs_ai,
             docs=[(f.read_bytes(), f.name, kind) for f, kind in ((a.tax_bill, "tax"), (a.insurance_quote, "insurance"), (a.loan_quote, "loan")) if f],
+            ar=(a.ar.read_bytes(), a.ar.name) if a.ar else None,
         )
     except (ValueError, OSError) as e:
         # A plain message, not a Python traceback: most users aren't developers.

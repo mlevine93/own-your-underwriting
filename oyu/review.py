@@ -73,7 +73,7 @@ def review_payload(report: Report) -> dict:
     return {
         "summary": summary,
         "units": units,
-        "flags": [{"severity": f.severity, "file": {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills"}.get(f.source, "T-12"), "message": _for_web(f.message), "ref": f.ref}
+        "flags": [{"severity": f.severity, "file": {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}.get(f.source, "T-12"), "message": _for_web(f.message), "ref": f.ref}
                   for f in report.flags if f.severity != "info"],
         # The good news too: a user starts trusting the tool when they see it tie out.
         "checks": [{"name": ("Rent roll: " if f.source == "rent_roll" else "T-12: ") + f.message.split(" ties to ")[0], "result": "OK",

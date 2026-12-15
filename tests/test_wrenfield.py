@@ -136,12 +136,12 @@ def test_ar_aging_ties_to_the_rent_roll():
     """The A/R file itself: each current resident's net balance is that unit's rent roll balance (fixture integrity)."""
     ws = load_workbook(f("ar-aging.xlsx"), data_only=True).active
     rows = list(ws.iter_rows(values_only=True))
-    cur = next(i for i, r in enumerate(rows) if r[0] == "Total Current & Notice Residents")
-    unit_totals = [r for r in rows[:cur] if isinstance(r[4], str) and r[4].startswith("Total ")]
+    cur = next(i for i, r in enumerate(rows) if r[4] == "Total Current")
+    unit_totals = [r for r in rows[:cur] if isinstance(r[4], str) and r[4].startswith("Total ") and r[4] != "Total Current"]
     assert len(unit_totals) == AR["residents_current_with_balance"]
     assert sum(r[11] for r in unit_totals) == pytest.approx(AR["current_net_balance"], abs=0.01)
     assert AR["current_net_balance"] == pytest.approx(RR["balance_owed"] + RR["balance_prepaid"], abs=0.01)
-    grand = next(r for r in rows if r[0] == "Grand Total")
+    grand = next(r for r in rows if r[4] == "Grand Total")
     assert list(grand[6:10]) == pytest.approx(AR["buckets_all"], abs=0.01)
     assert grand[11] == pytest.approx(AR["grand_total_net"], abs=0.01)
 

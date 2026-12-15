@@ -115,6 +115,8 @@ Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Cl
 
 Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick. The self-host web page has the same three fields under the offering memo.
 
+Add `--ar` with an A/R aging / delinquency report (.xlsx, .csv or text PDF) and the workbook gets an "AR Aging" tab: each resident's 0-30 / 31-60 / 61-90 / over-90 balance, current residents apart from past ones (what past residents owe is mostly a future write-off), and each current resident's balance next to the rent roll balance with a "Matches rent roll?" check. Every unit, section and grand total on the report is tied out; a total that doesn't tie is an error. Nothing on that tab feeds the model.
+
 Add `--docs-ai` and Claude also reads them (your own API key, same setup and same page + quote check as `--om-ai`): terms written only in sentences, like a lender's quote letter, and scanned bills, which give warnings with pages to look at, never values. Each PDF is sent to Anthropic's API under your account.
 
 ## IC memo and deck
