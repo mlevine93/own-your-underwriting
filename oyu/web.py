@@ -122,7 +122,7 @@ and a Sources tab that traces every number to its cell.</p>
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
-{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer></main>
+{report}{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer></main>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
@@ -216,6 +216,19 @@ document.getElementById('fill').onclick = async () => {
   const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
   fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
 };
+const icFile = document.getElementById('ic-file');
+if (icFile) [['ic-deck', 'deck', ' IC deck.pptx'], ['ic-memo', 'memo', ' IC memo.docx'], ['ic-md', 'md', ' IC memo.md']].forEach(([id, kind, suffix]) => {
+  document.getElementById(id).onclick = async () => {
+    const file = icFile.files[0], st = document.getElementById('ic-status');
+    if (!file) { st.textContent = 'Pick your finished workbook first.'; return; }
+    const d = new FormData(); d.append('model', file); d.append('kind', kind);
+    st.textContent = 'Working...';
+    const r = await fetch('/api/report', {method: 'POST', body: d});
+    if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/\\.xlsx$/i, '') + suffix; a.click();
+    st.textContent = r.headers.get('X-OYU-Report') || '';
+  };
+});
 const scrubBtn = document.getElementById('scrub');
 if (scrubBtn) scrubBtn.onclick = async () => {
   const file = document.getElementById('scrub-file').files[0], st = document.getElementById('scrub-status');
@@ -225,13 +238,24 @@ if (scrubBtn) scrubBtn.onclick = async () => {
   const r = await fetch('/api/scrub', {method: 'POST', body: d});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
   const notes = JSON.parse(r.headers.get('X-OYU-Scrub') || '{}');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/(\.[a-z]+)$/i, ' (scrubbed)$1'); a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/(\\.[a-z]+)$/i, ' (scrubbed)$1'); a.click();
   st.replaceChildren(); (notes.notes || []).forEach(n => st.append(el('div', n))); if (notes.kept && notes.kept.length) st.append(el('div', 'Left as they were (look before you share): ' + notes.kept.join(', ')));
   st.append(el('div', 'Open the scrubbed file and look it over before you send it: no tool catches every name.'));
 };
 document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
 </script>
 </body></html>"""
+
+
+REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
+<p class="muted">Download the workbook, fill in the yellow cells in Excel and save it. Then pick it here for a Word memo, a Markdown memo
+or a PowerPoint deck. Every number is read from your saved workbook and shown with its cell; blanks stay blank, and the thesis,
+business plan and market sections are left for you to write. Read in memory, never stored.</p>
+<div class="stack">
+<label>Your finished workbook <small>.xlsx made by this tool, saved in Excel</small><input type="file" id="ic-file" accept=".xlsx"></label>
+</div>
+<div class="actions"><button id="ic-deck" type="button">Download deck (.pptx)</button><button class="secondary" id="ic-memo" type="button">Download memo (.docx)</button><button class="secondary" id="ic-md" type="button">Memo as Markdown</button></div><div id="ic-status" class="muted"></div></div>
+"""
 
 
 SCRUB_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Scrub a file before you share it</h2>
@@ -245,11 +269,13 @@ and the tool checks that by reading the file before and after. Runs on this comp
 """
 
 
-def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True) -> str:
+def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
-    tool: the point of scrubbing is that the real file never leaves the user's computer."""
+    tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
+    shows where /api/report exists (here; by default not on the hosted app)."""
+    report = scrub if report is None else report
     return (PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
-            .replace("{scrub}", SCRUB_SECTION if scrub else ""))
+            .replace("{report}", REPORT_SECTION if report else "").replace("{scrub}", SCRUB_SECTION if scrub else ""))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -373,6 +399,42 @@ async def fill_response(report: Report, template: UploadFile | None, fill_map: U
         media_type="application/vnd.ms-excel.sheet.macroEnabled.12" if macro else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="filled-model.{"xlsm" if macro else "xlsx"}"', "X-OYU-Fill": json.dumps(info), **(headers or {})},
     )
+
+
+REPORT_TYPES = {
+    "memo": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "IC memo.docx"),
+    "md": ("text/markdown; charset=utf-8", "IC memo.md"),
+    "deck": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "IC deck.pptx"),
+}
+
+
+@app.post("/api/report")
+async def report_upload(model: UploadFile | None = File(None), kind: str = Form("deck")) -> Response:
+    """IC memo or deck from a finished workbook (oyu/report.py, oyu/deck.py). In memory only; nothing is stored."""
+    from .report import build_memo, load_model, to_docx, to_markdown
+
+    if kind not in REPORT_TYPES:
+        raise HTTPException(422, "Pick memo, md or deck.")
+    up = await _read(model)
+    if not up:
+        raise HTTPException(422, "Pick your finished workbook (.xlsx).")
+    if not up[1].lower().endswith(".xlsx"):
+        raise HTTPException(422, "Pick the .xlsx workbook this tool made (after you filled it in and saved it).")
+    try:
+        m = load_model(up[0], os.path.basename(up[1]), recalc=False)  # recalculating would write the file to disk
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if kind == "deck":
+        from .deck import to_pptx
+
+        data = to_pptx(m)
+    else:
+        memo = build_memo(m)
+        data = to_docx(memo) if kind == "memo" else to_markdown(memo).encode("utf-8")
+    media, suffix = REPORT_TYPES[kind]
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{suffix}"',
+        "X-OYU-Report": "Every number is from your saved workbook, with its cell. Blanks are blank; write the thesis and market sections yourself."})
 
 
 @app.post("/api/review")
