@@ -47,6 +47,11 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - The memo and deck show the GP / LP waterfall (LP and GP IRR, LP multiple, promote) once an LP share is typed, and the value-add renovation premium rows when the workbook has them. The exit cap sensitivity moved to its own slide so a long debt table never overlaps it.
 - The memo and deck follow your hold period: the pro forma shows years 1 to the hold (up to 10), and the hold and year-1 breakeven occupancy are printed with their cells.
 
+### Tax bills, insurance quotes and loan quotes (Dec 15, 2026)
+- `--tax-bill`, `--insurance-quote`, `--loan-quote` read a text PDF of each (rules only, line-start labels) onto a new "Quotes and Bills" tab: every value with its page and line, the input it belongs in (Quick Underwrite taxes, millage, insurance, loan amount, rate, amortization, lender limits; Pro Forma interest-only years, spread, loan fee), a live link to that input and a "Matches?" check. Nothing is typed into your model.
+- Floating-rate lines are never read as a fixed rate (an info flag says why); a spread in bps and a term in months are converted with the math shown; two different values for one item are left blank with a warning. The tax bill and insurance premium are compared with the T-12 lines (info).
+- Test files from `scripts/make_intake_samples.py` (`tests/fixtures/intake/`).
+
 ### Optional AI reader for offering memos (Dec 15, 2026)
 - `oyu --om memo.pdf --om-ai` also has Claude read the OM with your own Anthropic API key (`pip install "own-your-underwriting[ai]"`). It finds facts the rules can't, like ones inside sentences. The PDF is sent to Anthropic's API under your account; nothing is sent without the flag.
 - Every value must come with its page and the exact words printed there. Code checks both against the PDF's own text; a value that fails (quote not on that page, number not in the quote, column header not on the page) is a warning that names the page, never a number.

@@ -111,6 +111,10 @@ Add `--om offering-memo.pdf` (or pick it on the web page) and the workbook gets 
 
 Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Claude also reads the OM, including facts buried in sentences ("this 48-unit community, built in 1998"). Install with `pip install "own-your-underwriting[ai]"` and set `ANTHROPIC_API_KEY` (or run `ant auth login`). The whole PDF is sent to Anthropic's API under your account. Claude has to give the page and the exact words for every value; code checks that those words are printed on that page and that the number is in them. Anything that fails the check is a warning, not a number. The rules reader goes first and wins; Claude only fills what it left blank. On a scanned OM nothing can be checked, so you get warnings with pages to look at, never values.
 
+## Tax bills, insurance and loan quotes
+
+Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick.
+
 ## IC memo and deck
 
 Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.

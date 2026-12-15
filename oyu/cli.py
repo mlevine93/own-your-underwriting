@@ -19,6 +19,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx, .csv or text-based .pdf)")
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="Rent roll as-of date, YYYY-MM-DD (default: the date printed on the rent roll, else today)")
+    p.add_argument("--tax-bill", type=Path, help="Property tax bill (text .pdf): total tax, assessed value, millage, shown next to Quick Underwrite rows 11 and 15")
+    p.add_argument("--insurance-quote", type=Path, help="Insurance quote (text .pdf): premium, insured value, deductibles, shown next to Quick Underwrite row 12")
+    p.add_argument("--loan-quote", type=Path, help="Loan quote or term sheet (text .pdf): amount, rate or spread, amortization, IO, lender limits, shown next to their inputs")
     p.add_argument("--om-ai", action="store_true", help="Also let Claude read the OM with your own Anthropic API key (ANTHROPIC_API_KEY or `ant auth login`). "
                    "The PDF is sent to Anthropic's API. Every value must quote its page, checked by code; unchecked values are warnings, not used")
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
@@ -67,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             thresholds=thresholds,
             om=(a.om.read_bytes(), a.om.name) if a.om else None,
             om_ai=a.om_ai,
+            docs=[(f.read_bytes(), f.name, kind) for f, kind in ((a.tax_bill, "tax"), (a.insurance_quote, "insurance"), (a.loan_quote, "loan")) if f],
         )
     except (ValueError, OSError) as e:
         # A plain message, not a Python traceback: most users aren't developers.

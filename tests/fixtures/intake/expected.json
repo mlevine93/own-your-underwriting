@@ -1,0 +1,41 @@
+{
+  "larkspur-tax-bill.pdf": {
+    "tax_year": 2026,
+    "parcel": "00-1234-5678",
+    "market_value": 9850000,
+    "assessed_value": 5417500,
+    "millage": 21.581,
+    "total_tax": 116914.97
+  },
+  "larkspur-insurance-quote.pdf": {
+    "policy_period": "01/01/2027 to 01/01/2028",
+    "tiv": 7920000,
+    "deductible": 25000,
+    "wind_deductible": 0.02,
+    "premium": 41250
+  },
+  "larkspur-loan-quote.pdf": {
+    "loan_amount": 6500000,
+    "rate": 0.0615,
+    "io_years": 2,
+    "amort_years": 30,
+    "term_years": 10,
+    "max_ltv": 0.65,
+    "min_dscr": 1.25,
+    "min_debt_yield": 0.08,
+    "fee": 0.01
+  },
+  "larkspur-floating-term-sheet.pdf": {
+    "loan_amount": 6800000,
+    "index": "30-day Term SOFR",
+    "spread": 0.0275,
+    "term_years": 3,
+    "io_years": 3
+  },
+  "tax-bill-conflict.pdf": {
+    "total_tax_conflict": [
+      116914.97,
+      118200.0
+    ]
+  }
+}
