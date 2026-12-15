@@ -67,7 +67,7 @@
 
 <section class="wrap" id="model" aria-labelledby="model-h">
   <h2 id="model-h">The underwriting model</h2>
-  <!-- Source: oyu/workbook.py (_deal_summary_tab, _quick_underwrite_tab, _debt_sizing_block, _pro_forma_tab, _rehab_block, _exit_cap_sensitivity, _downside_case, _unit_mix_tab, _expirations_tab, _operating_statement_tab, _model_link_tab); oyu/rentroll.py (loss-to-lease, trade-outs, concessions); docs/TEMPLATES.md; oyu/report.py + oyu/deck.py (oyu-report, self-host web; PR 52). -->
+  <!-- Source: oyu/workbook.py (_deal_summary_tab, _quick_underwrite_tab, _debt_sizing_block, _pro_forma_tab, _rehab_block, _exit_cap_sensitivity, _downside_case, _unit_mix_tab, _expirations_tab, _operating_statement_tab, _model_link_tab); oyu/rentroll.py (loss-to-lease, trade-outs, concessions); docs/TEMPLATES.md; oyu/report.py + oyu/deck.py (oyu-report, self-host web; PR 52); offering memo reader --om / web OM field, Broker vs Actual tab (PR 56, not on /try/ or hosted). -->
   <p class="price-lede">One Excel workbook, built on your cleaned rent roll and T&#8209;12. Every input starts blank, so nothing is assumed for you, and every output is a formula, not a pasted number.</p>
   <div class="grid">
     <article class="card">
@@ -103,8 +103,8 @@
       <p>The T&#8209;12 by category and month, with T&#8209;3 annualized, per unit and percent of income. Other income by type (RUBS, parking, pet, storage and more) with utility recovery. Capex, reserves and debt service stay below NOI.</p>
     </article>
     <article class="card">
-      <h3>IC memo and deck</h3>
-      <p>Turn the finished workbook into an IC memo (Word) and a PowerPoint deck, every number printed with the cell it came from. In the installed app for now. Have your own model? Point it at the Model Link tab.</p>
+      <h3>Broker vs actual, memo and deck</h3>
+      <p>Add the offering memo (text PDF) and the broker's numbers sit next to the rent roll and T&#8209;12, with the differences and the page each came from. Then turn the workbook into an IC memo (Word) and a PowerPoint deck. Installed app for now.</p>
     </article>
   </div>
 </section>
@@ -172,7 +172,7 @@
   <!-- Source: plan doc "v1 scope" (Gate 2, Dec 3, 2026) and docs/ROADMAP.md. -->
   <div class="plainbox">
     <p>This is version 0.2. It handles ten test files I built to look like Yardi, RealPage, Entrata, AppFolio and ResMan exports. Those are my approximations, not real exports, and it hasn't run a real rent roll or T-12 yet. The private beta is the real test.</p>
-    <p>Not in it yet: scanned PDFs, offering memos, multi-property files. Treat the model as a first underwriting to check against your own. The hosted version isn't live, so there are no accounts or billing yet.</p>
+    <p>Not in it yet: scanned PDFs, multi-property files, and reading the written pages of an offering memo. The offering memo reader picks up labeled facts and the broker's financial summary from text PDFs, and it has only been tested on our own sample memos. Treat the model as a first underwriting to check against your own. The hosted version isn't live, so there are no accounts or billing yet.</p>
     <p>Check every output against the Flags tab before you rely on it. Beta testers: report what breaks on GitHub. Describe the problem; never send the file.</p>
   </div>
 </section>
