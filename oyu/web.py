@@ -93,7 +93,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
-{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
+{om_field}{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
@@ -247,6 +247,9 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 </body></html>"""
 
 
+OM_FIELD = """<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
+"""
+
 REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
 <p class="muted">Download the workbook, fill in the yellow cells in Excel and save it. Then pick it here for a Word memo, a Markdown memo
 or a PowerPoint deck. Every number is read from your saved workbook and shown with its cell; blanks stay blank, and the thesis,
@@ -275,7 +278,7 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     shows where /api/report exists (here; by default not on the hosted app)."""
     report = scrub if report is None else report
     return (PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
-            .replace("{report}", REPORT_SECTION if report else "").replace("{scrub}", SCRUB_SECTION if scrub else ""))
+            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else ""))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -299,24 +302,28 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
     return data, f.filename
 
 
-def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
+        om: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
 
 
-async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None) -> tuple[Report, Mapping]:
+async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om=None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
     mf = await _read(mapping)
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds))
+    o = await _read(om)
+    if o and not o[1].lower().endswith(".pdf"):
+        raise HTTPException(422, "The offering memo has to be a text PDF.")
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o)
 
 
 @app.post("/process")
@@ -327,9 +334,10 @@ async def process_upload(
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
     thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om)
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -372,9 +380,10 @@ async def fill_upload(
     thresholds: UploadFile | None = File(None),
     template: UploadFile | None = File(None),
     fill_map: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
 ):
     """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om)
     return await fill_response(report, template, fill_map)
 
 
@@ -445,8 +454,9 @@ async def review(
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
     thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
 ):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om)
     return JSONResponse(review_payload(report))
 
 

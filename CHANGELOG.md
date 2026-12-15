@@ -37,6 +37,13 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Deal Summary tab, second in the workbook: one page with the file numbers (units, occupancy, in-place rent, NOI, flags), pricing and going-in cap, value at your target cap rate, debt (LTV, debt yield, DSCR, max loan and binding limit), base and downside returns. Every line links to the tab that works it out; only the value at your target cap is computed here. Blank inputs leave lines blank.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### Offering memos: Broker vs Actual (Dec 15, 2026)
+- `oyu ... --om om.pdf` and an "Offering memo" field on the web page read a text-PDF OM or broker package with plain rules: units, year built, rentable sq ft, occupancy, asking price, price per unit / sq ft, in-place and pro forma cap rates, and the broker's financial summary by column (T-12 as reported, Year 1 pro forma...). Each number keeps its page and line.
+- A new "Broker vs Actual" tab shows them next to your rent roll and T-12 (live links), with the differences, plus the cap rate on the asking price at your own T-12 NOI. The IC memo and deck get a matching section and slide.
+- Warnings, never changes: the OM's T-12 NOI differs from yours, its occupancy or unit count differs from the rent roll, a broker column doesn't foot, or the OM prints two different values for one fact (left blank).
+- Test OMs: `scripts/make_om_samples.py` (synthetic, our own layout).
+- The IC memo and deck also pick up the new Deal Summary rows: sources and uses, interest-only years, refinance.
+
 ### IC memo and deck (Dec 15, 2026)
 - `oyu-report model.xlsx` (and a new section on the web page) turns a finished workbook into an investment committee memo (Word and Markdown) and a 9-slide PowerPoint deck: deal at a glance, rent roll and unit mix, in-place operations, 5-year pro forma with an NOI chart, debt and returns (base and downside, exit cap sensitivity), items to review from the Flags tab, a page for the thesis, business plan and market, and a slide listing the cell behind every number.
 - Every number is a value saved in the workbook, found by its row label and printed with its cell. Blank cells print as a dash. No market data is added; the thesis and market sections are left for the deal team.

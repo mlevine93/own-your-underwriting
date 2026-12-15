@@ -11,6 +11,8 @@ private/
 *.pdf
 # ...except our own synthetic test PDFs, built by scripts/make_pdf_samples.py
 !tests/fixtures/pdf/*.pdf
+# ...and our own synthetic offering memos, built by scripts/make_om_samples.py
+!tests/fixtures/om/*.pdf
 *.db
 
 # landing page

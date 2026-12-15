@@ -26,6 +26,7 @@ class Report:
     # (which file, file name, SHA-256, size in bytes): proves which exact files a workbook came from. The files are not kept.
     inputs: list[tuple[str, str, str, int]] = field(default_factory=list)
     thresholds: Thresholds = DEFAULTS  # the warning thresholds this report was checked against (oyu/thresholds.py)
+    om: object | None = None  # an offering memo read by oyu/om.py (OfferingMemo), shown on the Broker vs Actual tab
 
     @property
     def errors(self) -> list[Flag]:
@@ -39,10 +40,13 @@ def process(
     mapping: Mapping | None = None,
     unit_status: dict[str, str] | None = None,
     thresholds: Thresholds | None = None,
+    om: tuple[bytes, str] | None = None,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
+    if om:
+        _add_om(report, om)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -82,6 +86,23 @@ def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
     flags.sort(key=lambda f: order.get(f.severity, 3))
     inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
     return Report(rr, tt, flags, metrics, checks, inputs)
+
+
+def _add_om(report: Report, om: tuple[bytes, str]) -> None:
+    """Read the OM (rules only) and compare it with the rent roll and T-12. Broker numbers never change ours."""
+    from .om import compare_flags, read_om
+
+    memo = read_om(*om)
+    rr, tt = report.rent_roll, report.t12
+    noi = None
+    if tt and not tt.partial:
+        noi = next((m.value for m in tt.result.metrics if m.name == "NOI (T-12)"), None)
+    occ = next((m.value for m in rr.result.metrics if m.name == "Physical occupancy"), None) if rr else None
+    report.om = memo
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ),
+                          key=lambda f: order.get(f.severity, 3))
+    report.inputs.append(("Offering memo", om[1], hashlib.sha256(om[0]).hexdigest(), len(om[0])))
 
 
 def _same_name(name: str) -> str:

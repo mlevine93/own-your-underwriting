@@ -1,0 +1,60 @@
+{
+  "larkspur-flats-om.pdf": {
+    "pages": 4,
+    "facts": {
+      "units": 48,
+      "year_built": 1998,
+      "rentable_sf": 45200,
+      "occupancy": 0.917,
+      "price": 10250000,
+      "price_per_unit": 213542,
+      "cap_in_place": 0.0486,
+      "cap_pro_forma": 0.0618
+    },
+    "columns": [
+      "T-12 (as reported)",
+      "Year 1 Pro Forma"
+    ],
+    "lines": {
+      "gpr": {
+        "T-12 (as reported)": 1030624,
+        "Year 1 Pro Forma": 1098000
+      },
+      "vacancy": {
+        "T-12 (as reported)": -117390,
+        "Year 1 Pro Forma": -54900
+      },
+      "other_income": {
+        "T-12 (as reported)": 52133,
+        "Year 1 Pro Forma": 60000
+      },
+      "income": {
+        "T-12 (as reported)": 965367,
+        "Year 1 Pro Forma": 1103100
+      },
+      "taxes": {
+        "T-12 (as reported)": 114380,
+        "Year 1 Pro Forma": 118000
+      },
+      "insurance": {
+        "T-12 (as reported)": 38528,
+        "Year 1 Pro Forma": 36000
+      },
+      "expense": {
+        "T-12 (as reported)": 467451,
+        "Year 1 Pro Forma": 470000
+      },
+      "noi": {
+        "T-12 (as reported)": 497916,
+        "Year 1 Pro Forma": 633100
+      }
+    }
+  },
+  "conflict.pdf": {
+    "price_conflict": [
+      10250000,
+      9900000
+    ],
+    "pro_forma_noi_off_by": 5000
+  }
+}
