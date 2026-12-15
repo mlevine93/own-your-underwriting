@@ -17,6 +17,7 @@ from .report import (
     Model,
     Table,
     _ref_span,
+    broker_tables,
     deal_figs,
     exit_cap_table,
     operating_table,
@@ -243,6 +244,18 @@ def to_pptx(m: Model) -> bytes:
         kpi(s, Inches(8.75), Inches(2.0) + i * Inches(1.2), Inches(4.08), Inches(1.05), f, highlight=(i == 0))
     footer(s, refs_of(*([ot] if ot else []), *side), "In-place operations")
 
+    # 4b. Broker vs actual (only when an offering memo was read)
+    bt = broker_tables(m)
+    if bt:
+        s = new_slide("Broker vs actual", "The offering memo as printed, next to your rent roll and T-12")
+        top = Inches(1.95)
+        total_rows = sum(len(t.rows) + 1 for t in bt)
+        rh = min(Inches(0.27), int((Inches(4.75) - Inches(0.2) * (len(bt) - 1)) / total_rows))
+        for t in bt:
+            table(s, t, Inches(0.5), top, Inches(12.33), row_h=rh, size=8 if rh < Inches(0.25) else 9, first_w=Inches(4.2))
+            top += rh * (len(t.rows) + 1) + Inches(0.2)
+        footer(s, refs_of(*bt), "Broker vs actual")
+
     # 5. Pro forma
     pf = pro_forma_table(m)
     s = new_slide("Five-year pro forma", "Year 1 is the underwritten T-12; later years grow at the rates typed on the Pro Forma tab")
@@ -277,6 +290,7 @@ def to_pptx(m: Model) -> bytes:
     # 6. Debt and returns
     s = new_slide("Debt and returns", "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
     debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
     rets = [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
     rt = Table("Returns", ["Returns", "Value"], [[Fig("", f.label, ""), f] for f in rets])

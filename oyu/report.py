@@ -56,9 +56,14 @@ def fmt_value(v: Any, number_format: str = "General", dollars: bool = False) -> 
         dec = 0 if float(v).is_integer() or abs(v) >= 1000 else 2
     else:
         dec = _decimals(f)
-    s = f"{abs(v):,.{dec}f}"
+    comma = "," if ("," in f or f == "General") else ""
+    s = f"{abs(v):{comma}.{dec}f}"
+    if float(s.replace(",", "")) == 0:
+        return "0"  # rounds to nothing: no sign, no parentheses
     if dollars:
         s = "$" + s
+    if f.startswith("+"):
+        return ("+" if v > 0 else "-") + s
     return f"({s})" if v < 0 else s
 
 
@@ -292,6 +297,13 @@ def deal_figs(m: Model) -> dict[str, Fig]:
         "dn_em": m.find(DS, "Equity multiple", after="Returns, downside", as_label="Equity multiple, downside"),
         "dn_dscr": m.find(DS, "Lowest DSCR", after="Returns, downside", as_label="Lowest DSCR, years 1-5, downside"),
         "flags": m.find(DS, "Flags", after="From your files", as_label="Flags"),
+        # Sources and uses (PR 50) and the debt schedule (PR 54); older workbooks don't have these rows.
+        "total_uses": m.find(DS, "Total uses", dollars=True),
+        "equity": m.find(DS, "Equity required", dollars=True),
+        "equity_pct": m.find(DS, "Equity % of total uses"),
+        "io_years": m.find(DS, "Interest-only years"),
+        "refi_year": m.find(DS, "Refinance at the end of year"),
+        "refi_proceeds": m.find(DS, "Net refinance proceeds", dollars=True),
     }
     return f
 
@@ -429,6 +441,23 @@ def unit_mix_table(m: Model) -> Table | None:
     return Table(t.title, [t.header[i] for i in keep], [[r[i] for i in keep] for r in t.rows])
 
 
+BVA = "Broker vs Actual"
+
+
+def broker_tables(m: Model) -> list[Table]:
+    """The Broker vs Actual tab (only when an offering memo was read): facts, then the broker's financials."""
+    out = []
+    facts = m.block(BVA, "What the OM says", "What the OM says vs your files", cols=[1, 2, 3, 4, 5])
+    if facts:
+        out.append(facts)
+    fin = m.block(BVA, "Line", "Broker's financials vs your operating statement")
+    if fin:
+        # Drop the "Where in the OM" text column from the table itself; its refs are the cells' own refs anyway.
+        keep = [i for i, h in enumerate(fin.header) if h != "Where in the OM"]
+        out.append(Table(fin.title, [fin.header[i] for i in keep], [[r[i] for i in keep] for r in fin.rows]))
+    return out
+
+
 def review_items(m: Model) -> list[tuple[str, str, str]]:
     """Errors and warnings from the Flags tab: (severity, message, cell)."""
     ws = m._rows("Flags")
@@ -474,6 +503,12 @@ def build_memo(m: Model) -> Memo:
     if ot:
         sec.append(ot)
     memo.sections.append(("In-place operations", sec))
+    bt = broker_tables(m)
+    if bt:
+        memo.sections.append(("Broker vs actual", [
+            Para("What the offering memo says, as printed, next to your rent roll and T-12. Broker numbers never change the model."),
+            *bt,
+        ]))
     memo.sections.append(("Key assumptions (typed in the model)", [
         Para("These are the yellow input cells. A dash means it wasn't typed, so the model assumed nothing for it."),
         facts(assumption_figs(m)),
@@ -484,7 +519,12 @@ def build_memo(m: Model) -> Memo:
     memo.sections.append(("Business plan and pro forma", sec))
     memo.sections.append(("Valuation", [facts([d["target_cap"], d["value_target"], d["value_unit"], d["price_less_value"],
                                                d["cap_t3"]])]))
-    memo.sections.append(("Debt", [facts([d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]])]))
+    debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    debt += [f for f in (d["io_years"], d["refi_year"], d["refi_proceeds"]) if f.ref]  # only where the workbook has them
+    memo.sections.append(("Debt", [facts(debt)]))
+    su = [f for f in (d["total_uses"], d["equity"], d["equity_pct"]) if f.ref]
+    if su:
+        memo.sections.append(("Sources and uses", [facts(su)]))
     sec = [facts([d["irr_unlev"], d["irr_lev"], d["em"], d["coc"], d["exit_cap"], d["sale_price"],
                   d["dn_irr"], d["dn_em"], d["dn_dscr"]])]
     ec = exit_cap_table(m)
@@ -501,7 +541,7 @@ def build_memo(m: Model) -> Memo:
                        or ["None. Every check on the Flags tab passed or is info only."]))
     sec.append(Placeholder("Deal team: other risks and how each is handled."))
     memo.sections.append(("Risks and items to review", sec))
-    memo.figs = used + [c for t in (um, ot, pf, ec) if t for row in t.rows for c in row if c.ref]
+    memo.figs = used + [c for t in (um, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
     return memo
 
 

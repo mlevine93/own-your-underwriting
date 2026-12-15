@@ -105,6 +105,10 @@ docker run --rm -p 127.0.0.1:8000:8000 oyu
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
+## Offering memos
+
+Add `--om offering-memo.pdf` (or pick it on the web page) and the workbook gets a "Broker vs Actual" tab: the OM's units, occupancy, asking price, cap rates and financial summary as printed, each with its page and line, next to your rent roll and T-12, with the differences. Rules only, text PDFs only. Two different prices in one OM, or a broker column that doesn't add up, get a warning instead of a guess. Broker numbers never change yours.
+
 ## IC memo and deck
 
 Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.
