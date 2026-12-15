@@ -1568,7 +1568,7 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
         "Green = link to another tab; black = worked out here. Blank = not typed yet on Quick Underwrite or Pro Forma. "
         "Nothing on this page is assumed.")).font = _font(GREY, italic=True)
     ws.freeze_panes = "A4"
-    _widths(ws, [40, 18, 70])
+    _widths(ws, [40, 22, 70])  # 22 fits "0 error(s), 1 warning(s)"
     _print_setup(ws, landscape=False)
 
 
