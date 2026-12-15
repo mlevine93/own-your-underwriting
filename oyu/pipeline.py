@@ -45,6 +45,7 @@ def process(
     om_ai: bool = False,
     ai_client=None,
     docs: list[tuple[bytes, str, str]] | None = None,
+    docs_ai: bool = False,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
@@ -52,7 +53,7 @@ def process(
     if om:
         _add_om(report, om, om_ai, ai_client)
     for d in docs or []:
-        _add_doc(report, *d)
+        _add_doc(report, *d, ai=docs_ai, ai_client=ai_client)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -122,12 +123,17 @@ def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_clien
     report.inputs.append(("Offering memo", om[1], hashlib.sha256(om[0]).hexdigest(), len(om[0])))
 
 
-def _add_doc(report: Report, data: bytes, name: str, kind: str) -> None:
-    """Read a tax bill, insurance quote or loan quote (rules only). Values are shown next to the input they belong in,
-    never typed into the model."""
+def _add_doc(report: Report, data: bytes, name: str, kind: str, ai: bool = False, ai_client=None) -> None:
+    """Read a tax bill, insurance quote or loan quote (rules, then the optional AI reader in oyu/intake_ai.py). Values
+    are shown next to the input they belong in, never typed into the model."""
     from .intake import KINDS, compare_flags, read_document
 
-    doc = read_document(data, name, kind)
+    if ai:
+        from .intake_ai import read_with_ai
+
+        doc = read_with_ai(data, name, kind, ai_client)
+    else:
+        doc = read_document(data, name, kind)
     tt = report.t12
     t12_line = {}
     if tt and not tt.partial:

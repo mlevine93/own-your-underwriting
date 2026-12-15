@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--loan-quote", type=Path, help="Loan quote or term sheet (text .pdf): amount, rate or spread, amortization, IO, lender limits, shown next to their inputs")
     p.add_argument("--om-ai", action="store_true", help="Also let Claude read the OM with your own Anthropic API key (ANTHROPIC_API_KEY or `ant auth login`). "
                    "The PDF is sent to Anthropic's API. Every value must quote its page, checked by code; unchecked values are warnings, not used")
+    p.add_argument("--docs-ai", action="store_true", help="Also let Claude read the tax bill / insurance quote / loan quote (scanned ones too) with your own "
+                   "Anthropic API key. Each PDF is sent to Anthropic's API. Same page + quote check as --om-ai; the rules reader wins")
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
     p.add_argument("--fill", type=Path, metavar="TEMPLATE", help="Your own model (.xlsx/.xlsm): write our numbers into a copy of it (see docs/TEMPLATES.md)")
@@ -61,6 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error("give --rent-roll, --t12, or both")
     if a.om_ai and not a.om:
         p.error("--om-ai reads the file given with --om; add --om your-om.pdf")
+    if a.docs_ai and not (a.tax_bill or a.insurance_quote or a.loan_quote):
+        p.error("--docs-ai reads the files given with --tax-bill, --insurance-quote or --loan-quote; add one")
     try:
         report = process(
             rent_roll=(a.rent_roll.read_bytes(), a.rent_roll.name) if a.rent_roll else None,
@@ -70,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
             thresholds=thresholds,
             om=(a.om.read_bytes(), a.om.name) if a.om else None,
             om_ai=a.om_ai,
+            docs_ai=a.docs_ai,
             docs=[(f.read_bytes(), f.name, kind) for f, kind in ((a.tax_bill, "tax"), (a.insurance_quote, "insurance"), (a.loan_quote, "loan")) if f],
         )
     except (ValueError, OSError) as e:
