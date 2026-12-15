@@ -37,3 +37,19 @@ def _property_name(report) -> str | None:
         if part is not None and part.property_name:
             return part.property_name[0]
     return None
+
+
+def scrub(file: tuple[bytes, str], names: str | None = None) -> tuple[str, bytes | None]:
+    """Shape-only scrub for the "worst export" bounty: (notes JSON, scrubbed file bytes). Runs in the visitor's tab,
+    so the real file never leaves their computer. Same tool as `oyu-scrub --shape-only`; the hidden factor is drawn
+    here and never returned. A file that can't be scrubbed comes back as {"error": "..."} with no bytes."""
+    from .scrub import scrub_file, scrubbed_name
+
+    data, name = file
+    extra = [n.strip() for n in (names or "").split(",") if n.strip()]
+    try:
+        res = scrub_file(bytes(data), name, extra, shape_only=True)
+    except ValueError as e:
+        return json.dumps({"error": str(e)}), None
+    return json.dumps({"name": scrubbed_name(name), "notes": res.notes, "numbers_ok": res.numbers_ok,
+                       "kept": res.kept_text_columns[:20]}), res.data

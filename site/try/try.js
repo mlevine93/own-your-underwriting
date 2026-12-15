@@ -164,13 +164,13 @@ function setFile(role, name, bytes) {
   getWorker().postMessage({ type: "warm" }); // start the engine while they pick the other file
 }
 
-document.querySelectorAll('.drop input[type="file"]').forEach((input) => {
+document.querySelectorAll('.drop[data-role] input[type="file"]').forEach((input) => {
   input.addEventListener("change", async () => {
     const f = input.files[0];
     if (f) setFile(input.dataset.role, f.name, await f.arrayBuffer());
   });
 });
-document.querySelectorAll(".drop").forEach((zone) => {
+document.querySelectorAll(".drop[data-role]").forEach((zone) => {
   zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("over"));
   zone.addEventListener("drop", async (e) => {
@@ -195,6 +195,43 @@ $("recheck").addEventListener("click", runParser);
 $("download").addEventListener("click", saveWorkbook);
 $("show-all").addEventListener("change", drawLines);
 $("show-all-units").addEventListener("change", drawUnits);
+
+// Scramble a file for the bounty (shape-only scrub): the file is read here, scrambled in the worker, and the copy
+// is saved back to the visitor's computer. Nothing is sent anywhere.
+let scrubFile = null;
+$("scrub-file").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  scrubFile = f ? { name: f.name, bytes: await f.arrayBuffer() } : null;
+  $("scrub-pick").textContent = f ? f.name : "No file picked";
+  document.querySelector('label[for="scrub-file"]').classList.toggle("has-file", !!f);
+  $("scrub-status").replaceChildren();
+  if (f) getWorker().postMessage({ type: "warm" });
+});
+$("scrub-run").addEventListener("click", async () => {
+  const st = $("scrub-status"), say = (text, cls = "") => { st.replaceChildren(el("p", text, "status " + cls)); };
+  if (busy) return;
+  if (!scrubFile) { say("Pick a rent roll or T-12 first.", "err"); return; }
+  busy = true; $("scrub-run").disabled = true; say("Scrambling on this computer...");
+  const res = await ask({ type: "scrub", file: { name: scrubFile.name, bytes: scrubFile.bytes.slice(0) }, names: $("scrub-names").value || null });
+  busy = false; $("scrub-run").disabled = false;
+  if (res.type === "error") { say("Couldn't scramble that: " + res.message, "err"); return; }
+  const d = JSON.parse(res.json);
+  if (d.error) { say("Couldn't scramble that: " + d.error, "err"); return; }
+  st.replaceChildren();
+  if (d.numbers_ok === false) {
+    st.append(el("p", "The check failed, so there's no copy to download. Don't send this file: tell us instead, and we'll look at why.", "status err"));
+  } else {
+    const type = scrubFile.name.toLowerCase().endsWith(".csv") ? "text/csv" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const a = el("a"); a.href = URL.createObjectURL(new Blob([res.file], { type })); a.download = d.name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    st.append(el("p", `Saved "${d.name}" to your computer. Open it and look it over before you send it: no tool catches every name.`, "status ok"));
+  }
+  const ul = el("ul", null, "scrub-notes");
+  d.notes.forEach((n) => ul.append(el("li", n)));
+  if (d.kept?.length) ul.append(el("li", "Left as they were (look before you share): " + d.kept.join(", ")));
+  st.append(ul);
+});
 
 // Early-access prompt: sends the email the visitor typed (and the bot honeypot) to the waitlist. Nothing else:
 // no file name, no numbers, nothing about the run.

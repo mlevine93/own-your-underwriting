@@ -96,3 +96,4 @@ section.try-hero { padding-bottom: 20px; }
   .early-row .btn { width: 100%; }
 }
 .error-banner { border: 2px solid var(--bad); color: var(--bad); background: var(--bad-bg); border-radius: 8px; padding: 10px 14px; font-weight: 650; margin: 12px 0; }
+.scrub-notes { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 15px; }

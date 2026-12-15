@@ -123,3 +123,22 @@ test("a damaged .xlsx is refused with a plain message and no workbook", { skip: 
   assert.match(JSON.parse(json).error, /couldn't be opened as an Excel/);
   assert.equal(xlsx, undefined);
 });
+
+test("the scramble card's scrub runs in the browser engine: counts kept, dollars moved", { skip: !built && "run npm run build first", timeout: 180000 }, async () => {
+  const py = await engine();
+  const fn = py.runPython("import oyu.browser; oyu.browser.scrub");
+  const arg = py.toPy([new Uint8Array(fs.readFileSync(path.join(REPO, "samples/larkspur-flats-rent-roll.xlsx"))), "larkspur-flats-rent-roll.xlsx"]);
+  const [json, bytes] = fn(arg, null).toJs();
+  const d = JSON.parse(json);
+  assert.equal(d.numbers_ok, true);
+  assert.equal(d.name, "larkspur-flats-rent-roll (scrubbed).xlsx");
+  // samples/expected.json: 48 units, 43 occupied. The scrambled copy must still read that way.
+  fs.writeFileSync(path.join(REPO, "tmp-scrubbed.xlsx"), Buffer.from(bytes));
+  try {
+    const { data } = run(py, "tmp-scrubbed.xlsx", null);
+    const rr = expected.rent_roll;
+    assert.equal(metric(data, "Total units"), rr.total_units);
+    assert.ok(Math.abs(metric(data, "Physical occupancy") - rr.occupied / rr.total_units) < 1e-9);
+    assert.notEqual(metric(data, "Market rent, all units (monthly)"), rr.market_rent_monthly);
+  } finally { fs.rmSync(path.join(REPO, "tmp-scrubbed.xlsx"), { force: true }); }
+});
