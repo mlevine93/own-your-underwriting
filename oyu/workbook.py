@@ -1412,6 +1412,7 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _sources_uses(book, ws, ctx)
     _debt_schedule(book, ws)
     _breakeven(book, ws, ctx)
+    _waterfall(book, ws)
     ws.cell(row=37, column=1, value=(
         "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
         "management changes, and each line grows by the rates above unless you set its own there. "
@@ -1722,6 +1723,95 @@ def _breakeven(book: Book, ws, ctx: Ctx) -> None:
         "occupancy on the Operating Build tab.")).font = _font(GREY, italic=True)
 
 
+WF = BE + 9  # GP/LP waterfall on the Pro Forma tab, below breakeven occupancy
+WF_INPUTS = [
+    (WF + 1, "LP share of equity", '0.00%', "e.g. 90%. Blank = no waterfall. GP puts in the rest, on the same terms"),
+    (WF + 2, "Preferred return (per year)", '0.00%', "Compounded yearly on LP capital. Blank = 0% (capital back first, then the promote)"),
+    (WF + 3, "GP promote above the preferred return", '0.00%', "Share of cash off the top to the GP once the LP has its pref. Blank = 0%"),
+    (WF + 4, "Second hurdle: LP IRR", '0.00%', "Blank = one tier only (the promote above stays all the way up)"),
+    (WF + 5, "GP promote above the second hurdle", '0.00%', "Blank = 0%"),
+]
+WF_ROWS = ["flow", "call", "dist", "h1beg", "t1", "lp1", "rest", "h2beg", "t2", "lp2", "t3", "lp3", "lp", "gp", "h1end", "h2end", "lpcf", "gpcf"]
+WF_OUT = WF + 7 + len(WF_ROWS) + 2  # header of the waterfall returns; LP IRR is the next row
+WF_LABELS = {
+    "flow": "Levered cash flow (row 31)", "call": "Capital called", "dist": "Cash to distribute",
+    "h1beg": "LP pref balance before this year's cash", "t1": "Tier 1: capital back + pref (split by equity share)",
+    "lp1": "  LP from tier 1", "rest": "Cash above the pref", "h2beg": "LP second-hurdle balance before this year's cash",
+    "t2": "Tier 2: up to the second hurdle", "lp2": "  LP from tier 2", "t3": "Tier 3: above the second hurdle", "lp3": "  LP from tier 3",
+    "lp": "LP distributions", "gp": "GP distributions (co-invest + promote)", "h1end": "LP pref balance after", "h2end": "LP second-hurdle balance after",
+    "lpcf": "LP cash flows", "gpcf": "GP cash flows",
+}
+
+
+def _waterfall(book: Book, ws) -> None:
+    """GP/LP distribution waterfall on the levered cash flows (row 31). Equity is split by the LP share; tier 1 returns
+    capital plus a compounding preferred return pari passu; above it the GP takes a promote off the top and the rest is
+    split by equity share; an optional second LP-IRR hurdle steps the promote up. Hurdle balances grow at their rate and
+    every LP distribution reduces them; negative years are capital calls, split by equity share. Blank LP share = off."""
+    ws.cell(row=WF, column=1, value="GP / LP waterfall (yellow cells; blank LP share = no waterfall)").font = _font(NAVY, True)
+    for r, label, fmt, note in WF_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    on = f"$C${WF + 1}"
+    book.formula(ws, WF + 1, 3, f'AND(N($B${WF + 1})>0,N($B${WF + 1})<=1,N($B$31)<0)', False, "General")
+    sh, pref, p1, h2, p2 = (f"N($B${WF + 1})", f"N($B${WF + 2})", f"N($B${WF + 3})", f"$B${WF + 4}", f"N($B${WF + 5})")
+    head = WF + 7
+    _header_row(ws, head, ["", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)], {1})
+    R = {k: head + 1 + i for i, k in enumerate(WF_ROWS)}
+    cols = ["B"] + PF_TEN
+    F: dict[str, Callable[[str, str], str]] = {
+        "flow": lambda c, p: f"{c}31",
+        "call": lambda c, p: f"MAX(0,-{c}{R['flow']})",
+        "dist": lambda c, p: f"MAX(0,{c}{R['flow']})",
+        "h1beg": lambda c, p: f"{p}{R['h1end']}*(1+{pref})+{c}{R['call']}*{sh}",
+        "t1": lambda c, p: f"MIN({c}{R['dist']},{c}{R['h1beg']}/{sh})",
+        "lp1": lambda c, p: f"{c}{R['t1']}*{sh}",
+        "rest": lambda c, p: f"{c}{R['dist']}-{c}{R['t1']}",
+        "h2beg": lambda c, p: f'IF({h2}="",0,{p}{R["h2end"]}*(1+N({h2}))+{c}{R["call"]}*{sh})',
+        "t2": lambda c, p: (f'IF({h2}="",{c}{R["rest"]},MIN({c}{R["rest"]},IFERROR(MAX(0,{c}{R["h2beg"]}-{c}{R["lp1"]})/((1-{p1})*{sh}),{c}{R["rest"]})))'),
+        "lp2": lambda c, p: f"{c}{R['t2']}*(1-{p1})*{sh}",
+        "t3": lambda c, p: f"{c}{R['rest']}-{c}{R['t2']}",
+        "lp3": lambda c, p: f"{c}{R['t3']}*(1-{p2})*{sh}",
+        "lp": lambda c, p: f"{c}{R['lp1']}+{c}{R['lp2']}+{c}{R['lp3']}",
+        "gp": lambda c, p: f"{c}{R['dist']}-{c}{R['lp']}",
+        "h1end": lambda c, p: f"MAX(0,{c}{R['h1beg']}-{c}{R['lp']})",
+        "h2end": lambda c, p: f'IF({h2}="",0,MAX(0,{c}{R["h2beg"]}-{c}{R["lp"]}))',
+        "lpcf": lambda c, p: f"{c}{R['lp']}-{c}{R['call']}*{sh}",
+        "gpcf": lambda c, p: f"{c}{R['gp']}-{c}{R['call']}*(1-{sh})",
+    }
+    year0 = {"h1end": f"-B31*{sh}", "h2end": f'IF({h2}="",0,-B31*{sh})', "lpcf": f"B31*{sh}", "gpcf": f"B31*(1-{sh})", "flow": "B31"}
+    for k in WF_ROWS:
+        r = R[k]
+        bold = k in ("lp", "gp", "lpcf", "gpcf")
+        ws.cell(row=r, column=1, value=WF_LABELS[k]).font = _font(bold=bold)
+        if k in year0:
+            book.formula(ws, r, 2, f'IF(NOT({on}),"",{year0[k]})', "", MONEY, bold=bold)
+        for i, c in enumerate(PF_TEN):
+            book.formula(ws, r, 3 + i, f'IF(NOT({on}),"",{F[k](c, cols[i])})', "", MONEY, bold=bold)
+    L = PF_TEN[-1]
+    o = WF_OUT
+    outs = [
+        ("LP IRR", f'IF(OR(NOT({on}),$B$24=""),"",IRR(B{R["lpcf"]}:{L}{R["lpcf"]}))', PCT),
+        ("LP equity multiple", f'IF(OR(NOT({on}),$B$24=""),"",SUM(C{R["lpcf"]}:{L}{R["lpcf"]})/-B{R["lpcf"]})', '0.00"x"'),
+        ("GP IRR", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",IRR(B{R["gpcf"]}:{L}{R["gpcf"]}))', PCT),
+        ("GP equity multiple", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",SUM(C{R["gpcf"]}:{L}{R["gpcf"]})/-B{R["gpcf"]})', '0.00"x"'),
+        ("GP promote earned", f'IF(NOT({on}),"",SUM(C{R["gp"]}:{L}{R["gp"]})-(1-{sh})*SUM(C{R["dist"]}:{L}{R["dist"]}))', MONEY),
+        ("Check: LP + GP = levered cash flows", f'IF(NOT({on}),"",IF(ABS(SUM(B{R["lpcf"]}:{L}{R["lpcf"]})+SUM(B{R["gpcf"]}:{L}{R["gpcf"]})-SUM(B31:{L}31))<1,"OK","DOES NOT TIE"))', "General"),
+    ]
+    _header_row(ws, o, ["Waterfall returns", ""], {1})
+    for i, (label, f, fmt) in enumerate(outs):
+        r = o + 1 + i
+        ws.cell(row=r, column=1, value=label).font = _font(bold=True)
+        book.formula(ws, r, 2, f, "", fmt, bold=True)
+    ws.cell(row=o + len(outs) + 2, column=1, value=(
+        "Tier 1 pays capital back plus the preferred return, split by equity share. Above it the GP takes its promote off the top "
+        "and the rest is split by equity share; with a second hurdle, the higher promote starts once the LP's IRR reaches it. "
+        "Hurdles compound yearly on the cash flows here (yearly, not monthly). Promote earned = GP cash beyond its equity share.")
+    ).font = _font(GREY, italic=True)
+
+
 VAL_SHEET = "Deal Summary"
 VAL_TARGET = 6  # target cap rate input row
 
@@ -1785,6 +1875,12 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("Cash-on-cash, year 1", f"{p}$B$35", PCT, "Pro Forma"),
             ("Exit cap rate", f"{p}$B$8", '0.00%', "Pro Forma input"),
             ("Sale price at exit", f"{p}$B$24", MONEY, "Pro Forma: the year after the sale's NOI / exit cap"),
+        ]),
+        ("GP / LP waterfall", [
+            ("LP IRR", f"{p}$B${WF_OUT + 1}", PCT, "Pro Forma waterfall (blank until you type an LP share)"),
+            ("LP equity multiple", f"{p}$B${WF_OUT + 2}", '0.00"x"', "Pro Forma waterfall"),
+            ("GP IRR", f"{p}$B${WF_OUT + 3}", PCT, "Pro Forma waterfall"),
+            ("GP promote earned", f"{p}$B${WF_OUT + 5}", MONEY, "Pro Forma waterfall: GP cash beyond its equity share"),
         ]),
         ("Returns, downside case", [
             ("Levered IRR", f"{p}$B${DN + 16}", PCT, "Pro Forma downside case"),
