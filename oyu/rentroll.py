@@ -54,6 +54,9 @@ FIELDS: dict[str, list[str]] = {
                    "previous rate", "prior effective rent", "last rent", "expiring rent", "prior market rent paid"],
     "move_in": ["move in", "move in date", "movein", "move in dt", "moved in", "mi date", "original move in"],
     "lease_type": ["lease type", "new renewal", "new or renewal", "lease kind", "new lease renewal", "lease status type"],
+    # Renovated vs classic interiors. Exact header matches only, so "Renovation Date" or "Upgrade Fee" is never read as it.
+    "finish": ["renovated", "reno", "renovation", "renovation status", "reno status", "interior", "interior finish", "finish",
+               "finish level", "unit finish", "upgrade", "upgraded", "upgrade status", "scheme", "classic renovated"],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -66,7 +69,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "prior_rent", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "move_in", "lease_type", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "prior_rent", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "move_in", "lease_type", "finish", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Charge codes for concessions in a multi-line charge rent roll: whole words or phrases in the code. They lower
@@ -184,6 +187,8 @@ class Unit:
     lease_kind: str = ""  # "New" or "Renewal" from a lease type column or move-in vs lease start; "" = not shown
     lease_kind_ref: str = ""
     date_issue: str = ""  # plain-English lease date problem found by _lease_date_checks ("" = none)
+    finish: str = ""  # "Renovated" or "Classic" from a finish column or a plain word in the floorplan name; "" = not shown
+    finish_ref: str = ""
 
     @property
     def subsidized(self) -> bool:
@@ -222,7 +227,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
         for f in FIELD_ORDER:
             if f in found:
                 continue
-            if f in ("concession", "beds", "baths", "prior_rent", "move_in", "lease_type") and not exact:
+            if f in ("concession", "beds", "baths", "prior_rent", "move_in", "lease_type", "finish") and not exact:
                 continue
             for name in FIELDS[f]:
                 n = _norm(name)
@@ -819,6 +824,32 @@ def _lease_date_checks(units: list[Unit], as_of: date, flags: list[Flag]) -> lis
     return bad
 
 
+RENOVATED_WORDS = ("renovated", "reno", "upgraded", "upgrade", "premium", "yes", "y", "r")
+CLASSIC_WORDS = ("classic", "unrenovated", "not renovated", "original", "standard", "no", "n", "c", "legacy")
+FLOORPLAN_RENO = re.compile(r"\b(renovated|reno|upgraded)\b")
+FLOORPLAN_CLASSIC = re.compile(r"\b(classic|unrenovated|original)\b")
+
+
+def _read_finish(u: Unit, row: list[Cell], cols: dict[str, int], unknown: list[Cell]) -> None:
+    """Renovated or classic: a finish column wins (whole-word values only); otherwise a plain word in the floorplan name
+    ("A1 Renovated", "B2 Classic"). A one-letter code like "A1R" is never read: that would be a guess."""
+    c = _get(row, cols, "finish")
+    if c is not None and not c.is_empty:
+        w = _norm(c.text)
+        if w in CLASSIC_WORDS or FLOORPLAN_CLASSIC.search(w) or w.startswith("not "):  # "not renovated" before "renovated"
+            u.finish, u.finish_ref = "Classic", c.ref
+        elif w in RENOVATED_WORDS or FLOORPLAN_RENO.search(w):
+            u.finish, u.finish_ref = "Renovated", c.ref
+        else:
+            unknown.append(c)
+        return
+    fp = _norm(u.floorplan or "")
+    if FLOORPLAN_CLASSIC.search(fp):  # "unrenovated" contains "renovated": check classic words first
+        u.finish, u.finish_ref = "Classic", u.refs.get("floorplan", u.row_ref)
+    elif FLOORPLAN_RENO.search(fp):
+        u.finish, u.finish_ref = "Renovated", u.refs.get("floorplan", u.row_ref)
+
+
 RENEWAL_GAP_DAYS = 31  # a move-in more than this many days before the lease start means the resident renewed
 
 
@@ -929,6 +960,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     conc_signs: set[bool] = set()  # signs seen in the concession column (True = positive)
     kind_unknown: list[Cell] = []  # lease type values that say neither new nor renewal
+    finish_unknown: list[Cell] = []  # finish values that say neither renovated nor classic
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
@@ -1063,6 +1095,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         if prior:
             u.prior_rent, u.prior_rent_ref = prior, prior_ref
         _read_lease_kind(u, row, cols, serial_dates, kind_unknown)
+        _read_finish(u, row, cols, finish_unknown)
         if conc:
             u.concession, u.concession_ref = abs(conc), conc_ref
             conc_signs.add(conc > 0)
@@ -1132,6 +1165,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         if other_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
     _concession_flags(units, cols, columns, header_row, conc_signs, flags)
+    if finish_unknown:
+        c = finish_unknown[0]
+        vals = sorted({x.text for x in finish_unknown})
+        flags.append(Flag("info", "rent_roll", f"'{columns['finish']}' values that say neither renovated nor classic: {', '.join(vals[:8])}. "
+                          "Those units are left unmarked; type Renovated or Classic in the Finish column of the Rent Roll tab.", c.ref))
     if kind_unknown:
         c = kind_unknown[0]
         vals = sorted({x.text for x in kind_unknown})
