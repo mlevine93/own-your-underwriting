@@ -19,3 +19,13 @@ test('rejects missing fields and non-objects', () => {
   assert.ok(clean({ email: 'a@b.co', role: 'Analyst' }).error);
   assert.ok(clean(null).error);
 });
+
+test('try page: email only, nothing else kept', () => {
+  const { entry } = clean({ source: 'try', email: ' Ana@Example.com ', name: 'Ana', file: 'rent roll', units: 48 });
+  assert.deepEqual(entry, { email: 'ana@example.com', source: 'try' });
+});
+
+test('try page: rejects a bad email', () => {
+  assert.ok(clean({ source: 'try', email: 'nope' }).error);
+  assert.ok(clean({ source: 'try' }).error);
+});
