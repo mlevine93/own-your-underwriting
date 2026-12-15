@@ -109,6 +109,8 @@ Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
 Add `--om offering-memo.pdf` (or pick it on the web page) and the workbook gets a "Broker vs Actual" tab: the OM's units, occupancy, asking price, cap rates and financial summary as printed, each with its page and line, next to your rent roll and T-12, with the differences. Rules only, text PDFs only. Two different prices in one OM, or a broker column that doesn't add up, get a warning instead of a guess. Broker numbers never change yours.
 
+Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Claude also reads the OM, including facts buried in sentences ("this 48-unit community, built in 1998"). Install with `pip install "own-your-underwriting[ai]"` and set `ANTHROPIC_API_KEY` (or run `ant auth login`). The whole PDF is sent to Anthropic's API under your account. Claude has to give the page and the exact words for every value; code checks that those words are printed on that page and that the number is in them. Anything that fails the check is a warning, not a number. The rules reader goes first and wins; Claude only fills what it left blank. On a scanned OM nothing can be checked, so you get warnings with pages to look at, never values.
+
 ## IC memo and deck
 
 Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.
@@ -146,7 +148,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Scanned PDFs (a picture of a report, with no text in it, is refused rather than guessed at), offering memos, AI extraction, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Scanned rent rolls and T-12s (a picture of a report, with no text in it, is refused rather than guessed at), checked values from scanned OMs, the AI reader on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 

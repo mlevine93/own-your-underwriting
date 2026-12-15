@@ -19,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--t12", type=Path, help="T-12 operating statement (.xlsx, .csv or text-based .pdf)")
     p.add_argument("--out", type=Path, default=Path("underwriting.xlsx"), help="Output workbook (default: underwriting.xlsx)")
     p.add_argument("--as-of", type=date.fromisoformat, default=None, help="Rent roll as-of date, YYYY-MM-DD (default: the date printed on the rent roll, else today)")
+    p.add_argument("--om-ai", action="store_true", help="Also let Claude read the OM with your own Anthropic API key (ANTHROPIC_API_KEY or `ant auth login`). "
+                   "The PDF is sent to Anthropic's API. Every value must quote its page, checked by code; unchecked values are warnings, not used")
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
     p.add_argument("--fill", type=Path, metavar="TEMPLATE", help="Your own model (.xlsx/.xlsm): write our numbers into a copy of it (see docs/TEMPLATES.md)")
@@ -54,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
             p.error(f"can't tell whether {f.name} is the rent roll or the T-12; use --rent-roll and --t12")
     if not a.rent_roll and not a.t12:
         p.error("give --rent-roll, --t12, or both")
+    if a.om_ai and not a.om:
+        p.error("--om-ai reads the file given with --om; add --om your-om.pdf")
     try:
         report = process(
             rent_roll=(a.rent_roll.read_bytes(), a.rent_roll.name) if a.rent_roll else None,
@@ -62,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
             mapping=mapping,
             thresholds=thresholds,
             om=(a.om.read_bytes(), a.om.name) if a.om else None,
+            om_ai=a.om_ai,
         )
     except (ValueError, OSError) as e:
         # A plain message, not a Python traceback: most users aren't developers.
