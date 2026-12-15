@@ -202,6 +202,7 @@ class Ctx:
         self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
         self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
         self.ob_expense_row = 0  # total operating expenses row on the Operating Build tab
+        self.reno_cell = ""  # Unit Mix cell with the weighted renovation premium proven on the rent roll ("" = none)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -277,6 +278,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     cols += ["Lease date check"] if dates else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
+    cols += ["Finish (Renovated / Classic)", "Finish read from"]  # always there, so units can be marked by hand
     _header_row(ws, 1, cols)
     letter = {name: get_column_letter(i) for i, name in enumerate(cols, start=1)}
     n = len(rr.units)
@@ -286,7 +288,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
                       ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
                       ("beds", "Beds"), ("move_in", "Move-in"), ("kind", "New / renewal"), ("prior", "Prior rent"),
-                      ("trade", "Trade-out"), ("date_check", "Lease date check")):
+                      ("trade", "Trade-out"), ("date_check", "Lease date check"), ("finish", "Finish (Renovated / Classic)")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -317,10 +319,11 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
         if subsidy:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
+        vals["Finish (Renovated / Classic)"], vals["Finish read from"] = u.finish or None, u.finish_ref or None
         for name, v in vals.items():
             fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)", "Prior rent") else DATE if name == "Move-in" else (
                 "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
-            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from", "Finish read from") else BLUE
             if name in ("Status", "New / renewal", "Lease date check"):
                 color = BLACK  # our reading of the status word / the lease type or move-in date
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
@@ -337,7 +340,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([50] if dates else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([50] if dates else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []) + [16, 16])
     _print_setup(ws)
 
 
@@ -523,6 +526,7 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=col).border = NOI_BORDER
     if rr.bed_mix:
         _bed_mix_table(book, ws, ctx, r + 3)
+    _reno_premium_table(book, ws, ctx, r + 3 + (len(rr.bed_mix) + 5 if rr.bed_mix else 0))
     ws.freeze_panes = "B6"
     _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []) + [13, 15, 14])
 
@@ -557,6 +561,53 @@ def _bed_mix_table(book: Book, ws, ctx: Ctx, top: int) -> None:
     ws.cell(row=r, column=1, value="Bedrooms come from a beds column or the floorplan names (1x1, 2 BR / 2 BA, Studio). "
             "'Not shown' = the file doesn't say; see Flags.").font = _font(GREY, italic=True, size=9)
     _print_setup(ws, landscape=True)
+
+
+def _reno_premium_table(book: Book, ws, ctx: Ctx, top: int) -> None:
+    """Rent premium renovated units already get over classic ones, occupied units only, like for like by bedroom count
+    (one 'All units' row when the file shows no bedrooms). Reads the Finish column on the rent roll tab, so units marked
+    there by hand count too. The weighted premium is a reference for the Pro Forma renovation block, never used for it."""
+    rr = ctx.report.rent_roll
+    ws.cell(row=top, column=1, value="Renovation premium proven on the rent roll").font = _font(NAVY, True, 12)
+    cols = ["Bedrooms", "Classic (occupied)", "Avg classic rent", "Renovated (occupied)", "Avg renovated rent", "Premium ($/month)", "Premium %"]
+    _header_row(ws, top + 1, cols, {1})
+    U, F, E, G = ctx.rr["unit"], ctx.rr["finish"], ctx.rr["rent"], ctx.rr["status"]
+    occ = f'({G}="Occupied")*({E}<>0)'
+    groups = [(row["Bedrooms"], BED_MASKS[row["Bedrooms"]].format(B=ctx.rr["beds"], U=U)) for row in rr.bed_mix] if rr.bed_mix else [("All units", f'({U}<>"")')]
+    beds_of = lambda u, label: (label == "All units" or (u.beds is None and label == "Not shown") or (u.beds is not None and (  # noqa: E731
+        (label == "Studio" and u.beds == 0) or (label == "4+ bed" and u.beds >= 4) or label == f"{int(u.beds)} bed")))
+    r = top + 2
+    first = r
+    tot_w = tot_ren = 0.0
+    for label, mask in groups:
+        live = [u for u in rr.units if u.status == "occupied" and u.rent and beds_of(u, label)]
+        cl = [u.rent for u in live if u.finish == "Classic"]
+        rn = [u.rent for u in live if u.finish == "Renovated"]
+        avg = lambda xs: sum(xs) / len(xs) if xs else ""  # noqa: E731
+        prem = (avg(rn) - avg(cl)) if cl and rn else ""
+        if prem != "":
+            tot_w += prem * len(rn)
+            tot_ren += len(rn)
+        book.value(ws, r, 1, label, color=BLACK)
+        for col, fin, n, a in ((2, "Classic", len(cl), avg(cl)), (4, "Renovated", len(rn), avg(rn))):
+            m = f'{mask}*{occ}*({F}="{fin}")'
+            book.formula(ws, r, col, f"SUMPRODUCT({m})", n, COUNT)
+            book.formula(ws, r, col + 1, f'IFERROR(SUMPRODUCT({m},{E})/SUMPRODUCT({m}),"")', a, MONEY)
+        book.formula(ws, r, 6, f'IF(OR(C{r}="",E{r}=""),"",E{r}-C{r})', prem, MONEY)
+        book.formula(ws, r, 7, f'IF(F{r}="","",F{r}/C{r})', prem / avg(cl) if prem != "" else "", PCT)
+        r += 1
+    ws.cell(row=r, column=1, value="Weighted premium (by renovated units)").font = _font(bold=True)
+    w = tot_w / tot_ren if tot_ren else ""
+    book.formula(ws, r, 6, f'IFERROR(SUMPRODUCT(F{first}:F{r - 1},D{first}:D{r - 1})/SUMPRODUCT((F{first}:F{r - 1}<>"")*D{first}:D{r - 1}),"")', w, MONEY, bold=True)
+    for col in range(1, 8):
+        ws.cell(row=r, column=col).border = TOTAL_BORDER
+    ctx.reno_cell = f"'Unit Mix'!$F${r}"
+    ctx.reno_cache = w  # type: ignore[attr-defined]
+    ws.cell(row=r + 1, column=1, value=(
+        "Occupied units only, renovated vs classic within the same bedroom count. Finish comes from a renovated / finish column or a "
+        "plain word in the floorplan name ('A1 Renovated', 'B2 Classic'); a code like 'A1R' is never guessed. Mark units yourself in the "
+        "Finish column of the Rent Roll tab and this updates. In-place rents mix old and new leases, so check recent leases before relying on it.")
+    ).font = _font(GREY, italic=True, size=9)
 
 
 def _per_sf_cells(book: Book, ws, r: int, col: int, ctx: Ctx, rows: str, units: list, bold: bool = False) -> None:
@@ -1424,6 +1475,12 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     _print_setup(ws)
 
 
+def _reno_cached(ctx: Ctx) -> Any:
+    """The weighted renovation premium as written on the Unit Mix tab (its cached value), "" when there is none."""
+    ws_cache = ctx.reno_cache if hasattr(ctx, "reno_cache") else None
+    return ws_cache if ws_cache is not None else ""
+
+
 RH = 39  # value-add renovation block on the Pro Forma tab, below the returns
 RH_INPUTS = [
     (RH + 1, "Units renovated per year", "0", "Years 1 to 10 across (B to K). Blank = none"),
@@ -1458,6 +1515,9 @@ def _rehab_block(book: Book, ws, ctx: Ctx, row, years: list[str]) -> None:
         ws.cell(row=r, column=1, value=label)
         for col, (f, v) in cells.items():
             book.formula(ws, r, ord(col) - 64, f, v, fmt)
+    if ctx.reno_cell:
+        book.formula(ws, RH + 3, 3, f'IF({ctx.reno_cell}="","",{ctx.reno_cell})', _reno_cached(ctx), MONEY, color=GREEN)
+        ws.cell(row=RH + 3, column=4, value="Blank = none. Added to income, not grown. C = the premium renovated units already get on the rent roll (Unit Mix), for reference only; type your own in B").font = _font(GREY, italic=True)
     ws.cell(row=RH + 8, column=1, value="Check: renovated units vs the rent roll")
     if units:
         book.formula(ws, RH + 8, 2, f'IF({PF_TEN[-1]}{RH + 5}>{units},"More units renovated than the rent roll has","OK")', "OK", "General")
@@ -1887,12 +1947,17 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("Equity multiple", f"{p}$B${DN + 17}", '0.00"x"', "Pro Forma downside case"),
             ("Lowest DSCR during the hold", f"{p}$B${DN + 18}", '0.00"x"', "Pro Forma downside case"),
         ]),
+        ("Value-add", [
+            ("Proven renovation premium (rent roll, $/month)", ctx.reno_cell or None, MONEY, "Unit Mix: renovated vs classic, occupied units, same bedroom count"),
+            ("Renovation premium you underwrote ($/month)", f"{p}$B${RH + 3}", MONEY, "Pro Forma renovation block input"),
+        ]),
     ]
     mv = {m.name: m.value for _, m in ctx.report.metrics}
     errs, warns = len(ctx.report.errors), sum(f.severity == "warning" for f in ctx.report.flags)
     cached = {k: mv.get(k) for k in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})")}
     cached["Units"] = mv.get("Total units")
     cached["Underwritten NOI"] = ctx.os_vals["income"][0] - ctx.os_vals["expense"][0]
+    cached["Proven renovation premium (rent roll, $/month)"] = _reno_cached(ctx)
     cached["Flags"] = f"{errs} error(s), {warns} warning(s)"
     cached["Hold period (years)"] = 5
     _p0 = sum(ctx.os_vals.get(k, (0.0, 0.0))[0] for k in ("gpr", "other_income", "unmapped_income"))
@@ -1916,7 +1981,7 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
     book.formula(ws, v, 2, f'IF(N({t})<=0,"",{u}$B$23/{t})', "", MONEY)
     book.formula(ws, vu, 2, f'IF(OR(B{v}="",N({units or 0})=0),"",B{v}/{units or 0})', "", MONEY)
     book.formula(ws, d, 2, f'IF(OR(B{v}="",N({u}$B$6)=0),"",{u}$B$6-B{v})', "", MONEY)
-    for label in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})"):
+    for label in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})", "Proven renovation premium (rent roll, $/month)"):
         if ws.cell(row=rows[label], column=2).value is None:
             ws.cell(row=rows[label], column=2, value="Not in these files").font = _font(GREY, italic=True)
     ws.cell(row=r, column=1, value=(
