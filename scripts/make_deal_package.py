@@ -714,7 +714,7 @@ AR_HEAD = ["Unit", "Resident", "Name", "Status", "Charge Code", "Total Unpaid", 
 
 def ar_rows() -> list[tuple[str, list]]:
     rows = []
-    for title, group in (("Current & Notice Residents", AR_CURRENT), ("Past Residents", AR_FORMER)):
+    for title, short, group in (("Current & Notice Residents", "Current", AR_CURRENT), ("Past Residents", "Past", AR_FORMER)):
         rows.append(("section", [title]))
         for r in group:
             rows.append(("resident", [r["unit"], r["resident"], r["name"], r["status"]] + [None] * 8 + [r["last_pay"], r["last_amt"], r["note"]]))
@@ -728,12 +728,12 @@ def ar_rows() -> list[tuple[str, list]]:
             rows.append(("sub", [None, None, None, None, f"Total {r['unit']}", round(sum(r["buckets"]), 2)] + r["buckets"] + [r["prepay"], r["balance"]]))
         tb = [round(sum(r["buckets"][i] for r in group), 2) for i in range(4)]
         tp = round(sum(r["prepay"] for r in group), 2)
-        rows.append(("total", [f"Total {title}", None, None, None, None, round(sum(tb), 2)] + tb + [tp, round(sum(tb) + tp, 2)]))
+        rows.append(("total", [None, None, None, None, f"Total {short}", round(sum(tb), 2)] + tb + [tp, round(sum(tb) + tp, 2)]))
         rows.append(("blank", []))
     allr = AR_CURRENT + AR_FORMER
     tb = [round(sum(r["buckets"][i] for r in allr), 2) for i in range(4)]
     tp = round(sum(r["prepay"] for r in allr), 2)
-    rows.append(("grand", ["Grand Total", None, None, None, None, round(sum(tb), 2)] + tb + [tp, round(sum(tb) + tp, 2)]))
+    rows.append(("grand", [None, None, None, None, "Grand Total", round(sum(tb), 2)] + tb + [tp, round(sum(tb) + tp, 2)]))
     return rows
 
 
@@ -876,7 +876,7 @@ def write_t12_pdf(path: Path) -> None:
 
 
 def write_ar_pdf(path: Path) -> None:
-    xs = [24, 50, 92, 178, 212, 306, 352, 398, 444, 490, 538, 586, 596, 668, 676]
+    xs = [24, 54, 96, 176, 224, 320, 364, 408, 452, 496, 542, 588, 598, 668, 676]
     right = {5, 6, 7, 8, 9, 10, 11, 13}
     head = ["Unit", "Resident", "Name", "Status", "Charge Code", "Total Unpaid", "0-30", "31-60", "61-90", "Over 90", "Prepaid", "Net Bal",
             "Last Pmt", "Amt", "Notes"]

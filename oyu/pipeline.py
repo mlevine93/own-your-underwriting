@@ -28,6 +28,7 @@ class Report:
     thresholds: Thresholds = DEFAULTS  # the warning thresholds this report was checked against (oyu/thresholds.py)
     om: object | None = None  # an offering memo read by oyu/om.py (OfferingMemo), shown on the Broker vs Actual tab
     docs: list = field(default_factory=list)  # tax bills, insurance and loan quotes (oyu/intake.py), on the Quotes and Bills tab
+    ar: object | None = None  # an A/R aging read by oyu/ar.py (Aging), shown on the A/R Aging tab
 
     @property
     def errors(self) -> list[Flag]:
@@ -46,6 +47,7 @@ def process(
     ai_client=None,
     docs: list[tuple[bytes, str, str]] | None = None,
     docs_ai: bool = False,
+    ar: tuple[bytes, str] | None = None,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
@@ -54,6 +56,8 @@ def process(
         _add_om(report, om, om_ai, ai_client)
     for d in docs or []:
         _add_doc(report, *d, ai=docs_ai, ai_client=ai_client)
+    if ar:
+        _add_ar(report, ar)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -144,6 +148,19 @@ def _add_doc(report: Report, data: bytes, name: str, kind: str, ai: bool = False
     report.flags = sorted(report.flags + doc.flags + compare_flags(doc, t12_line.get("taxes"), t12_line.get("insurance")),
                           key=lambda f: order.get(f.severity, 3))
     report.inputs.append((KINDS[kind], name, hashlib.sha256(data).hexdigest(), len(data)))
+
+
+def _add_ar(report: Report, ar: tuple[bytes, str]) -> None:
+    """Read the A/R aging, check each current resident against the rent roll balance, and set past-resident balances
+    next to the T-12's bad debt. Warnings only: nothing here changes a rent roll or T-12 number."""
+    from .ar import bad_debt_note, compare_rent_roll, read_ar
+
+    aging = read_ar(*ar)
+    report.ar = aging
+    extra = compare_rent_roll(aging, report.rent_roll) + bad_debt_note(aging, report.t12)
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + aging.flags + extra, key=lambda f: order.get(f.severity, 3))
+    report.inputs.append(("A/R aging", ar[1], hashlib.sha256(ar[0]).hexdigest(), len(ar[0])))
 
 
 def _same_name(name: str) -> str:
