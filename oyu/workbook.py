@@ -1678,7 +1678,7 @@ def _flags_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet("Flags")
     _header_row(ws, 1, ["Severity", "File", "What to check", "Cell"])
     for r, f in enumerate(ctx.report.flags, start=2):
-        for c, v in enumerate([f.severity, "Rent roll" if f.source == "rent_roll" else "T-12", f.message, f.ref], start=1):
+        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo"}.get(f.source, "T-12"), f.message, f.ref], start=1):
             cell = book.value(ws, r, c, v, color=BLACK)
             cell.fill = SEV_FILL.get(f.severity, PatternFill())
             cell.alignment = Alignment(wrap_text=c == 3, vertical="top")
@@ -1887,11 +1887,15 @@ def build(report: Report) -> Book:
         _operating_build_tab(book, ctx)
         _pro_forma_tab(book, ctx)
         _deal_summary_tab(book, ctx)
+    if getattr(report, "om", None) is not None:
+        from .om_tab import broker_tab  # the offering memo tab lives in its own module
+
+        broker_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
