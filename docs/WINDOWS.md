@@ -25,6 +25,23 @@ same web app you'd get from `uvicorn oyu.web:app`, running on your own computer.
   The T-12 is the file whose name says t12, ttm, operating or statement.
 - Sample files are in the Start menu under **Sample files**.
 
+## What's in it
+
+Everything the self-hosted web app does, on your computer:
+
+- Rent roll + T-12 (Excel, CSV or text PDF) into the live underwriting workbook: Quick Underwrite, Operating
+  Build, Pro Forma (debt schedule, waterfall, price x exit cap grid), Deal Summary.
+- Offering memo, tax bill, insurance quote and loan quote PDFs, shown next to your numbers (never typed into
+  your inputs).
+- IC memo (Word or Markdown) and IC deck (PowerPoint) from your finished, saved workbook.
+- Scrub a file before you share it, including shape-only mode.
+- Saved deals (off by default): turn it on from the Deals page and pick a folder. Only workbooks you choose
+  to save are kept there, never your uploads. The app remembers the folder in
+  `%APPDATA%\Own Your Underwriting\settings.json`; turn it off from the same page.
+- Optional AI reader for offering memos and quotes (command line only, your own Anthropic API key):
+  `OwnYourUnderwriting.exe rent-roll.xlsx t12.xlsx --om om.pdf --om-ai`. The PDF is sent to Anthropic's API
+  when you use it. Every value must quote its page, checked by code. Without a key it stops and sends nothing.
+
 ## Uninstall
 
 Settings > Apps > Installed apps > Own Your Underwriting > Uninstall. It removes the program folder and the
@@ -37,8 +54,11 @@ shortcuts. Your workbooks stay where you saved them.
   `packaging/windows/installer.iss` wraps that folder in an Inno Setup installer.
 - `.github/workflows/windows.yml` runs on a clean Windows machine: the test suite, the build, a smoke test of
   the built app (`packaging/windows/smoke_test.py`: the sample deal through the web app, the command line
-  and the PDF reader, NOI checked against `samples/expected.json`), then installs it, runs the same smoke
-  test against the installed copy, and uninstalls it.
+  and the PDF reader, NOI checked against `samples/expected.json`; then the OM and quote PDFs, IC memo and
+  deck, shape-only scrub, saved deals on / save / compare / restart / off, and the AI reader with no key),
+  then installs it, runs the same smoke test against the installed copy, and uninstalls it.
+- The smoke test also runs against a Linux build of the same package (`python packaging/windows/build.py`
+  works there), which catches a module or data file left out of the bundle when Windows CI isn't available.
 
 ## Not done yet
 

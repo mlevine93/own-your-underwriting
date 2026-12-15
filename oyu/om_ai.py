@@ -157,6 +157,10 @@ def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str
         )
     except Exception as e:  # the SDK's typed errors, named for the user without a traceback
         name = type(e).__name__
+        if isinstance(e, TypeError) and "authentication" in str(e).lower():
+            # The SDK raises a bare TypeError, before sending anything, when no key or login is set up.
+            raise OmAiError("The AI reader has no API key, so nothing was sent. Set ANTHROPIC_API_KEY "
+                            "(or run `ant auth login`) and try again.") from e
         hint = {"AuthenticationError": "Set ANTHROPIC_API_KEY (or run `ant auth login`) and try again.",
                 "PermissionDeniedError": "Your API key isn't allowed to use this model.",
                 "RateLimitError": "The API is rate limiting this key; try again in a minute.",
