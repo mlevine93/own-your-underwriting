@@ -27,6 +27,7 @@ class Report:
     inputs: list[tuple[str, str, str, int]] = field(default_factory=list)
     thresholds: Thresholds = DEFAULTS  # the warning thresholds this report was checked against (oyu/thresholds.py)
     om: object | None = None  # an offering memo read by oyu/om.py (OfferingMemo), shown on the Broker vs Actual tab
+    docs: list = field(default_factory=list)  # tax bills, insurance and loan quotes (oyu/intake.py), on the Quotes and Bills tab
 
     @property
     def errors(self) -> list[Flag]:
@@ -43,12 +44,15 @@ def process(
     om: tuple[bytes, str] | None = None,
     om_ai: bool = False,
     ai_client=None,
+    docs: list[tuple[bytes, str, str]] | None = None,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
     if om:
         _add_om(report, om, om_ai, ai_client)
+    for d in docs or []:
+        _add_doc(report, *d)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -116,6 +120,24 @@ def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_clien
     report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ),
                           key=lambda f: order.get(f.severity, 3))
     report.inputs.append(("Offering memo", om[1], hashlib.sha256(om[0]).hexdigest(), len(om[0])))
+
+
+def _add_doc(report: Report, data: bytes, name: str, kind: str) -> None:
+    """Read a tax bill, insurance quote or loan quote (rules only). Values are shown next to the input they belong in,
+    never typed into the model."""
+    from .intake import KINDS, compare_flags, read_document
+
+    doc = read_document(data, name, kind)
+    tt = report.t12
+    t12_line = {}
+    if tt and not tt.partial:
+        for cat in ("taxes", "insurance"):
+            t12_line[cat] = sum(it.total for it in tt.items if it.category == cat) or None
+    report.docs.append(doc)
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + doc.flags + compare_flags(doc, t12_line.get("taxes"), t12_line.get("insurance")),
+                          key=lambda f: order.get(f.severity, 3))
+    report.inputs.append((KINDS[kind], name, hashlib.sha256(data).hexdigest(), len(data)))
 
 
 def _same_name(name: str) -> str:
