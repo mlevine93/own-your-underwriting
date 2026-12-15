@@ -2,7 +2,8 @@
 
 larkspur-tax-bill.pdf, larkspur-insurance-quote.pdf, larkspur-loan-quote.pdf (fixed rate) and
 larkspur-floating-term-sheet.pdf (SOFR + spread, term in months) for the made-up Larkspur Flats, plus
-tax-bill-conflict.pdf (two different totals). Invented layouts, not copies of any county's, carrier's or lender's form.
+tax-bill-conflict.pdf (two different totals), and narrative-loan-quote.pdf (a lender letter with the terms only in
+sentences: the rules reader finds nothing, so it tests the optional AI reader in oyu/intake_ai.py). Invented layouts, not copies of any county's, carrier's or lender's form.
 Answers go in expected.json, written from the constants below. Needs reportlab (pip install -e ".[dev]").
 """
 
@@ -56,6 +57,29 @@ FLOATING = [
     ("Loan Term", "36 months", "term_years", 3),
     ("Interest-Only Period", "36 months", "io_years", 3),
 ]
+NARRATIVE_TEXT = [  # one sentence per printed line; numbers only inside sentences
+    "Dear Borrower,",
+    "We are pleased to offer a first mortgage loan of $6,500,000 secured by Larkspur Flats.",
+    "The loan carries a fixed rate of 6.150% for its full 10 year term.",
+    "Payments are interest only for the first 24 months, then amortize on a 30 year schedule.",
+    "This letter is not a commitment to lend.",
+]
+NARRATIVE = {"loan_amount": 6500000, "rate": 0.0615, "term_years": 10, "io_years": 2, "amort_years": 30}
+
+
+def letter_doc(path: Path) -> None:
+    c = Canvas(str(path), pagesize=letter, invariant=1)
+    c.setFont(BOLD, 18)
+    c.drawString(72, H - 72, "Sample Lender Quote Letter")
+    c.setFont(FONT, 11)
+    y = H - 120
+    for line in NARRATIVE_TEXT:
+        c.drawString(72, y, line)
+        y -= 18
+    c.setFont(FONT, 8)
+    c.drawString(72, 48, NOTE)
+    c.showPage()
+    c.save()
 
 
 def doc(path: Path, title: str, rows) -> None:
@@ -84,6 +108,7 @@ def main() -> None:
     doc(OUT / "larkspur-floating-term-sheet.pdf", "Term Sheet (floating rate bridge loan)", FLOATING)
     doc(OUT / "tax-bill-conflict.pdf", "Sample County Property Tax Bill (corrected)",
         TAX + [("Total Tax Due", "$118,200.00", "total_tax", 118200.0)])
+    letter_doc(OUT / "narrative-loan-quote.pdf")
     pick = lambda rows: {k: v for _, _, k, v in rows if k}
     expected = {
         "larkspur-tax-bill.pdf": pick(TAX),
@@ -91,6 +116,7 @@ def main() -> None:
         "larkspur-loan-quote.pdf": pick(LOAN),
         "larkspur-floating-term-sheet.pdf": pick(FLOATING),
         "tax-bill-conflict.pdf": {"total_tax_conflict": [116914.97, 118200.0]},
+        "narrative-loan-quote.pdf": NARRATIVE,
     }
     (OUT / "expected.json").write_text(json.dumps(expected, indent=2) + "\n")
     print(f"Wrote {OUT}")

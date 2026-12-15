@@ -111,3 +111,37 @@ def test_matches_column_after_the_user_types():
     assert ws.cell(row=la, column=6).value == "yes"
     assert ws.cell(row=rate, column=5).value == pytest.approx(0.0625) and ws.cell(row=rate, column=6).value == "no"
     assert ws.cell(row=prem, column=6).value == "not typed yet"
+
+
+def test_web_page_takes_the_three_documents():
+    """Self-host page: the three fields are on the form, and /api/review and /process read them (in memory)."""
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app
+
+    c = TestClient(app)
+    page = c.get("/").text
+    for name in ("tax_bill", "insurance_quote", "loan_quote"):
+        assert f'name="{name}"' in page
+    files = {"rent_roll": ("rr.xlsx", (SAMPLES / "larkspur-flats-rent-roll.xlsx").read_bytes()),
+             "t12": ("t12.xlsx", (SAMPLES / "larkspur-flats-t12.xlsx").read_bytes()),
+             "tax_bill": ("tax.pdf", (FIX / "larkspur-tax-bill.pdf").read_bytes()),
+             "insurance_quote": ("ins.pdf", (FIX / "larkspur-insurance-quote.pdf").read_bytes()),
+             "loan_quote": ("loan.pdf", (FIX / "larkspur-loan-quote.pdf").read_bytes())}
+    r = c.post("/api/review", files=files)
+    assert r.status_code == 200  # its notes are info only, so the review screen shows none; the tab has them
+    r = c.post("/process", files=files)
+    assert r.status_code == 200
+    ws = load_workbook(io.BytesIO(r.content))[DOC_SHEET]
+    vals = {ws.cell(row=i, column=1).value: ws.cell(row=i, column=2).value for i in range(1, ws.max_row + 1)}
+    assert vals["Loan amount"] == EXP["larkspur-loan-quote.pdf"]["loan_amount"]
+    files["loan_quote"] = ("loan.docx", b"not a pdf")
+    r = c.post("/api/review", files=files)
+    assert r.status_code == 422 and "loan quote" in r.json()["detail"]
+
+
+def test_hosted_page_has_no_document_fields():
+    from oyu.web import render_page
+
+    page = render_page(report=False)
+    assert 'name="tax_bill"' not in page and 'name="om"' not in page

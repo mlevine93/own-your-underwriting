@@ -113,7 +113,9 @@ Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Cl
 
 ## Tax bills, insurance and loan quotes
 
-Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick.
+Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick. The self-host web page has the same three fields under the offering memo.
+
+Add `--docs-ai` and Claude also reads them (your own API key, same setup and same page + quote check as `--om-ai`): terms written only in sentences, like a lender's quote letter, and scanned bills, which give warnings with pages to look at, never values. Each PDF is sent to Anthropic's API under your account.
 
 ## IC memo and deck
 
@@ -152,7 +154,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Scanned rent rolls and T-12s (a picture of a report, with no text in it, is refused rather than guessed at), checked values from scanned OMs, the AI reader on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Scanned rent rolls and T-12s (a picture of a report, with no text in it, is refused rather than guessed at), checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 
