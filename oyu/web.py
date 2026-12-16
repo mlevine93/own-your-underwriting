@@ -11,17 +11,19 @@ from __future__ import annotations
 import html
 import json
 import os
+import re
 from datetime import date
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.formparsers import MultiPartParser
 
 from . import __version__
 from .coa import Mapping
+from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
-from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides  # noqa: F401  (re-exported)
+from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides, workbook_name  # noqa: F401  (re-exported)
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
@@ -81,60 +83,70 @@ app.add_middleware(UploadLimit)
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>
-<style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:980px;margin:40px auto;padding:0 20px;color:#111}
-h1{font-size:28px;margin:0 0 6px} h2{font-size:20px;margin:28px 0 8px} p.lead{color:#555;margin:0 0 24px}
-form{border:1px solid #ddd;border-radius:12px;padding:20px;display:grid;gap:14px}
-label{font-weight:600;display:grid;gap:6px} input[type=file],input[type=date],select{font:inherit}
-button{font:inherit;font-weight:600;background:#111;color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
-button.secondary{background:#fff;color:#111;border:1px solid #111}
-small,.muted{color:#666;font-weight:400} footer{margin-top:28px;color:#777;font-size:14px}
-table{border-collapse:collapse;width:100%;font-size:14px} th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
-th{background:#f6f6f6} td.num{text-align:right;font-variant-numeric:tabular-nums}
-tr.review{background:#fef3c7} .res-ok{color:#166534;font-weight:600} .res-close{color:#1e40af;font-weight:600} .res-check{color:#92400e;font-weight:600} .sev-error{color:#b91c1c;font-weight:600} .sev-warning{color:#92400e;font-weight:600}
-.actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0} #status{margin:10px 0;color:#555} .hidden{display:none}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px} .kpi{border:1px solid #eee;border-radius:10px;padding:10px}
-.kpi b{display:block;font-size:18px}
-</style></head><body>
-{topbar}<h1>Own Your Underwriting</h1>
+{style}</head><body><main class="app">
+{topbar}<h1 class="brand"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</h1>
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
 <form id="f" action="/process" method="post" enctype="multipart/form-data">
-<label>Rent roll <small>.xlsx, .csv or text PDF</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
-<label>T-12 <small>.xlsx, .csv or text PDF, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
+<h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
+<label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
+<label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
+{om_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
+</div></details>
 {extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
-<h2>Summary</h2><div class="kpis" id="kpis"></div>
-<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><table id="flags"></table>
-<h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><table id="checks"></table>
+<p id="error-banner" class="error-banner hidden" role="alert"></p>
+<h2 id="summary-title">Summary</h2><div class="kpis" id="kpis"></div>
+<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
+<h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
 <div id="t12-block">
 <h2>T-12 line items</h2>
 <p class="muted">Highlighted lines weren't mapped with confidence. Pick a category, press Recheck to see the new tie-outs, then download.</p>
-<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
-<table id="lines"></table>
+<label class="check"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
+<div class="table-scroll"><table id="lines"></table></div>
 </div>
 <div id="units-block">
 <h2>Rent roll units</h2>
 <p class="muted">Highlighted units have a status we couldn't read or a flag on their row. Set the status if the file got it wrong, then press Recheck. Your choice is listed on the Flags tab.</p>
-<label style="font-weight:400;display:flex;gap:8px;align-items:center"><input type="checkbox" id="show-all-units"> Show all units</label>
-<table id="units"></table>
+<label class="check"><input type="checkbox" id="show-all-units"> Show all units</label>
+<div class="table-scroll"><table id="units"></table></div>
 </div>
-<div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button></div>
+<div class="actions"><button class="secondary" id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button>{save_deal}</div>{save_deal_status}
+<div class="next"><b>What to do next</b><ol>
+<li>Download the workbook and open it in Excel. Start on the Flags tab: it lists everything above, each with its cell.</li>
+<li>Type your price, loan, rate and amortization in the yellow cells on Quick Underwrite, and your growth, exit cap and hold on Pro Forma. Blank inputs stay blank: nothing is assumed for you.{om_tip}</li>
+<li>Save it in Excel.{next_after}</li>
+</ol></div>
 <h2>Fill your own model</h2>
-<p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. See <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/TEMPLATES.md">how to write the map</a>.</p>
-<div style="display:grid;gap:10px">
+<p class="muted">Pick your underwriting template and we write these numbers into a copy of it: single inputs, the whole rent roll one unit per row, and the T-12 line by line or month by month. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. </p>
+<details class="more"><summary>How the map works</summary><p class="muted">Map once, reuse on every deal. A map is a .csv with
+<code>sheet,cell,key,rows</code>, one line per cell or block: <code>Inputs,D6,units</code> for one cell, <code>Rent Roll,A4,rr.unit,400</code>
+for a column of the rent roll (one unit per row, 400 rows set aside), <code>Historicals,B9,t12m.payroll</code> for payroll month by month across 12 cells.
+Single keys are the first column of the Model Link tab. Rows past this deal's last unit are emptied, so an old deal never lingers; a deal bigger
+than the rows you set aside is refused, never cut short. Easiest: pick your template and press "Draft a map from my template". Or keep the map
+inside the template on a sheet called <code>OYU Map</code>, or name single input cells <code>oyu_</code> plus the key.</p></details>
+<div class="stack">
 <label>Your template <small>.xlsx or .xlsm</small><input type="file" id="tpl" accept=".xlsx,.xlsm"></label>
-<label>Cell map <small>.csv with sheet,cell,key. Not needed if your template names its input cells oyu_&lt;key&gt;</small><input type="file" id="tplmap" accept=".csv"></label>
+<label>Map <small>a saved map, a .csv, or none if the template carries an OYU Map sheet</small>
+<select id="tplsaved"><option value="">None picked</option></select></label>
+<label>Or a map file <small>.csv</small><input type="file" id="tplmap" accept=".csv"></label>
+</div>
+<div class="actions"><button class="secondary" id="suggest">Draft a map from my template</button></div>
+<div id="draft" class="hidden">
+<p class="muted">Drafted from your template's labels. Untick anything that's wrong and fix a cell or a row count in place. Rows marked CHECK are a judgment call: look at those first.</p>
+<div class="table-scroll"><table id="draft-table"></table></div>
+<div class="actions"><input type="text" id="mapname" placeholder="Name this map (e.g. Our model v3)" style="max-width:18rem"><button class="secondary" id="savemap">Save this map on this computer</button><button class="secondary" id="dlmap">Download map (.csv)</button></div>
+<div id="map-status" class="muted"></div>
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
-{scrub}<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{version}.</footer>
+{report}{scrub}<footer>Your files are processed in memory and never stored.{deals_note} Open source under AGPLv3, v{version}.</footer></main>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
@@ -142,16 +154,26 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
 function form(extra) { const d = new FormData(f); if (extra) extra(d);
   const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
+function hasPdf() { return [...f.querySelectorAll('input[type=file]')].some(i => i.files[0] && /\\.pdf$/i.test(i.files[0].name)); }
 async function call(url, extra) {
-  statusEl.textContent = 'Working...';
-  const r = await fetch(url, {method: 'POST', body: form(extra)});
+  const t0 = Date.now(), slow = hasPdf() ? '{pdf_wait}' : '';
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000); statusEl.textContent = 'Reading your files' + (s >= 2 ? ` (${s}s)` : '') + '...' + slow; };
+  tick(); const timer = setInterval(tick, 1000);
+  let r; try { r = await fetch(url, {method: 'POST', body: form(extra)}); } finally { clearInterval(timer); }
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
   const t = r.headers.get('X-OYU-Run'); if (t) runTicket = t;
   const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
   statusEl.textContent = ''; return r;
 }
-function render(d) {
+// The review on screen always belongs to the files in the form: a new file or a failed review clears it.
+function clearResults() { lastData = null; out.classList.add('hidden'); }
+f.addEventListener('change', e => { if (e.target.type === 'file') clearResults(); });
+function render(d, scroll) {
   lastData = d; out.classList.remove('hidden');
+  document.getElementById('summary-title').textContent = d.property ? 'Summary: ' + d.property : 'Summary';
+  const errs = d.flags.filter(x => x.severity === 'error').length, eb = document.getElementById('error-banner');
+  eb.textContent = errs ? `${errs} error(s): something in these files doesn't tie out (see Flags). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.` : '';
+  eb.classList.toggle('hidden', !errs);
   const k = document.getElementById('kpis'); k.replaceChildren();
   d.summary.forEach(s => { const b = el('div', null, 'kpi'); b.append(el('span', s.name, 'muted'), el('b', s.text)); k.append(b); });
   const ft = document.getElementById('flags'); ft.replaceChildren();
@@ -165,13 +187,15 @@ function render(d) {
   document.getElementById('t12-block').classList.toggle('hidden', !d.lines.length);
   document.getElementById('units-block').classList.toggle('hidden', !(d.units || []).length);
   drawLines(); drawUnits();
+  if (scroll) document.getElementById('summary-title').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
+const GROUPS = {income: 'Income', expense: 'Operating expenses', one_time: 'One-time (left out of NOI)', below_line: 'Below NOI'};
 const STATUSES = [['occupied', 'Occupied'], ['vacant', 'Vacant'], ['non_revenue', 'Non-revenue (model, down, staff)']];
 function drawUnits() {
   const d = lastData, all = document.getElementById('show-all-units').checked, t = document.getElementById('units'); t.replaceChildren();
   const h = el('tr'); ['Unit', 'Status in file', 'Read as', 'Market', 'In-place', 'Lease end', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
   const rows = (d.units || []).filter(u => all || u.needs_review || unitOverrides[u.unit] !== undefined);
-  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every unit read with confidence. Tick "Show all units" to change any of them.')); t.append(tr); }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', 'Every unit read with confidence. Tick "Show all units" to change any of them.'); td.colSpan = 7; tr.append(td); t.append(tr); }
   rows.forEach(u => {
     const tr = el('tr', null, u.needs_review ? 'review' : '');
     const sel = document.createElement('select');
@@ -185,81 +209,215 @@ function drawUnits() {
 }
 function drawLines() {
   const d = lastData, all = document.getElementById('show-all').checked, t = document.getElementById('lines'); t.replaceChildren();
-  const h = el('tr'); ['Line item', 'Section', d.period || 'T-12', 'Category', 'Why', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
+  const h = el('tr'); ['Line item', 'Section', d.period || 'T-12', 'Category', 'Mapped by', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
   const rows = d.lines.filter(l => all || l.needs_review || overrides[l.label] !== undefined);
-  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.')); t.append(tr); }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.'); td.colSpan = 6; tr.append(td); t.append(tr); }
   rows.forEach(l => {
     const tr = el('tr', null, l.needs_review ? 'review' : '');
     const sel = document.createElement('select');
     const none = el('option', '-- not mapped --'); none.value = ''; sel.append(none);
     let group = null, og = null;
-    d.categories.forEach(c => { if (c.group !== group) { group = c.group; og = document.createElement('optgroup'); og.label = group; sel.append(og); }
+    d.categories.forEach(c => { if (c.group !== group) { group = c.group; og = document.createElement('optgroup'); og.label = GROUPS[group] || group; sel.append(og); }
       const o = el('option', c.name); o.value = c.key; og.append(o); });
     sel.value = overrides[l.label] ?? l.category ?? '';
     sel.onchange = () => { if (sel.value) overrides[l.label] = sel.value; else delete overrides[l.label]; };
     const c4 = el('td'); c4.append(sel);
-    tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, el('td', l.reason), el('td', l.row_ref)); t.append(tr);
+    const why = el('td', l.reason); if (l.flag) why.append(el('span', 'Flagged: ' + l.flag, 'flag-why'));
+    tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, why, el('td', l.row_ref)); t.append(tr);
   });
 }
 async function download(url, name, extra) {
   const r = await call(url, extra); const b = await r.blob(); const a = document.createElement('a');
-  a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href); return r;
+  const cd = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+  a.href = URL.createObjectURL(b); a.download = name === 'underwriting.xlsx' && cd ? cd[1] : name; a.click(); URL.revokeObjectURL(a.href); return r;
 }
 f.addEventListener('submit', async e => {
   if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; unitOverrides = {}; await download('/process', 'underwriting.xlsx'); return; }
-  e.preventDefault(); overrides = {}; unitOverrides = {}; render(await (await call('/api/review')).json());
+  e.preventDefault(); overrides = {}; unitOverrides = {};
+  try { render(await (await call('/api/review')).json(), true); } catch (err) { clearResults(); }
 });
 document.getElementById('show-all').onchange = drawLines;
 document.getElementById('show-all-units').onchange = drawUnits;
-document.getElementById('recheck').onclick = async () => render(await (await call('/api/review')).json());
+document.getElementById('recheck').onclick = async () => { try { render(await (await call('/api/review')).json()); } catch (err) { clearResults(); } };
 document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
+// Fill your own model. Maps are cell addresses, not deal data; "save on this computer" keeps them in this browser only.
+const MAPS_KEY = 'oyu-fill-maps';
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const savedMaps = () => { try { return JSON.parse(localStorage.getItem(MAPS_KEY) || '{}'); } catch (e) { return {}; } };
+const tplSaved = document.getElementById('tplsaved');
+function drawSaved(pick) {
+  const m = savedMaps(); tplSaved.innerHTML = '<option value="">None picked</option>' + Object.keys(m).sort().map(n => `<option>${esc(n)}</option>`).join('');
+  if (pick) tplSaved.value = pick;
+}
+drawSaved();
+let draft = null;
+const csvCell = v => /[",\\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+function draftCsv() {
+  const rows = [['sheet', 'cell', 'key', 'rows']];
+  document.querySelectorAll('#draft-table tbody tr').forEach((tr, i) => {
+    if (!tr.querySelector('.use').checked) return;
+    const d = draft[i]; rows.push([d.sheet, tr.querySelector('.cell').value.trim().toUpperCase(), d.key, d.rows ? tr.querySelector('.rows').value.trim() : '']);
+  });
+  return rows.length > 1 ? rows.map(r => r.map(csvCell).join(',')).join('\\n') + '\\n' : '';
+}
+document.getElementById('suggest').onclick = async () => {
+  const t = document.getElementById('tpl').files[0], st = document.getElementById('fill-status');
+  if (!t) { st.textContent = 'Pick your template first.'; return; }
+  const d = new FormData(); d.append('template', t);
+  const r = await fetch('/api/fill/suggest', {method: 'POST', body: d});
+  if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail } catch (e) {} st.textContent = m; return; }
+  draft = (await r.json()).suggestions;
+  if (!draft.length) { st.textContent = 'No labels we know in this template. Write the map by hand (see How the map works).'; return; }
+  st.textContent = '';
+  document.getElementById('draft-table').innerHTML = '<thead><tr><th>Use</th><th>Sheet</th><th>Cell</th><th>Key</th><th>Rows</th><th>Why</th></tr></thead><tbody>' +
+    draft.map(x => `<tr><td><input type="checkbox" class="use" checked></td><td>${esc(x.sheet)}</td><td><input class="cell" value="${esc(x.cell)}" size="6"></td>` +
+      `<td><code>${esc(x.key)}</code>${x.what ? '<br><small class="muted">' + esc(x.what) + '</small>' : ''}</td>` +
+      `<td>${x.rows ? `<input class="rows" value="${x.rows}" size="5">` : ''}</td><td>${x.check ? '<b class="sev-warning">CHECK</b> ' : ''}${esc(x.why)}</td></tr>`).join('') + '</tbody>';
+  document.getElementById('draft').classList.remove('hidden');
+  tplSaved.value = '';
+};
+document.getElementById('savemap').onclick = () => {
+  const name = document.getElementById('mapname').value.trim(), csv = draftCsv(), ms = document.getElementById('map-status');
+  if (!name) { ms.textContent = 'Give the map a name first.'; return; }
+  if (!csv) { ms.textContent = 'Tick at least one row.'; return; }
+  const m = savedMaps(); m[name] = csv; localStorage.setItem(MAPS_KEY, JSON.stringify(m)); drawSaved(name);
+  ms.textContent = `Saved "${name}" in this browser. Pick it under Map on your next deal.`;
+};
+document.getElementById('dlmap').onclick = () => {
+  const csv = draftCsv(); if (!csv) return;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}));
+  a.download = (document.getElementById('mapname').value.trim() || 'template map') + '.csv'; a.click(); URL.revokeObjectURL(a.href);
+};
 document.getElementById('fill').onclick = async () => {
   const t = document.getElementById('tpl').files[0], m = document.getElementById('tplmap').files[0], fs = document.getElementById('fill-status');
   if (!t) { fs.textContent = 'Pick your template first.'; return; }
+  // Which map: the draft on screen, else a saved one, else a file, else the template's own (OYU Map sheet or oyu_ names).
+  const drafted = draft && !document.getElementById('draft').classList.contains('hidden') && !tplSaved.value ? draftCsv() : '';
+  const saved = tplSaved.value ? savedMaps()[tplSaved.value] : '';
+  const blob = drafted || saved ? new Blob([drafted || saved], {type: 'text/csv'}) : m;
   const name = t.name.replace(/(\\.xls[xm])$/i, ' (filled)$1');
-  const r = await download('/api/fill', name, d => { d.append('template', t); if (m) d.append('fill_map', m); });
+  const r = await download('/api/fill', name, d => { d.append('template', t); if (blob) d.append('fill_map', blob, 'map.csv'); });
   const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
-  fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
+  const probs = (info.problems || []).map(p => `<div class="sev-${p.severity}">${p.severity === 'error' ? 'Error' : 'Warning'}: ${esc(p.message)}</div>`).join('');
+  fs.innerHTML = `Wrote ${info.written || 0} cell(s).` + (info.cleared ? ` Emptied ${info.cleared} cell(s) inside your table blocks (blank for that unit or line, or past the last one).` : '') + probs +
+    (info.skipped && info.skipped.length ? '<div>Skipped: ' + info.skipped.map(esc).join('; ') + '</div>' : '');
 };
+const icFile = document.getElementById('ic-file');
+if (icFile) [['ic-deck', 'deck', ' IC deck.pptx'], ['ic-memo', 'memo', ' IC memo.docx'], ['ic-md', 'md', ' IC memo.md']].forEach(([id, kind, suffix]) => {
+  document.getElementById(id).onclick = async () => {
+    const file = icFile.files[0], st = document.getElementById('ic-status');
+    if (!file) { st.textContent = 'Pick your finished workbook first.'; return; }
+    const d = new FormData(); d.append('model', file); d.append('kind', kind);
+    st.textContent = 'Working...';
+    const r = await fetch('/api/report', {method: 'POST', body: d});
+    if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/\\.xlsx$/i, '') + suffix; a.click();
+    st.textContent = r.headers.get('X-OYU-Report') || '';
+  };
+});
 const scrubBtn = document.getElementById('scrub');
 if (scrubBtn) scrubBtn.onclick = async () => {
   const file = document.getElementById('scrub-file').files[0], st = document.getElementById('scrub-status');
   if (!file) { st.textContent = 'Pick a file first.'; return; }
-  const d = new FormData(); d.append('file', file); const extra = document.getElementById('scrub-names').value; if (extra) d.append('names', extra);
+  const d = new FormData(); d.append('file', file); const extra = document.getElementById('scrub-names').value; if (extra) d.append('names', extra); if (document.getElementById('scrub-shape').checked) d.append('shape_only', '1');
   st.textContent = 'Working...';
   const r = await fetch('/api/scrub', {method: 'POST', body: d});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
   const notes = JSON.parse(r.headers.get('X-OYU-Scrub') || '{}');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/(\.[a-z]+)$/i, ' (scrubbed)$1'); a.click();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = file.name.replace(/(\\.[a-z]+)$/i, ' (scrubbed)$1'); a.click();
   st.replaceChildren(); (notes.notes || []).forEach(n => st.append(el('div', n))); if (notes.kept && notes.kept.length) st.append(el('div', 'Left as they were (look before you share): ' + notes.kept.join(', ')));
   st.append(el('div', 'Open the scrubbed file and look it over before you send it: no tool catches every name.'));
 };
 document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
-</script>
+{save_deal_js}</script>
 </body></html>"""
 
 
-SCRUB_SECTION = """<div class="card" style="margin-top:24px"><h2>Scrub a file before you share it</h2>
+OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optional</small></h3>
+<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
+<label>A/R aging <small>optional .xlsx, .csv or PDF (scans too) of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
+<label>Tax bill <small>optional text PDF; the tax total and millage go on a Quotes and Bills tab next to the input they belong in, with a Matches? check (rules only, never types into your inputs)</small><input type="file" name="tax_bill" accept=".pdf"></label>
+<label>Insurance quote <small>optional text PDF; the premium goes on the same Quotes and Bills tab</small><input type="file" name="insurance_quote" accept=".pdf"></label>
+<label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
+"""
+
+REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
+<p class="muted">Download the workbook, fill in the yellow cells in Excel and save it. Then pick it here for a Word memo, a Markdown memo
+or a PowerPoint deck. Every number is read from your saved workbook and shown with its cell; blanks stay blank, and the thesis,
+business plan and market sections are left for you to write. Read in memory, never stored.</p>
+<div class="stack">
+<label>Your finished workbook <small>.xlsx made by this tool, saved in Excel</small><input type="file" id="ic-file" accept=".xlsx"></label>
+</div>
+<div class="actions"><button id="ic-deck" type="button">Download deck (.pptx)</button><button class="secondary" id="ic-memo" type="button">Download memo (.docx)</button><button class="secondary" id="ic-md" type="button">Memo as Markdown</button></div><div id="ic-status" class="muted"></div></div>
+"""
+
+
+SCRUB_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Scrub a file before you share it</h2>
 <p class="muted">Takes out tenant names, emails, phone numbers, IDs, notes and the property name. Every number stays exactly as it was,
 and the tool checks that by reading the file before and after. Runs on this computer only.</p>
-<div style="display:grid;gap:10px">
+<div class="stack">
 <label>Rent roll or T-12 <small>.xlsx or .csv</small><input type="file" id="scrub-file" accept=".xlsx,.xlsm,.csv"></label>
 <label>Other text to take out <small>optional: property name, address, owner, separated by commas</small><input type="text" id="scrub-names"></label>
+<label><input type="checkbox" id="scrub-shape"> Shape only <small>also scale every dollar by one hidden factor and replace unit numbers. The layout stays, totals still tie, no real rent or NOI survives. For sending a file outside your firm: only if you're allowed to.</small></label>
 </div>
 <div class="actions"><button id="scrub" type="button">Download scrubbed copy</button></div><div id="scrub-status" class="muted"></div></div>
 """
 
 
-def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True) -> str:
+SAVE_DEAL_JS = r"""const saveDeal = document.getElementById('save-deal');
+if (saveDeal) saveDeal.onclick = async () => {
+  const st = document.getElementById('save-deal-status'); st.textContent = 'Saving...';
+  const r = await fetch('/api/deals/from-files', {method: 'POST', body: form(), headers: {'X-OYU-Deals': '1'}});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
+  const d = await r.json(); st.replaceChildren(el('span', `Saved ${d.name} as a Screening deal (the workbook only, not your files). `)); const a = el('a', 'See your deals'); a.href = '/deals'; st.append(a);
+};
+"""
+SAVE_DEAL_BUTTON = '<button class="secondary" id="save-deal" type="button">Save to my deals</button>'
+DEALS_TOPBAR = '<div class="topbar"><span></span><span><a href="/deals">Your deals</a></span></div>'
+DEALS_OFFER_TOPBAR = '<div class="topbar"><span></span><span><a href="/deals">Save deals on this computer</a></span></div>'
+DEALS_NOTE = " Saved deals are on: only the workbooks you choose to save are kept, in a folder on this computer."
+
+
+# Self-host: scanned pages are read with OCR on this computer (oyu/ocr.py). The hosted page keeps "text PDF".
+SCAN_WAIT = " PDFs take longer: a scanned report is read page by page on this computer and can take a minute or more."
+SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes longer)"
+
+
+def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
+                deals_offer: bool = False) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
-    tool: the point of scrubbing is that the real file never leaves the user's computer."""
-    return (PAGE.replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
-            .replace("{scrub}", SCRUB_SECTION if scrub else ""))
+    tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
+    shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
+    folder only) adds the "Your deals" link and the "Save to my deals" button; the hosted app never sets it."""
+    report = scrub if report is None else report
+    if deals and not topbar:
+        topbar = DEALS_TOPBAR
+    elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
+        topbar = DEALS_OFFER_TOPBAR
+    return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
+            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
+            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals)))
+
+
+OM_TIP = " If you added the OM and it prints an asking price, that price is on the Broker vs Actual tab."
+
+
+def _next_after(report: bool, deals: bool) -> str:
+    """The last "What to do next" step: where a saved workbook goes on this page."""
+    if not report:
+        return ""
+    out = ' Then pick it below under "Make an IC memo and deck" for a Word memo or a PowerPoint deck.'
+    if deals:
+        out += ' To keep it in your pipeline, save the filled-in copy on <a href="/deals">Your deals</a> (Save a deal).'
+    return out
 
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
-    return render_page()
+    from .deals import is_desktop, workspace_from_env
+
+    on = workspace_from_env() is not None
+    return render_page(deals=on, deals_offer=is_desktop() and not on)
 
 
 @app.get("/health")
@@ -278,24 +436,41 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
     return data, f.filename
 
 
-def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
+        om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None,
+        ar: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
 
 
-async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None) -> tuple[Report, Mapping]:
+DOC_FIELDS = (("tax_bill", "tax", "tax bill"), ("insurance_quote", "insurance", "insurance quote"), ("loan_quote", "loan", "loan quote"))
+
+
+async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om=None,
+                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
     mf = await _read(mapping)
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds))
+    o = await _read(om)
+    if o and not o[1].lower().endswith(".pdf"):
+        raise HTTPException(422, "The offering memo has to be a text PDF.")
+    docs = []
+    for (_, kind, label), up in zip(DOC_FIELDS, (tax_bill, insurance_quote, loan_quote)):
+        got = await _read(up)
+        if not got:
+            continue
+        if not got[1].lower().endswith(".pdf"):
+            raise HTTPException(422, f"The {label} has to be a text PDF.")
+        docs.append((got[0], got[1], kind))
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar))
 
 
 @app.post("/process")
@@ -306,9 +481,14 @@ async def process_upload(
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
     thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -316,12 +496,12 @@ async def process_upload(
     return Response(
         content=to_workbook(report),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="underwriting.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{workbook_name(report)}"'},
     )
 
 
 @app.post("/api/scrub")
-async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None)) -> Response:
+async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None), shape_only: str | None = Form(None)) -> Response:
     """One file in, its scrubbed copy out (in memory, never stored). Notes ride in the X-OYU-Scrub header."""
     from .scrub import scrub_file, scrubbed_name
 
@@ -330,7 +510,7 @@ async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(No
         raise HTTPException(422, "Pick a rent roll or T-12 to scrub.")
     data, name = got
     try:
-        res = scrub_file(data, name, [n.strip() for n in (names or "").split(",") if n.strip()])
+        res = scrub_file(data, name, [n.strip() for n in (names or "").split(",") if n.strip()], shape_only=bool(shape_only))
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     media = "text/csv" if name.lower().endswith(".csv") else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -351,15 +531,20 @@ async def fill_upload(
     thresholds: UploadFile | None = File(None),
     template: UploadFile | None = File(None),
     fill_map: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
     """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     return await fill_response(report, template, fill_map)
 
 
 async def fill_response(report: Report, template: UploadFile | None, fill_map: UploadFile | None, headers: dict | None = None) -> Response:
     """Shared by the self-hosted and hosted apps."""
-    from .fill import fill_template, link_values, load_fill_map
+    from .fill import deal_values, fill_template, load_fill_map
 
     tpl = await _read(template)
     if not tpl:
@@ -368,16 +553,79 @@ async def fill_response(report: Report, template: UploadFile | None, fill_map: U
         raise HTTPException(422, "The template has to be .xlsx or .xlsm (save an old .xls as .xlsx first).")
     fm = await _read(fill_map)
     try:
-        res = fill_template(tpl[0], link_values(report), load_fill_map(fm[0], fm[1]) if fm else None)
+        res = fill_template(tpl[0], deal_values(report), load_fill_map(fm[0], fm[1]) if fm else None)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     macro = tpl[1].lower().endswith(".xlsm")
-    info = {"written": len(res.written), "skipped": [f"{s}!{c} ({k}): {why}" for s, c, k, why in res.skipped]}
+    info = {"written": len(res.written), "cleared": len(res.cleared), "skipped": res.skip_lines(),
+            "problems": [{"severity": sev, "message": msg} for sev, msg in res.problems]}
     return Response(
         content=res.data,
         media_type="application/vnd.ms-excel.sheet.macroEnabled.12" if macro else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="filled-model.{"xlsm" if macro else "xlsx"}"', "X-OYU-Fill": json.dumps(info), **(headers or {})},
     )
+
+
+async def suggest_response(template: UploadFile | None) -> dict:
+    """A drafted fill map from the template's labels. Shared by the self-hosted and hosted apps. Read in memory, not kept."""
+    from .fill import table_keys
+    from .fill_suggest import suggest_map, suggestions_csv
+
+    tpl = await _read(template)
+    if not tpl:
+        raise HTTPException(422, "Pick your template (.xlsx or .xlsm).")
+    if not tpl[1].lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(422, "The template has to be .xlsx or .xlsm (save an old .xls as .xlsx first).")
+    try:
+        sugg = suggest_map(tpl[0])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    desc = dict(table_keys())
+    return {"suggestions": [{"sheet": x.sheet, "cell": x.cell, "key": x.key, "rows": x.rows, "why": x.why, "check": x.check,
+                             "what": desc.get(x.key, "")} for x in sugg],
+            "csv": suggestions_csv(sugg)}
+
+
+@app.post("/api/fill/suggest")
+async def fill_suggest(template: UploadFile | None = File(None)):
+    """Draft a map for the user's template. Needs no deal files: only the template's labels are read."""
+    return await suggest_response(template)
+
+
+REPORT_TYPES = {
+    "memo": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "IC memo.docx"),
+    "md": ("text/markdown; charset=utf-8", "IC memo.md"),
+    "deck": ("application/vnd.openxmlformats-officedocument.presentationml.presentation", "IC deck.pptx"),
+}
+
+
+@app.post("/api/report")
+async def report_upload(model: UploadFile | None = File(None), kind: str = Form("deck")) -> Response:
+    """IC memo or deck from a finished workbook (oyu/report.py, oyu/deck.py). In memory only; nothing is stored."""
+    from .report import build_memo, load_model, to_docx, to_markdown
+
+    if kind not in REPORT_TYPES:
+        raise HTTPException(422, "Pick memo, md or deck.")
+    up = await _read(model)
+    if not up:
+        raise HTTPException(422, "Pick your finished workbook (.xlsx).")
+    if not up[1].lower().endswith(".xlsx"):
+        raise HTTPException(422, "Pick the .xlsx workbook this tool made (after you filled it in and saved it).")
+    try:
+        m = load_model(up[0], os.path.basename(up[1]), recalc=False)  # recalculating would write the file to disk
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    if kind == "deck":
+        from .deck import to_pptx
+
+        data = to_pptx(m)
+    else:
+        memo = build_memo(m)
+        data = to_docx(memo) if kind == "memo" else to_markdown(memo).encode("utf-8")
+    media, suffix = REPORT_TYPES[kind]
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{suffix}"',
+        "X-OYU-Report": "Every number is from your saved workbook, with its cell. Blanks are blank; write the thesis and market sections yourself."})
 
 
 @app.post("/api/review")
@@ -388,8 +636,13 @@ async def review(
     mapping: UploadFile | None = File(None),
     overrides: str | None = Form(None),
     thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     return JSONResponse(review_payload(report))
 
 
@@ -414,3 +667,332 @@ async def mapping_file(
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})
+
+
+# ---------------------------------------------------------------- saved deals (opt-in workspace, self-host only)
+#
+# Off unless OYU_WORKSPACE names a folder (oyu-app --workspace sets it). Off = every route below answers 404 and the
+# page looks exactly as before. On = only the finished workbooks you choose to save are kept, in that folder on this
+# computer (oyu/deals.py). Uploaded rent rolls, T-12s and OMs are still read in memory and never stored.
+# Every request that changes something must carry the X-OYU-Deals header: a plain form on another website can post to
+# this computer, but it can't add that header without the browser asking first, and this app never says yes.
+
+DEALS_HEADER = "X-OYU-Deals"
+
+
+def _workspace():
+    from .deals import Workspace, workspace_from_env
+
+    root = workspace_from_env()
+    if root is None:
+        raise HTTPException(404, "Saved deals are off. Start the app with a workspace folder (oyu-app --workspace FOLDER) to turn them on.")
+    return Workspace(root)
+
+
+def _changing(request) -> None:
+    if request.headers.get(DEALS_HEADER) != "1":
+        raise HTTPException(403, "Missing the app's request header.")
+
+
+def _deal_call(fn):
+    from .deals import WorkspaceError
+
+    try:
+        return fn()
+    except WorkspaceError as e:
+        raise HTTPException(422, str(e)) from e
+    except ValueError as e:  # not a workbook this tool made, or no saved results
+        raise HTTPException(422, str(e)) from e
+
+
+def _deals_json(ws) -> dict:
+    from .deals import PIPELINE_FIGS, STAGES
+
+    return {"stages": [{"key": k, "name": n} for k, n in STAGES], "columns": PIPELINE_FIGS,
+            "deals": ws.deals(), "rollup": ws.rollup(), "folder": str(ws.root), "desktop": _desktop()}
+
+
+def _desktop() -> bool:
+    from .deals import is_desktop
+
+    return is_desktop()
+
+
+@app.post("/api/workspace")
+def workspace_on(request: Request, folder: str | None = Form(None)) -> JSONResponse:
+    """Desktop app only: turn saved deals on in this folder (blank = Documents/Own Your Underwriting Deals), and
+    remember it for the next launch."""
+    from .deals import turn_on
+
+    _changing(request)
+    if not _desktop():
+        raise HTTPException(404, "Only the desktop app can turn saved deals on from the page.")
+    path = _deal_call(lambda: turn_on(folder))
+    return JSONResponse({"folder": str(path)})
+
+
+@app.post("/api/workspace/off")
+def workspace_off(request: Request) -> JSONResponse:
+    """Desktop app only: turn saved deals off. The folder and the deals in it stay; turn it back on to see them."""
+    from .deals import turn_off
+
+    _changing(request)
+    if not _desktop():
+        raise HTTPException(404, "Only the desktop app can turn saved deals off from the page.")
+    turn_off()
+    return JSONResponse({"off": True})
+
+
+@app.get("/api/deals/compare")
+def deals_compare(ids: list[str] = Query(default=[])) -> JSONResponse:
+    ws = _workspace()
+    return JSONResponse(_deal_call(lambda: ws.compare(ids)))
+
+
+@app.get("/api/deals/compare.csv")
+def deals_compare_csv(ids: list[str] = Query(default=[])) -> Response:
+    ws = _workspace()
+    return Response(_deal_call(lambda: ws.compare_csv(ids)), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="deal-comparison.csv"'})
+
+
+@app.get("/deals", response_class=HTMLResponse)
+def deals_page() -> str:
+    from .deals import default_folder, is_desktop, workspace_from_env
+
+    if workspace_from_env() is None and is_desktop():
+        return (SETUP_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__)
+                .replace("{folder}", html.escape(str(default_folder()), quote=True)))
+    ws = _workspace()
+    return DEALS_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{folder}", html.escape(str(ws.root)))
+
+
+@app.get("/api/deals")
+def deals_list() -> JSONResponse:
+    ws = _workspace()
+    return JSONResponse(_deal_call(lambda: _deals_json(ws)))
+
+
+@app.get("/api/deals.csv")
+def deals_csv() -> Response:
+    ws = _workspace()
+    return Response(_deal_call(ws.to_csv), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="pipeline.csv"'})
+
+
+@app.post("/api/deals")
+async def deals_save(request: Request, model: UploadFile | None = File(None), name: str | None = Form(None),
+                     stage: str | None = Form(None), deal_id: str | None = Form(None)) -> JSONResponse:
+    """Save a finished workbook (.xlsx with saved results) as a new deal, or as a new version of deal_id."""
+    _changing(request)
+    ws = _workspace()
+    up = await _read(model)
+    if not up:
+        raise HTTPException(422, "Pick your finished workbook (.xlsx).")
+    if not up[1].lower().endswith(".xlsx"):
+        raise HTTPException(422, "Pick the .xlsx workbook this tool made (after you filled it in and saved it).")
+    d = _deal_call(lambda: ws.save(up[0], os.path.basename(up[1]), name=name or None, stage=stage or None, deal_id=deal_id or None))
+    return JSONResponse(d)
+
+
+@app.post("/api/deals/from-files")
+async def deals_save_from_files(
+    request: Request,
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
+    name: str | None = Form(None),
+) -> JSONResponse:
+    """Save the workbook these files make (same as Download workbook) as a new Screening deal. The files themselves
+    are read in memory and not kept; only the workbook is saved."""
+    _changing(request)
+    ws = _workspace()
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
+    data = to_workbook(report)
+    d = _deal_call(lambda: ws.save(data, "underwriting.xlsx", name=name or None, stage="screening"))
+    return JSONResponse(d)
+
+
+@app.post("/api/deals/{deal_id}")
+async def deals_update(request: Request, deal_id: str, stage: str | None = Form(None), name: str | None = Form(None),
+                       notes: str | None = Form(None)) -> JSONResponse:
+    _changing(request)
+    ws = _workspace()
+    return JSONResponse(_deal_call(lambda: ws.update(deal_id, stage=stage, name=name, notes=notes)))
+
+
+@app.post("/api/deals/{deal_id}/delete")
+def deals_delete(request: Request, deal_id: str) -> JSONResponse:
+    """Real delete: the deal's entry and every saved version of its workbook. No trash."""
+    _changing(request)
+    ws = _workspace()
+    _deal_call(lambda: ws.delete(deal_id))
+    return JSONResponse({"deleted": deal_id})
+
+
+@app.get("/api/deals/{deal_id}/workbook")
+def deals_workbook(deal_id: str, v: int | None = None) -> Response:
+    ws = _workspace()
+    data, fname = _deal_call(lambda: ws.workbook(deal_id, v))
+    safe = re.sub(r'[^A-Za-z0-9 ._()-]', "", fname) or "deal.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+
+DEALS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deals · Own Your Underwriting</title>
+{style}<style>
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 8px}
+.stage{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;text-align:left;font-weight:400;min-height:0}
+.stage:hover{background:var(--teal-tint)} .stage.on{border:2px solid var(--teal);background:var(--teal-tint)}
+.stage span{display:block;font-size:13px;color:var(--ink-2)} .stage b{display:block;font-size:22px}
+td.name{min-width:220px} td.name b{display:block} td.name small{display:block} tr.main td{border-bottom:0} tr.sub td{padding-top:0}
+td [data-ref]{cursor:help;border-bottom:1px dotted var(--field)}
+.mode{display:inline-block;background:var(--teal);color:#fff;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+details.deal{margin:6px 0} details.deal summary{cursor:pointer;color:var(--teal);font-weight:650}
+.vers td,.vers th{font-size:13px;padding:6px 8px}
+button:disabled{opacity:.55;cursor:not-allowed} button:disabled:hover{background:var(--gold)}
+</style></head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><span class="mode">Workspace on</span> <a href="/">Underwrite files</a></span></div>
+<h1>Your deals</h1>
+<p class="lead">Every deal you saved, by stage. Numbers are read from each deal's saved workbook (Deal Summary, by row label) and keep
+their cell: hover a number to see it. A dash means that cell is blank in the workbook. Saved in <code>{folder}</code> on this computer.</p>
+<div class="stages" id="stages"></div>
+<p class="muted" id="rollup"></p>
+<div class="table-scroll"><table id="deals"></table></div>
+<div class="actions"><button type="button" id="compare-btn" disabled>Compare selected</button><a href="/api/deals.csv"><button type="button" class="secondary">Download pipeline (.csv)</button></a></div>
+<div id="compare-out" class="hidden"><h2>Side by side</h2>
+<p class="muted">Each deal's latest saved version. Hover a number to see its cell. A dash means that cell is blank in that workbook.</p>
+<div class="table-scroll"><table id="compare"></table></div>
+<div class="actions"><a id="compare-csv" href="#"><button type="button" class="secondary">Download comparison (.csv)</button></a><button type="button" class="secondary" id="compare-close">Close</button></div></div>
+<form class="card" id="add"><h2 style="margin:0">Save a deal</h2>
+<p class="muted" style="margin:0">Pick a workbook this tool made, after you filled in the yellow cells in Excel and saved it. To update a deal, pick it
+under "New version of": the old version is kept and you can download it any time.</p>
+<label>Finished workbook <small>.xlsx made by this tool, saved in Excel</small><input type="file" name="model" accept=".xlsx" required></label>
+<div class="grid2"><label>Deal name <small>optional; blank = the property name printed in the files</small><input type="text" name="name"></label>
+<label>New version of <small>optional</small><select name="deal_id" id="add-deal"><option value="">-- a new deal --</option></select></label></div>
+<label>Stage <small>a new deal starts at Screening unless you pick another; a new version keeps its stage unless you pick one</small><select name="stage" id="add-stage"><option value="">-- default --</option></select></label>
+<div class="actions" style="margin:0"><button type="submit">Save deal</button></div><div id="add-status" class="muted"></div></form>
+<footer>Saved deals hold only the workbooks you chose to save, in the folder above, never your rent roll, T-12 or OM files.
+Delete is real: the deal and every saved version are removed from the folder.<span id="off-wrap" class="hidden"> <button type="button" class="link" id="turn-off">Turn saved deals off</button> (your deals stay in the folder).</span> Open source under AGPLv3, v{version}.</footer></main>
+<script>
+const H = {'X-OYU-Deals': '1'};
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+let data = null, filter = '';
+const picked = new Set();
+const MAX_COMPARE = 4;
+async function api(url, body) {
+  const r = await fetch(url, body ? {method: 'POST', body, headers: H} : {});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} throw new Error(m); }
+  return r.json();
+}
+const fig = (d, k) => ((d.latest || {}).figs || {})[k] || null;
+function cell(f, cls) {
+  const td = el('td', null, cls || 'num');
+  if (!f) { td.textContent = '\\u2014'; return td; }
+  const s = el('span', f.text); if (f.ref) { s.dataset.ref = f.ref; s.title = f.label + ': ' + f.ref; }
+  td.append(s); return td;
+}
+async function load() { data = await api('/api/deals'); draw(); }
+function draw() {
+  const st = document.getElementById('stages'); st.replaceChildren();
+  const all = el('button', null, 'stage' + (filter ? '' : ' on')); all.type = 'button'; all.append(el('span', 'All deals'), el('b', String(data.rollup.total))); all.onclick = () => { filter = ''; draw(); }; st.append(all);
+  data.stages.forEach(s => { const b = el('button', null, 'stage' + (filter === s.key ? ' on' : '')); b.type = 'button';
+    b.append(el('span', s.name), el('b', String(data.rollup.by_stage[s.key] || 0))); b.onclick = () => { filter = s.key; draw(); }; st.append(b); });
+  const ru = data.rollup, money = v => '$' + Math.round(v).toLocaleString('en-US');
+  document.getElementById('rollup').textContent = ru.active ? `Active (Screening to Under contract): ${ru.active} deal(s), ${Math.round(ru.units).toLocaleString('en-US')} units` +
+    (ru.units_blank ? ` (+${ru.units_blank} with no unit count)` : '') + (ru.price_blank >= ru.active ? ', no price typed yet' : `, ${money(ru.price)} in price` + (ru.price_blank ? ` (${ru.price_blank} with no price yet)` : '')) +
+    '. Sums of each deal\\'s saved Units and Price lines.' : '';
+  const t = document.getElementById('deals'); t.replaceChildren();
+  const first = data.deals.find(d => d.latest) || null;
+  const labels = data.columns.map(k => { const f = first && fig(first, k); return f ? f.label : k; });
+  const h = el('tr'); ['Compare', 'Deal', 'Stage', ...labels, ''].forEach(x => h.append(el('th', x))); t.append(h);
+  [...picked].forEach(id => { if (!data.deals.some(d => d.id === id)) picked.delete(id); });
+  const rows = data.deals.filter(d => !filter || d.stage === filter);
+  if (!rows.length) { const tr = el('tr'); const td = el('td', data.deals.length ? 'No deals at this stage.' : 'No saved deals yet. Save one below, or press "Save to my deals" after a review.'); td.colSpan = labels.length + 4; tr.append(td); t.append(tr); }
+  rows.forEach(d => {
+    const tr = el('tr', null, 'main'), n = el('td', null, 'name'); n.append(el('b', d.name), el('small', `v${d.latest ? d.latest.n : 0}, saved ${(d.updated_at || '').slice(0, 10)}`, 'muted'));
+    const det = document.createElement('details'); det.className = 'deal'; det.append(el('summary', 'Versions and notes'));
+    const vt = el('table', null, 'vers'); const vh = el('tr'); ['Version', 'Saved', 'From file', ''].forEach(x => vh.append(el('th', x))); vt.append(vh);
+    d.versions.slice().reverse().forEach(v => { const r = el('tr'); const a = el('a', 'Download'); a.href = `/api/deals/${d.id}/workbook?v=${v.n}`;
+      const c = el('td'); c.append(a); r.append(el('td', 'v' + v.n), el('td', v.saved_at.slice(0, 16).replace('T', ' ') + ' UTC'), el('td', v.source_name), c); vt.append(r); });
+    const notes = document.createElement('textarea'); notes.value = d.notes || ''; notes.rows = 3; notes.style.width = '100%'; notes.placeholder = 'Notes (yours; kept with the deal)';
+    const save = el('button', 'Save notes', 'secondary'); save.type = 'button'; save.onclick = async () => { const f = new FormData(); f.append('notes', notes.value); await api(`/api/deals/${d.id}`, f); load(); };
+    const del = el('button', 'Delete deal', 'secondary'); del.type = 'button'; del.onclick = async () => {
+      if (!confirm(`Delete ${d.name} and all ${d.versions.length} saved version(s)? This can't be undone.`)) return; await api(`/api/deals/${d.id}/delete`, new FormData()); load(); };
+    const acts = el('div', null, 'actions'); acts.append(save, del); det.append(vt, notes, acts);
+    const sub = el('tr', null, 'sub'), sd = el('td'); sd.colSpan = labels.length + 4; sd.append(det); sub.append(sd);
+    const sel = document.createElement('select'); data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; sel.append(o); }); sel.value = d.stage;
+    sel.onchange = async () => { const f = new FormData(); f.append('stage', sel.value); await api(`/api/deals/${d.id}`, f); load(); };
+    const sc = el('td'); sc.append(sel);
+    const dl = el('td'); const a = el('a', 'Workbook'); a.href = `/api/deals/${d.id}/workbook`; dl.append(a);
+    const pc = el('td'), box = document.createElement('input'); box.type = 'checkbox'; box.checked = picked.has(d.id);
+    box.setAttribute('aria-label', 'Compare ' + d.name);
+    box.onchange = () => { if (box.checked) { if (picked.size >= MAX_COMPARE) { box.checked = false; alert(`Compare up to ${MAX_COMPARE} deals at a time.`); return; } picked.add(d.id); } else picked.delete(d.id); pickState(); };
+    pc.append(box);
+    tr.append(pc, n, sc, ...data.columns.map(k => cell(fig(d, k), k === 'flags' ? '' : 'num')), dl); t.append(tr, sub);
+  });
+  const ad = document.getElementById('add-deal'), keep = ad.value; ad.replaceChildren(el('option', '-- a new deal --')); ad.firstChild.value = '';
+  data.deals.forEach(d => { const o = el('option', d.name); o.value = d.id; ad.append(o); }); ad.value = keep;
+  pickState();
+  document.getElementById('off-wrap').classList.toggle('hidden', !data.desktop);
+  const as = document.getElementById('add-stage'); if (as.options.length === 1) data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; as.append(o); });
+}
+document.getElementById('add').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('add-status'); st.textContent = 'Saving...';
+  try { const d = await api('/api/deals', new FormData(e.target)); st.textContent = `Saved ${d.name}, version ${d.latest.n}.`; e.target.reset(); load(); }
+  catch (err) { st.textContent = err.message; }
+});
+function pickState() {
+  const b = document.getElementById('compare-btn'); b.disabled = picked.size < 2;
+  b.textContent = picked.size >= 2 ? `Compare ${picked.size} deals` : 'Compare selected (pick 2 to 4)';
+}
+const q = () => [...picked].map(id => 'ids=' + encodeURIComponent(id)).join('&');
+document.getElementById('compare-btn').onclick = async () => {
+  const c = await api('/api/deals/compare?' + q()), t = document.getElementById('compare'); t.replaceChildren();
+  const h = el('tr'); h.append(el('th', 'Line')); c.deals.forEach(d => h.append(el('th', `${d.name} (v${d.version}, ${d.stage_name})`))); t.append(h);
+  c.rows.forEach(r => { const tr = el('tr'); tr.append(el('td', r.label)); r.cells.forEach(f => tr.append(cell(f, r.key === 'flags' ? '' : 'num'))); t.append(tr); });
+  document.getElementById('compare-csv').href = '/api/deals/compare.csv?' + q();
+  const o = document.getElementById('compare-out'); o.classList.remove('hidden'); o.scrollIntoView({behavior: 'smooth'});
+};
+document.getElementById('compare-close').onclick = () => document.getElementById('compare-out').classList.add('hidden');
+document.getElementById('turn-off').onclick = async () => {
+  if (!confirm('Turn saved deals off? Nothing is deleted: your deals stay in the folder, and turning it back on shows them again.')) return;
+  await api('/api/workspace/off', new FormData()); location.href = '/';
+};
+load().catch(err => { document.getElementById('rollup').textContent = err.message; });
+</script></body></html>"""
+
+
+SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saved deals · Own Your Underwriting</title>
+{style}</head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><a href="/">Underwrite files</a></span></div>
+<h1>Save deals on this computer</h1>
+<p class="lead">Right now nothing is saved: your files are read in memory and forgotten when you close the app. Turn on saved deals to
+keep the workbooks you choose, track each deal by stage, keep versions and compare deals side by side.</p>
+<form class="card" id="on">
+<ul style="margin:0;padding-left:20px">
+<li>Only the finished workbooks you choose to save are kept, never your rent roll, T-12 or OM files.</li>
+<li>They stay in the folder below, on this computer. Nothing is sent anywhere.</li>
+<li>Turn it off any time from the deals page. Your deals stay in the folder until you delete them.</li>
+</ul>
+<label>Folder <small>a full path; it's made if it isn't there</small><input type="text" name="folder" value="{folder}" autocomplete="off" spellcheck="false"></label>
+<div class="actions" style="margin:0"><button type="submit">Turn on saved deals</button><a href="/"><button type="button" class="secondary">Not now</button></a></div>
+<div id="on-status" class="muted"></div></form>
+<footer>Open source under AGPLv3, v{version}.</footer></main>
+<script>
+document.getElementById('on').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('on-status'); st.textContent = 'Turning on...';
+  const r = await fetch('/api/workspace', {method: 'POST', body: new FormData(e.target), headers: {'X-OYU-Deals': '1'}});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (x) {} st.textContent = m; return; }
+  location.href = '/deals';
+});
+</script></body></html>"""

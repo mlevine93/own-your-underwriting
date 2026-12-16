@@ -71,6 +71,13 @@ THRESHOLDS: tuple[Threshold, ...] = (
               "default", "Our starting point, so small lines don't flag on noise."),
     Threshold("t12_t3_swing_floor_income_share", 0.01, "share", "...and by more than this share of total income (or the dollar floor above, whichever is larger).",
               "default", "Our starting point, so a large property's small lines don't flag on noise."),
+    Threshold("t12_odd_month_share", 0.2, "share", "Warn when a line is the same amount every month but one or two, and an odd month differs from that amount by more than this share (and the dollar floor above).",
+              "default", "Our starting point; no published norm. A flat bill (taxes, a contract) with one different month is usually a true-up, credit or one-off to normalize.",
+              can_turn_off=True),
+    # ---- offering memo (oyu/om.py) ----
+    Threshold("om_tax_reassess_share", 0.1, "share", "Warn when an OM that prices a sale projects Year 1 taxes less than this share above the T-12's taxes.",
+              "default", "Our starting point; no published norm. Many places reassess on sale, so a projection near last year's bill may be low; check the rules where the property is.",
+              can_turn_off=True),
     # ---- rent roll (oyu/rentroll.py) ----
     Threshold("rr_rent_high_multiple", 2.0, "times", "Warn when an occupied unit's in-place rent is more than this multiple of its market rent.",
               "default", "Our starting point for catching typos (an extra digit, a monthly/annual mix-up). No published norm."),

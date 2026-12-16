@@ -3,10 +3,12 @@
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = (v) => (v === null || v === undefined ? "" : Math.round(v).toLocaleString("en-US"));
+const GROUPS = { income: "Income", expense: "Operating expenses", one_time: "One-time (left out of NOI)", below_line: "Below NOI" };
 const STATUSES = [["occupied", "Occupied"], ["vacant", "Vacant"], ["non_revenue", "Non-revenue (model, down, staff)"]];
 
 const files = { rentRoll: null, t12: null }; // { name, bytes: ArrayBuffer }
 let overrides = {}, unitOverrides = {}, lastData = null, workbook = null, worker = null, busy = false, pending = null;
+let filesVersion = 0; // goes up whenever a file changes, so a run that finishes after a new pick is thrown away
 
 function getWorker() {
   if (!worker) {
@@ -33,21 +35,35 @@ async function runParser() {
   busy = true; $("run").disabled = true; $("recheck").disabled = true;
   const ov = Object.keys(unitOverrides).length ? { ...overrides, __units__: unitOverrides } : overrides;
   const pick = (f) => (f ? { name: f.name, bytes: f.bytes.slice(0) } : null); // a copy, so the originals stay here for Recheck
-  const t0 = performance.now();
+  const t0 = performance.now(), version = filesVersion;
   const res = await ask({ type: "run", rentRoll: pick(files.rentRoll), t12: pick(files.t12), asOf: $("as-of").value || null, overrides: JSON.stringify(ov) });
   busy = false; $("run").disabled = false; $("recheck").disabled = false;
-  if (res.type === "error") { status("Couldn't read that: " + res.message, "err"); return; }
+  if (version !== filesVersion) { clearResults(); status("The files changed while that ran. Press Run again."); return; }
+  if (res.type === "error") { clearResults(); status("Couldn't read that: " + res.message, "err"); return; }
   const d = JSON.parse(res.json);
-  if (d.error) { status("Couldn't read that: " + d.error, "err"); return; }
+  if (d.error) { clearResults(); status("Couldn't read that: " + d.error, "err"); return; }
   workbook = res.xlsx;
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   status(`Done in ${secs} s, on this computer.`, "ok");
   render(d);
 }
 
+// Results always belong to the files on screen: a failed run or a new file clears the old ones, so the Download
+// button can never hand over a different property's workbook.
+function clearResults() {
+  workbook = null; lastData = null;
+  $("out").classList.add("hidden");
+  $("error-banner").classList.add("hidden");
+}
+
 function render(d) {
   lastData = d;
   $("out").classList.remove("hidden");
+  const errs = d.flags.filter((x) => x.severity === "error").length;
+  $("error-banner").textContent = errs
+    ? `${errs} error${errs > 1 ? "s" : ""}: something in these files doesn't tie out (see the list below). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.`
+    : "";
+  $("error-banner").classList.toggle("hidden", !errs);
   const names = [files.rentRoll?.name, files.t12?.name].filter(Boolean).join(" and ");
   $("out-sub").textContent = (d.property ? d.property + ". " : "") + "From " + names + ".";
   const k = $("kpis"); k.replaceChildren();
@@ -97,7 +113,7 @@ function drawLines() {
     const none = el("option", "-- not mapped --"); none.value = ""; sel.append(none);
     let group = null, og = null;
     d.categories.forEach((c) => {
-      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = group; sel.append(og); }
+      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = GROUPS[group] || group; sel.append(og); }
       const o = el("option", c.name); o.value = c.key; og.append(o);
     });
     sel.value = overrides[l.label] ?? l.category ?? "";
@@ -131,7 +147,7 @@ function drawUnits() {
 }
 
 function saveWorkbook() {
-  if (!workbook) return;
+  if (!workbook || !lastData) return;
   const blob = new Blob([workbook], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const base = (lastData?.property || "underwriting").replace(/\s*\(.*?\)\s*/g, " ").trim().replace(/[^\w\- ]+/g, "").replace(/\s+/g, "-").toLowerCase();
   const a = el("a"); a.href = URL.createObjectURL(blob); a.download = `${base || "underwriting"}-underwriting.xlsx`;
@@ -141,6 +157,8 @@ function saveWorkbook() {
 
 function setFile(role, name, bytes) {
   files[role] = { name, bytes };
+  filesVersion++;
+  clearResults();
   document.querySelector(`.drop[data-role="${role}"] .drop-file`).textContent = name;
   document.querySelector(`.drop[data-role="${role}"]`).classList.add("has-file");
   overrides = {}; unitOverrides = {};
@@ -178,6 +196,24 @@ $("recheck").addEventListener("click", runParser);
 $("download").addEventListener("click", saveWorkbook);
 $("show-all").addEventListener("change", drawLines);
 $("show-all-units").addEventListener("change", drawUnits);
+
+// Early-access prompt: sends the email the visitor typed (and the bot honeypot) to the waitlist. Nothing else:
+// no file name, no numbers, nothing about the run.
+$("early-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.currentTarget, st = $("early-status"), email = $("early-email").value.trim();
+  st.className = "early-status";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { st.textContent = "That email doesn't look right."; st.classList.add("err"); return; }
+  const btn = form.querySelector("button"); btn.disabled = true; st.textContent = "Sending...";
+  try {
+    const res = await fetch("/api/waitlist", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: "try", email, website: form.elements.website.value }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || "Something went wrong. Please try again.");
+    form.reset(); st.textContent = "You're on the list. Thanks."; st.classList.add("ok");
+  } catch (err) { st.textContent = err.message; st.classList.add("err"); }
+  finally { btn.disabled = false; }
+});
 
 // How big the one-time download is, from the build's own manifest (not a number typed into this page).
 fetch("/try/vendor/manifest.json").then((r) => r.json()).then((m) => {

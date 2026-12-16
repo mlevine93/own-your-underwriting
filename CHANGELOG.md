@@ -4,6 +4,9 @@
 
 The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and never tagged; what they added is folded in here.
 
+### Use it from Claude or ChatGPT
+- `oyu-mcp` (optional extra `.[mcp]`): an MCP server so Claude Code, Cowork, Claude Desktop or ChatGPT can run the tool. Tools: underwrite a deal from file paths (rent roll, T-12, plus optional OM, A/R aging, tax bill, insurance and loan quotes), review flags, remap T-12 lines and unit statuses, save the mapping, and write the IC memo and deck. Every number comes back as our code computed it, with the cells it came from; error flags come first. A workbook is never overwritten. ChatGPT mode (`--http`) takes attached files in memory and reads only folders you allow. A Claude plugin with an `underwrite-deal` skill is in `plugin/own-your-underwriting/`. See docs/CONNECTOR.md.
+
 ### Read messy exports
 - Rent rolls and T-12s from Excel or CSV, in common property-management export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, future-resident sections, compound statuses like Notice-Unrented, 13 or 24 month columns, losses printed as positives under "Less:", and T-12s with no section headers.
 - Anything it can't read with confidence goes on the Flags tab instead of being guessed.
@@ -36,6 +39,35 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Downside case on the Pro Forma tab: type extra income loss (vacancy, bad debt, concessions) as a % of income, changes to income and expense growth, and a change to the exit cap. The five years rerun and show the downside levered IRR, equity multiple and lowest DSCR next to the base case. Reserves, capital spending, renovations and debt service stay as in the base case. Blank shocks = same as the base case.
 - Deal Summary tab, second in the workbook: one page with the file numbers (units, occupancy, in-place rent, NOI, flags), pricing and going-in cap, value at your target cap rate, debt (LTV, debt yield, DSCR, max loan and binding limit), base and downside returns. Every line links to the tab that works it out; only the value at your target cap is computed here. Blank inputs leave lines blank.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
+
+### Offering memos: Broker vs Actual (Dec 15, 2026)
+- `oyu ... --om om.pdf` and an "Offering memo" field on the web page read a text-PDF OM or broker package with plain rules: units, year built, rentable sq ft, occupancy, asking price, price per unit / sq ft, in-place and pro forma cap rates, and the broker's financial summary by column (T-12 as reported, Year 1 pro forma...). Each number keeps its page and line.
+- A new "Broker vs Actual" tab shows them next to your rent roll and T-12 (live links), with the differences, plus the cap rate on the asking price at your own T-12 NOI. The IC memo and deck get a matching section and slide.
+- Warnings, never changes: the OM's T-12 NOI differs from yours, its occupancy or unit count differs from the rent roll, a broker column doesn't foot, or the OM prints two different values for one fact (left blank).
+- Test OMs: `scripts/make_om_samples.py` (synthetic, our own layout).
+- The IC memo and deck also pick up the new Deal Summary rows: sources and uses, interest-only years, refinance.
+- The memo and deck carry the price x exit cap grids (levered IRR and equity multiple) once both steps are typed, on a "Sensitivity" slide next to the exit cap table. Value-add rows show only when one has a value.
+- The memo and deck show the GP / LP waterfall (LP and GP IRR, LP multiple, promote) once an LP share is typed, and the value-add renovation premium rows when the workbook has them. The exit cap sensitivity moved to its own slide so a long debt table never overlaps it.
+- The memo and deck follow your hold period: the pro forma shows years 1 to the hold (up to 10), and the hold and year-1 breakeven occupancy are printed with their cells.
+
+### Tax bills, insurance quotes and loan quotes (Dec 15, 2026)
+- `--tax-bill`, `--insurance-quote`, `--loan-quote` read a text PDF of each (rules only, line-start labels) onto a new "Quotes and Bills" tab: every value with its page and line, the input it belongs in (Quick Underwrite taxes, millage, insurance, loan amount, rate, amortization, lender limits; Pro Forma interest-only years, spread, loan fee), a live link to that input and a "Matches?" check. Nothing is typed into your model.
+- Floating-rate lines are never read as a fixed rate (an info flag says why); a spread in bps and a term in months are converted with the math shown; two different values for one item are left blank with a warning. The tax bill and insurance premium are compared with the T-12 lines (info).
+- Test files from `scripts/make_intake_samples.py` (`tests/fixtures/intake/`).
+- The self-host web page takes all three too (Tax bill, Insurance quote, Loan quote fields under the offering memo). Read in memory, never stored. The hosted app doesn't show them.
+- `--docs-ai` (with your own Anthropic API key, `.[ai]`) also has Claude read them, including terms only written in sentences ("a fixed rate of 6.150%... interest only for the first 24 months") and scanned ones. Same page + exact-quote check as the OM reader. Only three conversions are allowed and each is checked against the quote: months to years, bps to a decimal, % to a decimal; "24 months" coming back as 24 years fails. A floating-rate quote is never taken as a fixed rate. Rules win; Claude fills blanks only; scanned files give warnings only. Test file `narrative-loan-quote.pdf`; fake client, no network.
+
+### Optional AI reader for offering memos (Dec 15, 2026)
+- `oyu --om memo.pdf --om-ai` also has Claude read the OM with your own Anthropic API key (`pip install "own-your-underwriting[ai]"`). It finds facts the rules can't, like ones inside sentences. The PDF is sent to Anthropic's API under your account; nothing is sent without the flag.
+- Every value must come with its page and the exact words printed there. Code checks both against the PDF's own text; a value that fails (quote not on that page, number not in the quote, column header not on the page) is a warning that names the page, never a number.
+- The rules reader runs first and wins; Claude only fills blanks, and a disagreement is a warning. Scanned OMs give warnings only, since nothing can be checked. Refusals and cut-off answers stop with a plain message.
+- Test file `tests/fixtures/om/narrative.pdf` (facts only in sentences); tests use a fake client, no network.
+
+### IC memo and deck (Dec 15, 2026)
+- `oyu-report model.xlsx` (and a new section on the web page) turns a finished workbook into an investment committee memo (Word and Markdown) and a 9-slide PowerPoint deck: deal at a glance, rent roll and unit mix, in-place operations, 5-year pro forma with an NOI chart, debt and returns (base and downside, exit cap sensitivity), items to review from the Flags tab, a page for the thesis, business plan and market, and a slide listing the cell behind every number.
+- Every number is a value saved in the workbook, found by its row label and printed with its cell. Blank cells print as a dash. No market data is added; the thesis and market sections are left for the deal team.
+- A workbook saved without results (by a program that doesn't calculate) is refused with a plain message, so the memo never shows dashes where there are numbers. The command line recalculates it in LibreOffice when that's installed.
+- New dependencies: python-docx and python-pptx (both MIT).
 
 ### Fill your own template (Dec 11, 2026)
 - `oyu ... --fill my-model.xlsx --fill-map map.csv`, or "Fill your own model" on the web page: our numbers go into a copy of your own underwriting template, in the cells your map names (or cells you've named `oyu_<key>`). Only those cells change; charts, macros, validation and every other part of the file are copied unchanged. Formula cells are skipped unless you say otherwise; blank keys stay blank. See docs/TEMPLATES.md.

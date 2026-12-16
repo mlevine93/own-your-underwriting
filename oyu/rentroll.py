@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+import difflib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from . import scanfix
 from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid, excel_serial_date, parse_date
@@ -54,6 +56,9 @@ FIELDS: dict[str, list[str]] = {
                    "previous rate", "prior effective rent", "last rent", "expiring rent", "prior market rent paid"],
     "move_in": ["move in", "move in date", "movein", "move in dt", "moved in", "mi date", "original move in"],
     "lease_type": ["lease type", "new renewal", "new or renewal", "lease kind", "new lease renewal", "lease status type"],
+    # Renovated vs classic interiors. Exact header matches only, so "Renovation Date" or "Upgrade Fee" is never read as it.
+    "finish": ["renovated", "reno", "renovation", "renovation status", "reno status", "interior", "interior finish", "finish",
+               "finish level", "unit finish", "upgrade", "upgraded", "upgrade status", "scheme", "classic renovated"],
     "charge_code": ["charge code", "charge", "code", "charge type", "transaction code"],
     "charge_amount": ["amount", "charge amount", "charges"],
     # Affordable / subsidy program column. Exact header matches only (see _match_columns), so "Rent Type"
@@ -66,7 +71,7 @@ FIELDS: dict[str, list[str]] = {
     ],
 }
 # Resolve the specific fields before the generic ones ("market rent" before "rent").
-FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "prior_rent", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "move_in", "lease_type", "charge_code", "charge_amount"]
+FIELD_ORDER = ["unit", "building", "subsidy", "balance", "concession", "beds", "baths", "prior_rent", "market_rent", "rent", "floorplan", "sqft", "status", "tenant", "lease_start", "lease_end", "move_in", "lease_type", "finish", "charge_code", "charge_amount"]
 # Charge codes that count as base rent in a multi-line charge rent roll. Anything else is "other charges".
 RENT_CHARGE_CODES = {"rent", "rnt", "base rent", "baserent", "rent charge", "apt rent", "apartment rent", "residential rent", "resrent", "res rent"}
 # Charge codes for concessions in a multi-line charge rent roll: whole words or phrases in the code. They lower
@@ -184,6 +189,8 @@ class Unit:
     lease_kind: str = ""  # "New" or "Renewal" from a lease type column or move-in vs lease start; "" = not shown
     lease_kind_ref: str = ""
     date_issue: str = ""  # plain-English lease date problem found by _lease_date_checks ("" = none)
+    finish: str = ""  # "Renovated" or "Classic" from a finish column or a plain word in the floorplan name; "" = not shown
+    finish_ref: str = ""
 
     @property
     def subsidized(self) -> bool:
@@ -222,7 +229,7 @@ def _match_columns(row: list[Cell]) -> dict[str, int]:
         for f in FIELD_ORDER:
             if f in found:
                 continue
-            if f in ("concession", "beds", "baths", "prior_rent", "move_in", "lease_type") and not exact:
+            if f in ("concession", "beds", "baths", "prior_rent", "move_in", "lease_type", "finish") and not exact:
                 continue
             for name in FIELDS[f]:
                 n = _norm(name)
@@ -287,7 +294,9 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
         if any(isinstance(c.value, str) and RECAP_CELL.search(c.text) for c in row):
             continue  # "Unit Count: 2 | Market Rent: $3,000" is a recap, not a header
         candidates = [(1, row)]
-        if r + 1 < len(grid):
+        # A title line like "As Of = 11/30/2026" sits right above the header in printed reports; it is never half of a header.
+        titled = any(isinstance(c.value, str) and (_AS_OF.search(c.value) or _TITLE_DATE.search(c.value)) for c in row)
+        if r + 1 < len(grid) and not titled:
             combined = _combine_header_rows(row, grid[r + 1], carry_labels=not getattr(grid, "from_pdf", False))
             if combined is not None:
                 candidates.append((2, combined))
@@ -300,6 +309,32 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
     if best and len(best[2]) >= 3:
         return best
     return None
+
+
+# Status words a scan may misspell by a letter or two ('Occupred', 'Vacamt'); see _status_near.
+_STATUS_VOCAB = ("occupied", "vacant", "notice", "unrented", "rented", "leased", "model", "down", "employee", "admin", "office",
+                 "eviction", "current", "available", "ready", "make", "not", "non", "revenue", "pre")
+
+
+def _status_near(raw: str) -> tuple[str, str | None]:
+    """For a status read off a scan: each word swapped for the one status word it's a near-spelling of, if that makes
+    the status readable. Returns (status, the respelled text) or ("unknown", None). The caller flags every one."""
+    words = _norm(raw).split(" ")
+    fixed = []
+    for w in words:
+        if w in _STATUS_VOCAB or len(w) < 4:
+            fixed.append(w)
+            continue
+        close = difflib.get_close_matches(w, _STATUS_VOCAB, n=2, cutoff=0.75)
+        if len(close) == 1 or (len(close) == 2 and difflib.SequenceMatcher(None, w, close[0]).ratio() > difflib.SequenceMatcher(None, w, close[1]).ratio()):
+            fixed.append(close[0])
+        else:
+            fixed.append(w)
+    text = " ".join(fixed)
+    if text == " ".join(words):
+        return "unknown", None
+    status = _status(text)
+    return (status, text) if status != "unknown" else ("unknown", None)
 
 
 def _status(raw: str) -> str:
@@ -364,8 +399,45 @@ def _unreadable(cell: Cell) -> bool:
     return isinstance(cell.value, str) and bool(re.search(r"\d", cell.value))
 
 
+def _is_mtm_code(code: str) -> bool:
+    """A charge code that says month-to-month: 'mtm', 'mtmfee', 'MTM Premium', 'Month to Month Fee'."""
+    n = _norm(code)
+    return bool(re.match(r"^mtm", n.replace(" ", "")) or "month to month" in n or n.startswith("mo to mo"))
+
+
 def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
     unit.charges.append((code_cell.text, amt_cell.number, amt_cell.ref))
+
+
+def _scan_plan_key(plan: str) -> str:
+    """A floorplan name as OCR may print it, folded so misreads group together: 'Ci Classic', 'Cl Classx' and
+    'C1 Classic' are one plan, and so are '81 Reno', '61 Reno' and 'B1 Reno' (B, 8 and 6 look alike on a scan).
+    Words are cut to 3 letters ('Classi¢' = 'Classic'). Only used to group units for a warning."""
+    words = re.findall(r"[^\W_]+", plan.upper())
+    if not words:
+        return ""
+    first = words[0].translate(str.maketrans({"I": "1", "L": "1", "|": "1", "!": "1", "6": "8", "B": "8", "O": "0", "S": "5", "Z": "2"}))
+    if re.fullmatch(r"[A-Z0-9]11+", first):
+        first = first[:2]  # 'Bil' / 'Ail' = B1 / A1
+    return " ".join([first] + [w[:3] for w in words[1:]])
+
+
+def _scan_charge_fix(u: Unit, tc: Cell, got: float, page_text: dict[str, str]) -> tuple[str, str, str, float, str] | None:
+    """A scanned unit whose charges miss its printed Total line: if exactly one cell (a charge or the Total itself) can
+    be one character off from the page and make it tie, use that value (a fixed charge goes into u.charges)."""
+    gap = tc.number - got
+    hits = [(i, round(a + gap, 2)) for i, (_c, a, ref) in enumerate(u.charges)
+            if a is not None and scanfix.looks_like(Cell(a, ref), round(a + gap, 2))]
+    if scanfix.looks_like(tc, round(got, 2)):
+        hits.append((-1, round(got, 2)))
+    if len(hits) != 1:
+        return None
+    i, v = hits[0]
+    if i < 0:
+        return (u.unit, "Total line", tc.text, v, tc.ref)
+    code, _a, ref = u.charges[i]
+    u.charges[i] = (code, v, ref)
+    return (u.unit, code, page_text.get(ref, ""), v, ref)
 
 
 def _row_rent_charge(row: list[Cell], cols: dict[str, int]) -> bool:
@@ -409,8 +481,10 @@ def _printed_totals_above(rows: list[list[Cell]]) -> dict[str, list[tuple[float,
     return found
 
 
-def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit], occ: list[Unit], vac: list[Unit], flags: list[Flag]) -> None:
-    """Compare the parser's own sums with every total the file prints. Counts must match exactly; money within $1."""
+def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit], occ: list[Unit], vac: list[Unit], flags: list[Flag],
+             money_tol: float = 1.0) -> None:
+    """Compare the parser's own sums with every total the file prints. Counts must match exactly; money within $1
+    (to the cent for a scanned PDF, where a $1 gap is a misread digit)."""
     ours = {
         "units": (len(units), "unit count"),
         "occupied": (len(occ), "occupied units"),
@@ -424,7 +498,7 @@ def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit]
             continue  # nothing in the unit rows to compare with
         value, label = ours[f]
         money = f in ("market_rent", "rent")
-        tol = 1.0 if money else 0.0
+        tol = money_tol if money else 0.0
         fmt = (lambda v: f"{v:,.2f}") if money else (lambda v: f"{v:,.0f}")
         first_v, first_ref, _ = entries[0]
         for v, ref, where in entries[1:]:
@@ -465,6 +539,9 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
     return with_header or first or []
 
 
+# Report titles that mean the file is an A/R aging or delinquency report, not a rent roll.
+NOT_A_RENT_ROLL = re.compile(r"\baged\s+receivables?\b|\breceivables?\s+aging\b|\ba\s*/\s*r\s+aging\b|\baging\s+(report|detail|summary)\b|"
+                             r"\bdelinquen(cy|t)\s+(report|detail|summary)\b", re.I)
 _AS_OF = re.compile(r"\bas\s+of\b(?:\s+date)?\s*[:=]?\s*(.*)$", re.I)
 # A title like "Rent Roll - November 30, 2026" or "Rent Roll for 11/30/2026".
 _TITLE_DATE = re.compile(r"rent\s*roll\b.*?(\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\s*$", re.I)
@@ -819,6 +896,32 @@ def _lease_date_checks(units: list[Unit], as_of: date, flags: list[Flag]) -> lis
     return bad
 
 
+RENOVATED_WORDS = ("renovated", "reno", "upgraded", "upgrade", "premium", "yes", "y", "r")
+CLASSIC_WORDS = ("classic", "unrenovated", "not renovated", "original", "standard", "no", "n", "c", "legacy")
+FLOORPLAN_RENO = re.compile(r"\b(renovated|reno|upgraded)\b")
+FLOORPLAN_CLASSIC = re.compile(r"\b(classic|unrenovated|original)\b")
+
+
+def _read_finish(u: Unit, row: list[Cell], cols: dict[str, int], unknown: list[Cell]) -> None:
+    """Renovated or classic: a finish column wins (whole-word values only); otherwise a plain word in the floorplan name
+    ("A1 Renovated", "B2 Classic"). A one-letter code like "A1R" is never read: that would be a guess."""
+    c = _get(row, cols, "finish")
+    if c is not None and not c.is_empty:
+        w = _norm(c.text)
+        if w in CLASSIC_WORDS or FLOORPLAN_CLASSIC.search(w) or w.startswith("not "):  # "not renovated" before "renovated"
+            u.finish, u.finish_ref = "Classic", c.ref
+        elif w in RENOVATED_WORDS or FLOORPLAN_RENO.search(w):
+            u.finish, u.finish_ref = "Renovated", c.ref
+        else:
+            unknown.append(c)
+        return
+    fp = _norm(u.floorplan or "")
+    if FLOORPLAN_CLASSIC.search(fp):  # "unrenovated" contains "renovated": check classic words first
+        u.finish, u.finish_ref = "Classic", u.refs.get("floorplan", u.row_ref)
+    elif FLOORPLAN_RENO.search(fp):
+        u.finish, u.finish_ref = "Renovated", u.refs.get("floorplan", u.row_ref)
+
+
 RENEWAL_GAP_DAYS = 31  # a move-in more than this many days before the lease start means the resident renewed
 
 
@@ -898,6 +1001,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             "floorplan, sq ft, market rent, rent, status, lease dates."
         )
     h_idx, h_rows, cols, header_row = found
+    title = next((c for row in grid[:h_idx] for c in row if isinstance(c.value, str) and NOT_A_RENT_ROLL.search(c.value)), None)
+    if title is not None and "market_rent" not in cols:
+        flags.append(Flag("error", "rent_roll", f"This looks like a receivables / delinquency report ('{title.text}'), not a rent roll: it lists who owes "
+                          "money, not every unit. Its unit count, occupancy and rents would be wrong. Upload the rent roll here; the aging report "
+                          "is for checking balances.", title.ref))
     printed_as_of = find_as_of(grid, h_idx)
     if as_of is not None:
         as_of_source = "the date you entered"
@@ -925,10 +1033,14 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     units: list[Unit] = []
     serial_dates: dict[str, list[Cell]] = {}  # lease date columns holding Excel date numbers
     unreadable_dates: list[Cell] = []
+    scanned = getattr(grid, "scanned", False)  # read off a scan with OCR: statuses may be misspelled
+    ocr_statuses: list[tuple[str, str, str, str]] = []  # (unit, as read, respelled, ref)
+    charge_totals: dict[str, Cell] = {}  # unit -> its printed "Total" charge line (a rent roll with lease charges)
     seen: dict[str, str] = {}
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     conc_signs: set[bool] = set()  # signs seen in the concession column (True = positive)
     kind_unknown: list[Cell] = []  # lease type values that say neither new nor renewal
+    finish_unknown: list[Cell] = []  # finish values that say neither renovated nor classic
     in_future = False
     after_future_row = False  # charge rows under a skipped future/applicant row belong to that row, not the unit above
     skipped_future = 0
@@ -944,7 +1056,30 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                 t = _norm(uc.text)
                 if not (t.startswith(TOTAL_WORDS) or t.endswith(("total", "subtotal"))):
                     seen_in[uc.text].add(bc.text)
-        per_building = any(len(bs) > 1 for bs in seen_in.values())
+        repeats = sum(len(bs) > 1 for bs in seen_in.values())
+        # Real per-building numbering repeats many unit numbers. On a scan, one smudged Bldg cell ("o7" next to "7")
+        # makes a single repeat; that must not rename every unit (it broke the A/R match), so a scan needs two.
+        per_building = repeats >= (2 if scanned else 1)
+    # A scan sorted by unit number: unit numbers misread out of order ('102' between 5101 and 5103) are renumbered
+    # only where exactly one ascending numbering fits the digits on the page (oyu/scanfix.py); each one is listed.
+    renumbered: dict[str, tuple[str, str]] = {}
+    if scanned and not per_building:
+        seq = []
+        for row in grid[h_idx + h_rows :]:
+            texts = [c.text.lower() for c in row if isinstance(c.value, str)]
+            if texts and _norm(texts[0]).startswith("summary"):
+                break
+            uc = _get(row, cols, "unit")
+            if uc is None or uc.is_empty or any(_norm(t).startswith(TOTAL_WORDS) for t in texts):
+                continue
+            if scanfix._UNIT_TEXT.fullmatch(uc.text.strip()) and scanfix.page_digits(uc.text):
+                seq.append((uc.ref, uc.text))
+        renumbered = scanfix.renumber_units(seq)
+        if renumbered:
+            shown = [f"'{was}' read as Unit {new}" for new, was in list(renumbered.values())[:8]]
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(renumbered)} unit number(s) were misread out of the report's order and renumbered "
+                              f"from the units around them: {', '.join(shown)}{' and more' if len(renumbered) > 8 else ''}. Each is the only number that "
+                              "fits the order and is one character from the page. Check them against the scan.", next(iter(renumbered))))
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -957,6 +1092,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             and not _norm(unit_cell.text).startswith(("total", "grand total", "property total", "report total"))
         )
         if any(t.startswith(TOTAL_WORDS) or _norm(t) in PROPERTY_TOTAL_LABELS for t in texts) or subtotal:
+            code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if (multi_charge and units and not in_future and not after_future_row and (unit_cell is None or unit_cell.is_empty)
+                    and code_cell is not None and _norm(code_cell.text) == "total" and amt_cell is not None and not amt_cell.is_empty):
+                charge_totals[units[-1].unit] = amt_cell  # the unit's own "Total" charge line, tied out below
+                continue
             # Only a total row holds property totals; an average or summary row does not.
             if not subtotal and any(_norm(t) in PROPERTY_TOTAL_LABELS for t in texts):
                 for f in ("market_rent", "rent"):
@@ -975,7 +1115,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if multi_charge and units and not in_future and not after_future_row and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
-        uid = unit_cell.text
+        uid = renumbered[unit_cell.ref][0] if unit_cell.ref in renumbered else unit_cell.text
         bldg_cell = _get(row, cols, "building")
         if per_building and bldg_cell is not None and not bldg_cell.is_empty:
             b = bldg_cell.text
@@ -1030,6 +1170,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             flags.append(Flag("info", "rent_roll", f"Unit {uid}: status set to {status.replace('_', '-')} on the review screen (the file says '{raw_status or 'nothing'}').", st_cell.ref if st_cell else unit_cell.ref))
         elif st_cell is not None:
             status = _status(raw_status)
+            if status == "unknown" and scanned:
+                status, near = _status_near(raw_status)
+                if near:
+                    ocr_statuses.append((uid, raw_status, near, st_cell.ref))
             if status == "unknown":
                 flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
         else:
@@ -1063,6 +1207,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         if prior:
             u.prior_rent, u.prior_rent_ref = prior, prior_ref
         _read_lease_kind(u, row, cols, serial_dates, kind_unknown)
+        _read_finish(u, row, cols, finish_unknown)
         if conc:
             u.concession, u.concession_ref = abs(conc), conc_ref
             conc_signs.add(conc > 0)
@@ -1105,8 +1250,44 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     if skipped_future:
         flags.append(Flag("info", "rent_roll", f"{skipped_future} future resident / applicant row(s) not counted as units."))
     if multi_charge:
-        hap_units = []
+        tol = getattr(grid, "tie_tolerance", 1.0)
+        off = []
+        charge_fixes: list[tuple[str, str, str, float, str]] = []  # (unit, code, as read, value, ref)
+        page_text = {c.ref: c.text for row in grid for c in row} if scanned else {}
         for u in units:
+            tc = charge_totals.get(u.unit)
+            if tc is None:
+                continue
+            got = sum(a for _, a, _ in u.charges)
+            if tc.number is None:
+                off.append((u.unit, f"its charges total '{tc.text}' couldn't be read", tc.ref))
+            elif abs(tc.number - got) > tol:
+                fix = _scan_charge_fix(u, tc, got, page_text) if scanned else None
+                if fix:
+                    charge_fixes.append(fix)
+                    continue
+                off.append((u.unit, f"its charges add up to {got:,.2f} but its Total line says {tc.number:,.2f}", tc.ref))
+        if charge_fixes:
+            shown = "; ".join(f"Unit {uid} {code} read as '{was}' is {v:,.2f}" for uid, code, was, v, _ in charge_fixes[:6])
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(charge_fixes)} charge(s) were misread and corrected from the unit's own Total "
+                              f"line: {shown}{' and more' if len(charge_fixes) > 6 else ''}. Each is the only charge one character from the page that "
+                              "makes its unit's Total tie; where two could, nothing was changed and the unit stays an error.", charge_fixes[0][4]))
+        for uid, why, ref in off[:20]:
+            flags.append(Flag("error", "rent_roll", f"Unit {uid}: {why}. A charge (rent included) may be misread or missing; check this unit.", ref))
+        if len(off) > 20:
+            flags.append(Flag("error", "rent_roll", f"{len(off) - 20} more unit(s) whose charges don't add up to their Total line: "
+                              f"{', '.join('Unit ' + u + ':' for u, _, _ in off[20:])[:-1].replace(':', '')}. Check each one.", off[20][2]))
+        hap_units = []
+        respelled: list[tuple[str, str, str]] = []  # (unit, code as read, ref): scan misreads of "rent"
+        for u in units:
+            if scanned and u.charges and not any(_norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES for c, _, _ in u.charges):
+                # OCR reads "rent" as "rem", "ren" or "tent". Only the unit's first charge, only its biggest one, and only
+                # a near-spelling of "rent": then it's rent, and every one is listed. Anything else stays unread.
+                c0, a0, r0 = u.charges[0]
+                if (a0 or 0) > 0 and a0 == max(a or 0 for _, a, _ in u.charges) and len(_norm(c0)) <= 6 and \
+                        difflib.SequenceMatcher(None, _norm(c0), "rent").ratio() >= 0.5:
+                    u.charges[0] = ("rent", a0, r0)
+                    respelled.append((u.unit, c0, r0))
             sub_charges = [(c, ref) for c, _, ref in u.charges if _norm(c) in SUBSIDY_CHARGE_CODES]
             if sub_charges:
                 hap_units.append(u.unit)
@@ -1122,7 +1303,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if "market_rent" in cols and u.market_rent is None:
                 flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: market rent missing.", u.row_ref))
             if u.status == "occupied" and not u.rent:
-                flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
+                flags.append(Flag("error" if scanned else "warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
+        if respelled:
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(respelled)} unit(s) had a first charge code that reads like 'rent' misspelled, "
+                              f"counted as rent: {', '.join(f'Unit {u} ({c!r})' for u, c, _ in respelled[:12])}"
+                              f"{f' and {len(respelled) - 12} more' if len(respelled) > 12 else ''}. Check them against the report.", respelled[0][2]))
         if hap_units:
             flags.append(Flag("info", "rent_roll", f"Housing-program charges (HAP / subsidy codes) counted as rent, added to the resident's rent charge, on {len(hap_units)} unit(s): {', '.join(hap_units)}."))
         conc_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if is_concession_code(c)})
@@ -1132,6 +1317,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         if other_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
     _concession_flags(units, cols, columns, header_row, conc_signs, flags)
+    if finish_unknown:
+        c = finish_unknown[0]
+        vals = sorted({x.text for x in finish_unknown})
+        flags.append(Flag("info", "rent_roll", f"'{columns['finish']}' values that say neither renovated nor classic: {', '.join(vals[:8])}. "
+                          "Those units are left unmarked; type Renovated or Classic in the Finish column of the Rent Roll tab.", c.ref))
     if kind_unknown:
         c = kind_unknown[0]
         vals = sorted({x.text for x in kind_unknown})
@@ -1143,6 +1333,54 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         raise ValueError("Found the header row but no unit rows under it.")
     if prefixed:
         flags.append(Flag("info", "rent_roll", f"Units are numbered per building ({columns['building']} column), so each unit is named building-unit, e.g. '{next(u.unit for u in units if u.unit in prefixed)}'.", header_row[cols['building']].ref))
+
+    # A lease past its end date that is billed a month-to-month fee ("mtmfee", "MTM Premium") is month-to-month by the
+    # file's own charges, not an unbilled holdover. Only a charge code that says MTM counts; nothing is inferred from rent.
+    mtm_fee: list[tuple[Unit, str]] = []
+    for u in units:
+        if u.month_to_month or u.status != "occupied" or u.lease_end is None or u.lease_end >= as_of:
+            continue
+        hit = next((ref for code, amt, ref in u.charges if (amt or 0) > 0 and _is_mtm_code(code)), None)
+        if hit:
+            u.month_to_month = True
+            mtm_fee.append((u, hit))
+    if mtm_fee:
+        codes = sorted({c for u, _ in mtm_fee for c, a, _r in u.charges if (a or 0) > 0 and _is_mtm_code(c)})
+        flags.append(Flag("info", "rent_roll", f"{len(mtm_fee)} lease(s) past their end date are billed a month-to-month fee ({', '.join(codes)}), "
+                          "so they count as month-to-month, not holdover.", mtm_fee[0][1]))
+
+    if scanned and len(units) >= 20:
+        # A scanned rent roll sorted by unit number: a number that breaks the order was probably misread, and that
+        # row's numbers may sit under the wrong unit. Name both units; nothing is renamed.
+        nums = [int(d) if (d := re.sub(r"\D", "", u.unit)) else None for u in units]
+        pairs = [(a, b) for a, b in zip(nums, nums[1:]) if a is not None and b is not None]
+        if pairs and sum(a < b for a, b in pairs) >= 0.9 * len(pairs):
+            for prev, cur, n0, n1 in zip(units, units[1:], nums, nums[1:]):
+                if n0 is not None and n1 is not None and n1 <= n0:
+                    flags.append(Flag("error", "rent_roll", f"Unit {prev.unit} comes before Unit {cur.unit} on this scan, out of the report's order. "
+                                      "One of the unit numbers may be misread, so its row may sit under the wrong unit: check both.", cur.row_ref))
+
+    if scanned:
+        # Market rent is set per floorplan, so on a scan a market rent no other unit of its floorplan shows twice is
+        # probably a misread digit (1,525 read as 3,525). Flagged, never changed: the page is the only source.
+        by_plan: dict[str, list[Unit]] = defaultdict(list)
+        for u in units:
+            if u.floorplan and u.market_rent:
+                by_plan[_scan_plan_key(u.floorplan)].append(u)
+        odd_mkt = []
+        for plan, us in by_plan.items():
+            if len(us) < 4:
+                continue
+            counts = Counter(u.market_rent for u in us)
+            for u in us:
+                others = {v for v, n in counts.items() if n - (v == u.market_rent) >= 2}
+                if others and u.market_rent not in others:
+                    odd_mkt.append((u, u.floorplan, sorted(others)))
+        if odd_mkt:
+            shown = "; ".join(f"Unit {u.unit} {u.market_rent:,.0f} ({plan}: others show {' / '.join(f'{v:,.0f}' for v in vs[:3])})" for u, plan, vs in odd_mkt[:6])
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(odd_mkt)} market rent(s) match no other unit of the same floorplan, so a digit "
+                              f"may be misread: {shown}{'; also Units ' + ', '.join(u.unit for u, _, _ in odd_mkt[6:]) if len(odd_mkt) > 6 else ''}. Check them against the scan; they're counted as read.",
+                              odd_mkt[0][0].refs.get("market_rent") or odd_mkt[0][0].row_ref))
 
     first_ref, last_ref = units[0].row_ref, units[-1].row_ref
     span = f"{len(units)} unit rows, {first_ref} to {last_ref}"
@@ -1178,7 +1416,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         m.append(Metric("Market rent, all units (annual GPR)", total_mkt * 12, "Monthly market rent x 12"))
         m.append(Metric("Average market rent", total_mkt / len(mk), "Monthly market rent / units with a market rent"))
 
-    _tie_out(printed, units, occ, vac, flags)
+    _tie_out(printed, units, occ, vac, flags, getattr(grid, "tie_tolerance", 1.0))
 
     paid = [u for u in occ if u.rent]
     if paid:
@@ -1239,6 +1477,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     for field, cells in serial_dates.items():
         c = cells[0]
         flags.append(Flag("info", "rent_roll", f"{len(cells)} '{FIELD_NAMES[field]}' value(s) are Excel date numbers, read as dates (e.g. {c.text} = {excel_serial_date(c.value).isoformat()}).", c.ref))
+    if ocr_statuses:
+        uid, raw, near, ref = ocr_statuses[0]
+        flags.append(Flag("warning", "rent_roll", f"{len(ocr_statuses)} unit status(es) on the scan aren't spelled like any status, but are one or two letters "
+                          f"off one (first: unit {uid} '{raw}', read as '{near}'). They're counted that way; check them against the scan, and fix any "
+                          "on the review screen.", ref))
     if unreadable_dates:
         c = unreadable_dates[0]
         flags.append(Flag("warning", "rent_roll", f"{len(unreadable_dates)} lease end value(s) couldn't be read as dates (e.g. '{c.text}'); those leases are left out of the expiration schedule.", c.ref))

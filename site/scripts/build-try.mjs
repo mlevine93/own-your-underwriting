@@ -26,7 +26,7 @@ const WHEELS = {
 };
 
 // Our modules that need a server, a browser window or a desktop; the page doesn't use them.
-const SKIP_OYU = new Set(["web.py", "desktop.py"]);
+const SKIP_OYU = new Set(["web.py", "desktop.py", "connector.py"]);
 const PYODIDE_FILES = ["pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"];
 
 // pdfminer imports `cryptography` at the top of pdfdocument.py, but only calls it for AES-encrypted PDFs.

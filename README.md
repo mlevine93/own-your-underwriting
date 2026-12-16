@@ -12,7 +12,7 @@ Free, open-source rent roll and T-12 cleanup for multifamily underwriting: every
 
 *The sample deal, with two T-12 lines renamed so no rule knows them. Both get flagged instead of guessed. Pick a category, press Recheck, the flags clear and NOI still ties at 487,916.*
 
-- **No AI reads your numbers.** Plain, readable rules, so the same file gives the same answer every time.
+- **Same file, same answer.** Plain, readable rules, and anything it isn't sure about is flagged, not guessed.
 - **Your files are never stored.** Processed in memory and thrown away.
 - **Runs on your own computer.** The deal file never has to leave your machine.
 - **Accuracy numbers in the open,** misses included: [docs/ACCURACY.md](docs/ACCURACY.md).
@@ -49,7 +49,7 @@ The honest catch: the same person built the test files and wrote the fixes, so a
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR, no AI); see [PDFs](#pdfs) below. It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page; scanned PDFs are read with OCR on your computer if you install the free Tesseract program. See [PDFs](#pdfs) below. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
@@ -108,9 +108,31 @@ docker run --rm -p 127.0.0.1:8000:8000 oyu
 
 Try it on the sample deal (a made-up 48-unit property) in `samples/`.
 
+## Offering memos
+
+Add `--om offering-memo.pdf` (or pick it on the web page) and the workbook gets a "Broker vs Actual" tab: the OM's units, occupancy, asking price, cap rates and financial summary as printed, each with its page and line, next to your rent roll and T-12, with the differences. Rules only, text PDFs only. Two different prices in one OM, or a broker column that doesn't add up, get a warning instead of a guess. Broker numbers never change yours.
+
+Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Claude also reads the OM, including facts buried in sentences ("this 48-unit community, built in 1998"). Install with `pip install "own-your-underwriting[ai]"` and set `ANTHROPIC_API_KEY` (or run `ant auth login`). The whole PDF is sent to Anthropic's API under your account. Claude has to give the page and the exact words for every value; code checks that those words are printed on that page and that the number is in them. Anything that fails the check is a warning, not a number. The rules reader goes first and wins; Claude only fills what it left blank. On a scanned OM nothing can be checked, so you get warnings with pages to look at, never values.
+
+## Tax bills, insurance and loan quotes
+
+Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick. The self-host web page has the same three fields under the offering memo.
+
+Add `--ar` with an A/R aging / delinquency report (.xlsx, .csv or text PDF) and the workbook gets an "AR Aging" tab: each resident's 0-30 / 31-60 / 61-90 / over-90 balance, current residents apart from past ones (what past residents owe is mostly a future write-off), and each current resident's balance next to the rent roll balance with a "Matches rent roll?" check. Every unit, section and grand total on the report is tied out; a total that doesn't tie is an error. Nothing on that tab feeds the model.
+
+Add `--docs-ai` and Claude also reads them (your own API key, same setup and same page + quote check as `--om-ai`): terms written only in sentences, like a lender's quote letter, and scanned bills, which give warnings with pages to look at, never values. Each PDF is sent to Anthropic's API under your account.
+
+## IC memo and deck
+
+Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.
+
+## Use it from Claude or ChatGPT
+
+`pip install -e ".[mcp]"` adds `oyu-mcp`, a local MCP server: Claude Code, Cowork or Claude Desktop (or ChatGPT in developer mode) can underwrite a deal from your files, show the flags, remap T-12 lines, save your mapping and write the IC memo. The AI picks the files and reads back our numbers, each with its cell; the math is never AI, and error flags come first. The Claude plugin is in `plugin/own-your-underwriting/`. See [docs/CONNECTOR.md](docs/CONNECTOR.md).
+
 ## Share a file safely
 
-`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
+`oyu-scrub rent-roll.xlsx t12.xlsx` writes copies with tenant names, emails, phones, IDs, notes and the property name taken out, and every number left exactly as it was (it re-reads the copy to check). Add `--shape-only` to also scale every dollar by one hidden factor and replace unit numbers, so the layout survives but no real rent or NOI does. Also on the web page. See [docs/SCRUB.md](docs/SCRUB.md).
 
 ## Review and re-map
 
@@ -131,7 +153,9 @@ Text-based PDFs (the kind you get from "Print to PDF" or a PM system's PDF expor
 
 What it flags instead of guessing: two numbers printed so close they run together, a value that lines up with no column, text printed on top of other text, pages with no text. Totals the file prints are tied out as usual, so a column it misreads shows up as a mismatch.
 
-What it refuses: scanned PDFs and photos (no text to read; it won't guess numbers from an image) and password-protected files. Export to Excel or CSV for those.
+Scanned PDFs (a picture of the report, no text in it) are read with OCR on your own computer, once you install the free Tesseract program; nothing is uploaded. On a scan every total is tied to the cent, a rent roll's per-unit charge totals are checked, and anything OCR couldn't read cleanly is flagged instead of used. Without Tesseract a scan is refused, never guessed at. How it works, what it can't check, and how well it reads: [docs/SCANNED.md](docs/SCANNED.md).
+
+What it refuses: password-protected files, and scans when Tesseract isn't installed. Export to Excel or CSV for those.
 
 Tested so far on synthetic PDFs only (`scripts/make_pdf_samples.py`), not yet on real PM-system PDFs.
 
@@ -141,7 +165,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Scanned PDFs (a picture of a report, with no text in it, is refused rather than guessed at), offering memos, AI extraction, debt and returns models, multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 

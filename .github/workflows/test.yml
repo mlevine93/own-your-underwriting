@@ -1,8 +1,12 @@
 name: tests
 
+# Pushes to a PR branch are tested by the pull_request run; testing the push too ran every job twice and spent
+# double the Actions minutes (the repo is private, so minutes count against the account's allowance).
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +23,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
+      - name: Tesseract, to read scanned PDFs (tests/test_ocr.py)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends tesseract-ocr
       - name: LibreOffice, to recalculate the output workbook's formulas (one Python version is enough)
         if: matrix.python-version == '3.12'
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libreoffice-calc

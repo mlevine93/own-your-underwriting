@@ -33,7 +33,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 
 from . import __version__
-from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS
+from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS, OTHER_TYPE_NAMES, other_income_type
 from .thresholds import fmt_value
 
 if TYPE_CHECKING:
@@ -201,6 +201,8 @@ class Ctx:
         self.os_vals: dict[str, tuple[float, float]] = {}  # same keys as os_row -> (T-12, T-3 annualized)
         self.recon_diff: list[str | None] = []  # per check, the Reconciliation difference cell
         self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
+        self.ob_expense_row = 0  # total operating expenses row on the Operating Build tab
+        self.reno_cell = ""  # Unit Mix cell with the weighted renovation premium proven on the rent roll ("" = none)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -212,6 +214,17 @@ def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
     ws.cell(row=3, column=1, value=_dates_line(rep)).font = _font(GREY, italic=True)
     for col in range(1, cols + 1):
         ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+    _error_banner(ws, rep)
+
+
+def _error_banner(ws, rep: Report) -> None:
+    """Row 4, in red, on every summary-style tab when the run has errors: the workbook still opens (flag, never block),
+    but nobody should read a number off it without seeing that something didn't tie."""
+    n = len(rep.errors)
+    if n:
+        ws.cell(row=4, column=1, value=(
+            f"{n} error(s): something in these files doesn't tie out (see the Flags tab). Check them before you rely on any number here.")
+        ).font = _font("B91C1C", True)
 
 
 def _property(rep: Report) -> tuple[str | None, str]:
@@ -265,6 +278,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     cols += ["Lease date check"] if dates else []
     cols += ["Other charges", "Charge detail (code: amount @ cell)"] if charges else []  # after notice / balance
     cols += ["Subsidy / program (as in file)", "Subsidy cell"] if subsidy else []
+    cols += ["Finish (Renovated / Classic)", "Finish read from"]  # always there, so units can be marked by hand
     _header_row(ws, 1, cols)
     letter = {name: get_column_letter(i) for i, name in enumerate(cols, start=1)}
     n = len(rr.units)
@@ -274,7 +288,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
                       ("mtm", "Month-to-month"), ("lease_state", "Notice / pre-lease"), ("balance", "Balance owed"),
                       ("concession", "Concession (monthly)"), ("effective", "Effective rent"), ("other", "Other charges"),
                       ("beds", "Beds"), ("move_in", "Move-in"), ("kind", "New / renewal"), ("prior", "Prior rent"),
-                      ("trade", "Trade-out"), ("date_check", "Lease date check")):
+                      ("trade", "Trade-out"), ("date_check", "Lease date check"), ("finish", "Finish (Renovated / Classic)")):
         if name in letter:
             ctx.rr[key] = f"{q(RR_SHEET)}!${letter[name]}$2:${letter[name]}${last}"
     if subsidy:
@@ -305,10 +319,11 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
         if subsidy:
             vals["Subsidy / program (as in file)"] = u.subsidy or None
             vals["Subsidy cell"] = u.subsidy_ref or None
+        vals["Finish (Renovated / Classic)"], vals["Finish read from"] = u.finish or None, u.finish_ref or None
         for name, v in vals.items():
             fmt = MONEY2 if name in ("Market rent", "In-place rent", "Other charges", "Balance owed", "Concession (monthly)", "Prior rent") else DATE if name == "Move-in" else (
                 "#,##0" if name == "Sq ft" else ("0.0" if name == "Baths" else ("0" if name == "Beds" else None)))
-            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from") else BLUE
+            color = GREY if name in ("Source row", "Subsidy cell", "Status in file", "Charge detail (code: amount @ cell)", "Concession cell", "Beds read from", "Finish read from") else BLUE
             if name in ("Status", "New / renewal", "Lease date check"):
                 color = BLACK  # our reading of the status word / the lease type or move-in date
             book.value(ws, r, cols.index(name) + 1, v, fmt, color)
@@ -325,7 +340,7 @@ def _rent_roll_tab(book: Book, ctx: Ctx) -> None:
     ws.freeze_panes = "B2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
     _widths(ws, [10, 12, 8, 12, 12, 12, 12, 16, 11, 11, 10, 22] + ([16] if states else []) + ([12] if balance else [])
-            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([50] if dates else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []))
+            + ([12, 12, 14] if conc else []) + ([7, 7, 14] if beds else []) + ([11, 12, 12, 11] if trade else []) + ([50] if dates else []) + ([12, 60] if charges else []) + ([30, 16] if subsidy else []) + [16, 16])
     _print_setup(ws)
 
 
@@ -511,6 +526,7 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=col).border = NOI_BORDER
     if rr.bed_mix:
         _bed_mix_table(book, ws, ctx, r + 3)
+    _reno_premium_table(book, ws, ctx, r + 3 + (len(rr.bed_mix) + 5 if rr.bed_mix else 0))
     ws.freeze_panes = "B6"
     _widths(ws, [22, 9, 10, 11, 11, 15, 17] + ([12] if subsidy else []) + [13, 15, 14])
 
@@ -545,6 +561,53 @@ def _bed_mix_table(book: Book, ws, ctx: Ctx, top: int) -> None:
     ws.cell(row=r, column=1, value="Bedrooms come from a beds column or the floorplan names (1x1, 2 BR / 2 BA, Studio). "
             "'Not shown' = the file doesn't say; see Flags.").font = _font(GREY, italic=True, size=9)
     _print_setup(ws, landscape=True)
+
+
+def _reno_premium_table(book: Book, ws, ctx: Ctx, top: int) -> None:
+    """Rent premium renovated units already get over classic ones, occupied units only, like for like by bedroom count
+    (one 'All units' row when the file shows no bedrooms). Reads the Finish column on the rent roll tab, so units marked
+    there by hand count too. The weighted premium is a reference for the Pro Forma renovation block, never used for it."""
+    rr = ctx.report.rent_roll
+    ws.cell(row=top, column=1, value="Renovation premium proven on the rent roll").font = _font(NAVY, True, 12)
+    cols = ["Bedrooms", "Classic (occupied)", "Avg classic rent", "Renovated (occupied)", "Avg renovated rent", "Premium ($/month)", "Premium %"]
+    _header_row(ws, top + 1, cols, {1})
+    U, F, E, G = ctx.rr["unit"], ctx.rr["finish"], ctx.rr["rent"], ctx.rr["status"]
+    occ = f'({G}="Occupied")*({E}<>0)'
+    groups = [(row["Bedrooms"], BED_MASKS[row["Bedrooms"]].format(B=ctx.rr["beds"], U=U)) for row in rr.bed_mix] if rr.bed_mix else [("All units", f'({U}<>"")')]
+    beds_of = lambda u, label: (label == "All units" or (u.beds is None and label == "Not shown") or (u.beds is not None and (  # noqa: E731
+        (label == "Studio" and u.beds == 0) or (label == "4+ bed" and u.beds >= 4) or label == f"{int(u.beds)} bed")))
+    r = top + 2
+    first = r
+    tot_w = tot_ren = 0.0
+    for label, mask in groups:
+        live = [u for u in rr.units if u.status == "occupied" and u.rent and beds_of(u, label)]
+        cl = [u.rent for u in live if u.finish == "Classic"]
+        rn = [u.rent for u in live if u.finish == "Renovated"]
+        avg = lambda xs: sum(xs) / len(xs) if xs else ""  # noqa: E731
+        prem = (avg(rn) - avg(cl)) if cl and rn else ""
+        if prem != "":
+            tot_w += prem * len(rn)
+            tot_ren += len(rn)
+        book.value(ws, r, 1, label, color=BLACK)
+        for col, fin, n, a in ((2, "Classic", len(cl), avg(cl)), (4, "Renovated", len(rn), avg(rn))):
+            m = f'{mask}*{occ}*({F}="{fin}")'
+            book.formula(ws, r, col, f"SUMPRODUCT({m})", n, COUNT)
+            book.formula(ws, r, col + 1, f'IFERROR(SUMPRODUCT({m},{E})/SUMPRODUCT({m}),"")', a, MONEY)
+        book.formula(ws, r, 6, f'IF(OR(C{r}="",E{r}=""),"",E{r}-C{r})', prem, MONEY)
+        book.formula(ws, r, 7, f'IF(F{r}="","",F{r}/C{r})', prem / avg(cl) if prem != "" else "", PCT)
+        r += 1
+    ws.cell(row=r, column=1, value="Weighted premium (by renovated units)").font = _font(bold=True)
+    w = tot_w / tot_ren if tot_ren else ""
+    book.formula(ws, r, 6, f'IFERROR(SUMPRODUCT(F{first}:F{r - 1},D{first}:D{r - 1})/SUMPRODUCT((F{first}:F{r - 1}<>"")*D{first}:D{r - 1}),"")', w, MONEY, bold=True)
+    for col in range(1, 8):
+        ws.cell(row=r, column=col).border = TOTAL_BORDER
+    ctx.reno_cell = f"'Unit Mix'!$F${r}"
+    ctx.reno_cache = w  # type: ignore[attr-defined]
+    ws.cell(row=r + 1, column=1, value=(
+        "Occupied units only, renovated vs classic within the same bedroom count. Finish comes from a renovated / finish column or a "
+        "plain word in the floorplan name ('A1 Renovated', 'B2 Classic'); a code like 'A1R' is never guessed. Mark units yourself in the "
+        "Finish column of the Rent Roll tab and this updates. In-place rents mix old and new leases, so check recent leases before relying on it.")
+    ).font = _font(GREY, italic=True, size=9)
 
 
 def _per_sf_cells(book: Book, ws, r: int, col: int, ctx: Ctx, rows: str, units: list, bold: bool = False) -> None:
@@ -652,7 +715,8 @@ def _mapped_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet(MAP_SHEET)
     n = len(t.month_labels)
     P = t.period
-    cols = ["Line item (as in file)", "Account", "Category", "Section"] + t.month_labels + [f"{P} (sum of months)", "File total", "Source row", "Mapped because", f"{P} minus file total"]
+    cols = ["Line item (as in file)", "Account", "Category", "Section"] + t.month_labels + [f"{P} (sum of months)", "File total", "Source row", "Mapped because", f"{P} minus file total",
+                                                                                   "Other income type"]
     _header_row(ws, 1, cols)
     m_first, m_last = get_column_letter(5), get_column_letter(4 + n)
     TC, FC = 5 + n, 6 + n  # sum of months, file total (17 and 18 on a T-12)
@@ -670,13 +734,15 @@ def _mapped_tab(book: Book, ctx: Ctx) -> None:
         book.value(ws, r, TC + 2, it.row_ref, color=GREY)
         book.value(ws, r, TC + 3, it.reason, color=GREY)
         book.formula(ws, r, TC + 4, f'IF({fl}{r}="","",{tl}{r}-{fl}{r})', "" if it.file_total is None else it.total - it.file_total, MONEY)
+        if it.category == "other_income":
+            book.value(ws, r, TC + 5, OTHER_TYPE_NAMES[other_income_type(it.label)], color=BLACK)
         if it.category is None or it.category.startswith("unmapped"):
             for c in range(1, len(cols) + 1):
                 ws.cell(row=r, column=c).fill = SEV_FILL["warning"]
     last = len(t.items) + 1
     ws.freeze_panes = "E2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{last}"
-    _widths(ws, [34, 10, 30, 9] + [11] * n + [14, 13, 18, 30, 12])
+    _widths(ws, [34, 10, 30, 9] + [11] * n + [14, 13, 18, 30, 12, 34])
     _print_setup(ws)
 
 
@@ -798,6 +864,24 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     line(r, "Net operating income", [inc_m[i] - exp_m[i] for i in range(n)], [f"{col}{ir}-{col}{er}" for col in month_cols], None, bold=True,
          border=NOI_BORDER, pct_of=(f"${T12C}$__INC__", income_t12))
     r += 2
+    one_time = [it for it in t.items if it.category == "one_time"]
+    if one_time:
+        # Lines the user set aside as one-time: shown here, left out of NOI, added back only in the tie-out below.
+        c = ws.cell(row=r, column=1, value="One-time items you set aside (in the file's totals, not in NOI)")
+        c.font, c.fill = _font(NAVY, True), SECTION_FILL
+        for col in range(2, ncols + 1):
+            ws.cell(row=r, column=col).fill = SECTION_FILL
+        r += 1
+        a = f'"{CATEGORY_NAMES["one_time"]}"'
+        sec_rng = f"{q(MAP_SHEET)}!$D$2:$D${last}"
+        for side, label in (("income", "One-time income"), ("expense", "One-time expenses")):
+            its = [it for it in one_time if it.section == side]
+            ctx.os_row[f"one_time_{side}"] = r
+            line(r, label, [sum(it.months[i] or 0.0 for it in its) for i in range(n)],
+                 [f'SUMIFS({q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last},{cat_rng},{a},{sec_rng},"{side}")' for i in range(n)],
+                 (f'COUNTIFS({cat_rng},{a},{sec_rng},"{side}")', len(its)))
+            r += 1
+        r += 1
     c = ws.cell(row=r, column=1, value="Below NOI (not in NOI)")
     c.font, c.fill = _font(NAVY, True), SECTION_FILL
     for col in range(2, ncols + 1):
@@ -841,13 +925,20 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         c.font, c.alignment = _font(bold=True), Alignment(horizontal="right" if col < 9 else "left", indent=0 if col < 9 else 1)
         ws.merge_cells(start_row=r, start_column=col, end_row=r, end_column=col + 1)
     r += 1
-    computed = {"income": sum(inc_m), "expense": sum(exp_m), "noi": sum(inc_m) - sum(exp_m)}
+    ot_inc = sum(it.total for it in t.items if it.category == "one_time" and it.section == "income")
+    ot_exp = sum(it.total for it in t.items if it.category == "one_time" and it.section == "expense")
+    computed = {"income": sum(inc_m) + ot_inc, "expense": sum(exp_m) + ot_exp, "noi": sum(inc_m) - sum(exp_m) + ot_inc - ot_exp}
+    oti, ote = ctx.os_row.get("one_time_income"), ctx.os_row.get("one_time_expense")
+    add_back = {"income": f"+{T12C}{oti}" if oti else "", "expense": f"+{T12C}{ote}" if ote else "",
+                "noi": (f"+{T12C}{oti}-{T12C}{ote}" if oti else "")}
+    if oti:
+        ws.cell(row=r - 1, column=13, value="Mapped total adds back the one-time items set aside above").font = _font(GREY, italic=True)
     for key, label in (("income", "Total income"), ("expense", "Total operating expenses"), ("noi", "Net operating income")):
         ws.cell(row=r, column=1, value=label)
         if key in t.printed_totals:
             ft, ref = t.printed_totals[key]
             book.value(ws, r, 3, ft, MONEY2)
-            book.formula(ws, r, 5, f"{T12C}{ctx.os_row[key]}", computed[key], MONEY2)
+            book.formula(ws, r, 5, f"{T12C}{ctx.os_row[key]}{add_back[key]}", computed[key], MONEY2)
             book.formula(ws, r, 7, f"E{r}-C{r}", computed[key] - ft, MONEY2)
             book.formula(ws, r, 9, f'IF(ABS(G{r})<=1,"Ties","DOES NOT TIE")', "Ties" if abs(ft - computed[key]) <= 1.0 else "DOES NOT TIE")
             book.value(ws, r, 11, ref, color=GREY)
@@ -864,9 +955,81 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         note = (f"This is a {n}-month statement, not a full T-12. {A} = the {n} months x 12/{n}: seasonal lines (utilities, snow, turnover, "
                 "taxes and insurance paid in lumps) can make it wrong. Get the full 12 months before relying on it. ") + note
     ws.cell(row=r + 1, column=1, value=note).font = _font(GREY, italic=True)
+    _other_income_table(book, ws, ctx, r + 3, by_cat.get("other_income", []), units)
     ws.freeze_panes = "C6"
     _widths(ws, [40, 7] + [11] * n + [13] + ([15] if partial else []) + [14] + ([13] if PUC else []) + [11, 11, 11])
     _print_setup(ws)
+
+
+def _other_income_table(book: Book, ws, ctx: Ctx, top: int, items: list, units: int | None) -> None:
+    """Other income by type (RUBS, parking, pet, fees ...), SUMIFs over the "Other income type" column of the mapped tab,
+    plus utility recovery: RUBS as a % of the utilities expense. Types come from each line's label; retype a line on the
+    mapped tab and this follows. Lines with no type show as the difference to the Other income total."""
+    t = ctx.report.t12
+    n = len(t.month_labels)
+    P, A, factor = t.period, t.annual, t.factor
+    last = len(t.items) + 1
+    TC = 5 + n
+    typ = f"{q(MAP_SHEET)}!${get_column_letter(TC + 5)}$2:${get_column_letter(TC + 5)}${last}"
+    rng = lambda col: f"{q(MAP_SHEET)}!${col}$2:${col}${last}"  # noqa: E731
+    T12C, T3C = ctx.os_total_col, ctx.os_t3_col
+    oi_row = ctx.os_row.get("other_income")
+    c = ws.cell(row=top, column=1, value="Other income by type")
+    c.font, c.fill = _font(NAVY, True), SECTION_FILL
+    for col in range(2, 9):
+        ws.cell(row=top, column=col).fill = SECTION_FILL
+    heads = ["Type", "Lines", P, A if n != 12 else "Annual", "T-3 annualized", "Per unit per month", "% of other income"]
+    for i, h in enumerate(heads, start=1):
+        cc = ws.cell(row=top + 1, column=i if i == 1 else i + 1, value=h)
+        cc.font, cc.alignment = _font(bold=True), Alignment(horizontal="left" if i == 1 else "right", wrap_text=True)
+    total = {k: 0.0 for k in OTHER_TYPE_NAMES}
+    last3 = {k: 0.0 for k in OTHER_TYPE_NAMES}
+    count = {k: 0 for k in OTHER_TYPE_NAMES}
+    for it in items:
+        k = other_income_type(it.label)
+        total[k] += it.total
+        last3[k] += sum(it.months[-3:]) * 4
+        count[k] += 1
+    m3 = [get_column_letter(5 + i) for i in range(max(0, n - 3), n)]
+    oi_total = sum(total.values())
+    r = top + 2
+    first = r
+    units_ref = ctx.summary_cell.get("Total units")
+    for k, name in OTHER_TYPE_NAMES.items():
+        ws.cell(row=r, column=1, value=name)
+        a = f"$A{r}"
+        book.formula(ws, r, 3, f"COUNTIF({typ},{a})", count[k], COUNT)
+        book.formula(ws, r, 4, f"SUMIF({typ},{a},{rng(get_column_letter(TC))})", total[k], MONEY)
+        book.formula(ws, r, 5, f"D{r}*{12 / n!r}" if n != 12 else f"D{r}", total[k] * factor, MONEY)
+        book.formula(ws, r, 6, "(" + "+".join(f"SUMIF({typ},{a},{rng(col)})" for col in m3) + ")*4", last3[k], MONEY)
+        if units_ref:
+            book.formula(ws, r, 7, f'IFERROR(E{r}/{units_ref}/12,"")', total[k] * factor / units / 12 if units else "", MONEY2)
+        book.formula(ws, r, 8, f'IFERROR(D{r}/D${first + len(OTHER_TYPE_NAMES) + 1},"")', total[k] / oi_total if oi_total else "", PCT)
+        r += 1
+    ws.cell(row=r, column=1, value="No type set (retype on the T-12 (mapped) tab)").font = _font(GREY, italic=True)
+    if oi_row:
+        book.formula(ws, r, 4, f"{T12C}{oi_row}-SUM(D{first}:D{r - 1})", 0.0, MONEY)
+        book.formula(ws, r, 6, f"{T3C}{oi_row}-SUM(F{first}:F{r - 1})", 0.0, MONEY)
+    r += 1
+    ws.cell(row=r, column=1, value="Total other income").font = _font(bold=True)
+    book.formula(ws, r, 3, f"SUM(C{first}:C{r - 2})", sum(count.values()), COUNT, bold=True)
+    for col, v in ((4, oi_total), (5, oi_total * factor), (6, sum(last3.values()))):
+        L = get_column_letter(col)
+        book.formula(ws, r, col, f"SUM({L}{first}:{L}{r - 1})", v, MONEY, bold=True)
+    for col in range(1, 9):
+        ws.cell(row=r, column=col).border = TOTAL_BORDER
+    r += 1
+    ut = ctx.os_row.get("utilities")
+    ws.cell(row=r, column=1, value="Utility recovery (RUBS / utilities expense)")
+    u_exp = ctx.os_vals.get("utilities", (0.0, 0.0))[0] / factor if ut else 0.0
+    if ut:
+        book.formula(ws, r, 4, f'IFERROR(D{first}/{T12C}{ut},"")', total["utility_reimb"] / u_exp if u_exp else "", PCT)
+        book.formula(ws, r, 6, f'IFERROR(F{first}/{T3C}{ut},"")',
+                     last3["utility_reimb"] / ctx.os_vals["utilities"][1] if ctx.os_vals["utilities"][1] else "", PCT)
+    ws.cell(row=r + 1, column=1, value=(
+        "Types are read from each line's label (first match: RUBS, parking, pet, storage, technology, laundry, fees). "
+        "Fees and one-time items are often haircut in underwriting; RUBS is usually judged against the utilities it recovers.")
+    ).font = _font(GREY, italic=True)
 
 
 def _t12_formulas(ctx: Ctx) -> dict[str, str]:
@@ -981,10 +1144,13 @@ UW_INPUTS = [
     (8, "Interest rate (annual)", '0.00%', "e.g. 6.25%"),
     (9, "Amortization (years)", '0', "Blank or 0 = interest-only"),
     (10, "Management fee (% of total income)", '0.00%', "Blank = keep the T-12 management fee"),
-    (11, "Real estate taxes, year 1 ($)", MONEY, "Blank = keep the T-12 taxes (taxes are often reassessed on a sale)"),
+    (11, "Real estate taxes, year 1 ($)", MONEY, "Blank = reassessed from rows 14-15 if both are typed, else the T-12 taxes"),
     (12, "Insurance, year 1 ($)", MONEY, "Blank = keep the T-12 insurance (use your quote)"),
     (13, "Replacement reserves ($ per unit per year)", MONEY, "Blank = none. Taken below NOI, before debt service"),
+    (14, "Tax reassessment: assessed value (% of price)", '0.00%', "Your county's ratio. Used only when row 11 is blank"),
+    (15, "Tax reassessment: millage (tax $ per $1,000 assessed)", '0.000', "Your county's rate. Price x ratio x millage / 1,000 = column C"),
 ]
+REASSESSED = 'IF(AND(N($B$14)>0,N($B$15)>0,N($B$6)>0),$B$6*$B$14*$B$15/1000,"")'  # Quick Underwrite C15
 
 
 def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
@@ -998,6 +1164,7 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         c = ws.cell(row=r, column=2)
         c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
         ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    book.formula(ws, 15, 3, REASSESSED, "", MONEY)
     o = f"{q(OS_SHEET)}!"
     T, T3 = ctx.os_t12_col, ctx.os_t3_col
     A = ctx.report.t12.annual  # "T-12", or "T-6 annualized" on a short statement
@@ -1015,7 +1182,8 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         ("Total income", lambda col: f"{o}${T if col == 'B' else T3}${row['income']}", lambda i: v_inc[i], f"{A}, or last 3 months x 4 (Operating Statement)"),
         (f"Operating expenses, {A}", lambda col: f"{o}${T}${row['expense']}", lambda i: v_exp, "Operating Statement"),
         (f"Management fee: swap {A} for your %", lambda col: f'IF($B$10="",0,$B$10*{col}17-{cat("management_fee")})', lambda i: 0.0, f"Your % x total income, less the {A} fee"),
-        (f"Real estate taxes: swap {A} for yours", lambda col: f'IF($B$11="",0,$B$11-{cat("taxes")})', lambda i: 0.0, f"Your year-1 taxes, less the {A} taxes"),
+        (f"Real estate taxes: swap {A} for yours", lambda col: f'IF($B$11<>"",$B$11,IF($C$15="",{cat("taxes")},$C$15))-{cat("taxes")}', lambda i: 0.0,
+         f"Your year-1 taxes (row 11, else the reassessment in C15), less the {A} taxes"),
         (f"Insurance: swap {A} for yours", lambda col: f'IF($B$12="",0,$B$12-{cat("insurance")})', lambda i: 0.0, f"Your quote, less the {A} insurance"),
         ("Underwritten operating expenses", lambda col: f"SUM({col}18:{col}21)", lambda i: v_exp, ""),
         ("Underwritten NOI", lambda col: f"{col}17-{col}22", lambda i: v_inc[i] - v_exp, "Total income - underwritten expenses"),
@@ -1042,8 +1210,8 @@ def _quick_underwrite_tab(book: Book, ctx: Ctx) -> None:
         ("Price per sq ft", lambda c: f'IF(OR($B$6="",{sqft or 0}=0),"",$B$6/{sqft or 0})', MONEY2, "Price / rentable sq ft"),
         ("Loan-to-value", lambda c: 'IF(OR($B$6="",$B$6=0,$B$7=""),"",$B$7/$B$6)', PCT, "Loan / price"),
         ("Debt yield", lambda c: f'IF(OR($B$7="",$B$7=0),"",{c}23/$B$7)', '0.00%', "Underwritten NOI / loan"),
-        ("Annual debt service", lambda c: 'IF(OR($B$7="",$B$8=""),"",IF(OR($B$9="",$B$9=0),$B$7*$B$8,-PMT($B$8/12,$B$9*12,$B$7)*12))', MONEY,
-         "Interest-only: loan x rate. Amortizing: 12 monthly payments"),
+        ("Annual debt service", lambda c: f'IF(OR($B$7="",$B$8=""),"",{q(PF_SHEET)}!$C${DB + 15})', MONEY,
+         "Year 1 of the Pro Forma debt schedule: interest-only years, floating rate and amortization all count"),
         ("DSCR (net cash flow / debt service)", lambda c: f'IF(OR(B{r0 + 6}="",B{r0 + 6}=0),"",{c}25/B{r0 + 6})', '0.00"x"', "After reserves, before debt service"),
         ("Cash flow after debt service", lambda c: f'IF(B{r0 + 6}="","",{c}25-B{r0 + 6})', MONEY, "Net cash flow - debt service"),
     ]
@@ -1098,35 +1266,164 @@ def _debt_sizing_block(book: Book, ws, A: str) -> None:
         ws.cell(row=r, column=4, value=how).font = _font(GREY, italic=True)
 
 
+OB_SHEET = "Operating Build"
+OB_GPR_IN, OB_RENT_G, OB_OTHER_G, OB_REF = 7, 8, 14, 15
+OB_PCT_IN = {"loss_to_lease": 9, "vacancy": 10, "concessions": 11, "bad_debt": 12, "non_revenue_units": 13}
+OB_REV = 18  # first revenue row (GPR); the deductions follow in OB_PCT_IN order
+OB_NRI, OB_OTHER, OB_UNMAPPED, OB_INCOME, OB_ECON = 24, 25, 26, 27, 28
+OB_EXP_HEAD = 30
+OB_YEARS = [get_column_letter(3 + i) for i in range(11)]  # years 1-11 (C-M), the same columns as the Pro Forma
+OB_PU, OB_HOW = 3 + len(OB_YEARS), 4 + len(OB_YEARS)  # "Year 1 per unit" and "How" columns
+
+
+def _operating_build_tab(book: Book, ctx: Ctx) -> None:
+    """Revenue and expenses line by line for years 1-6, feeding Pro Forma rows 14 and 15. Revenue starts from gross
+    potential rent; each loss is a % of GPR (blank = the T-12's own share, carried forward). Each expense line grows at
+    its own rate (blank = the Pro Forma expense growth). With every input blank this equals the T-12 grown at the
+    Pro Forma rates, so nothing is assumed."""
+    ws = book.sheet(OB_SHEET, grid=False)
+    _title_block(book, ws, ctx, "Operating build (revenue and expenses line by line, years 1-11)", OB_HOW)
+    o, u, p = f"{q(OS_SHEET)}!", f"{q(UW_SHEET)}!", f"{q(PF_SHEET)}!"
+    T, A = ctx.os_t12_col, ctx.report.t12.annual
+    v = {k: x[0] for k, x in ctx.os_vals.items()}
+    os_ref = lambda k: f"{o}${T}${ctx.os_row[k]}" if k in ctx.os_row else "0"  # noqa: E731
+    units = ctx.summary_cell.get("Total units")
+    n_units = len(ctx.report.rent_roll.units) if ctx.report.rent_roll else 0
+    Y = OB_YEARS
+
+    ws.cell(row=5, column=1, value="Inputs (yellow cells; blank until you type). Growth rates are on the Pro Forma tab.").font = _font(NAVY, True)
+    _header_row(ws, 6, ["Revenue inputs", ""] + [f"Year {i}" for i in range(1, 11)] + ["Year 11 (exit NOI)", "", "Blank means"], {1, OB_HOW})
+    inputs = [
+        (OB_GPR_IN, "Gross potential rent, year 1 ($)", MONEY, Y[:1], f"The {A} gross potential rent"),
+        (OB_RENT_G, "Market rent growth (GPR growth)", '0.00%', Y[1:], "The Pro Forma income growth (B6)"),
+        (OB_PCT_IN["loss_to_lease"], "Loss-to-lease (% of GPR)", '0.00%', Y, f"Last year's %; year 1 = the {A} share. Type losses as positive %"),
+        (OB_PCT_IN["vacancy"], "Vacancy (% of GPR)", '0.00%', Y, f"Last year's %; year 1 = the {A} share"),
+        (OB_PCT_IN["concessions"], "Concessions (% of GPR)", '0.00%', Y, f"Last year's %; year 1 = the {A} share"),
+        (OB_PCT_IN["bad_debt"], "Bad debt (% of GPR)", '0.00%', Y, f"Last year's %; year 1 = the {A} share"),
+        (OB_PCT_IN["non_revenue_units"], "Non-revenue units (% of GPR)", '0.00%', Y, f"Last year's %; year 1 = the {A} share"),
+        (OB_OTHER_G, "Other income growth", '0.00%', Y[1:], "The Pro Forma income growth (B6)"),
+    ]
+    for r, label, fmt, cols, note in inputs:
+        ws.cell(row=r, column=1, value=label)
+        for col in cols:
+            c = ws[f"{col}{r}"]
+            c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=OB_HOW, value=note).font = _font(GREY, italic=True)
+    ws.cell(row=OB_REF, column=1, value="For reference: rent roll market rent x 12").font = _font(GREY, italic=True)
+    mkt = ctx.summary_cell.get("Market rent, all units (monthly)")
+    if mkt:
+        mv = next((m.value for _, m in ctx.report.metrics if m.name == "Market rent, all units (monthly)"), None)
+        book.formula(ws, OB_REF, 3, f"{mkt}*12", mv * 12 if isinstance(mv, (int, float)) else "", MONEY)
+        ws.cell(row=OB_REF, column=OB_HOW, value="Not used unless you type it (or =C15) in C7. The rent roll's market rents are the manager's numbers").font = _font(GREY, italic=True)
+    else:
+        ws.cell(row=OB_REF, column=3, value="No rent roll").font = _font(GREY, italic=True)
+
+    per_unit = lambda r: (f'IFERROR(C{r}/{units},"")' if units else None)  # noqa: E731
+
+    def put(r: int, label: str, f: Callable[[int, str], str], val: float, bold: bool = False, how: str = "", fmt: str = MONEY, border=None) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        for i, col in enumerate(Y):
+            book.formula(ws, r, 3 + i, f(i, col), val, fmt, bold=bold)
+        if fmt == MONEY and (pu := per_unit(r)):
+            book.formula(ws, r, OB_PU, pu, val / n_units if n_units else "", MONEY, bold=bold)
+        ws.cell(row=r, column=OB_HOW, value=how).font = _font(GREY, italic=True)
+        if border is not None:
+            for col in range(1, OB_HOW):
+                ws.cell(row=r, column=col).border = border
+
+    _header_row(ws, OB_REV - 1, ["Revenue", ""] + [f"Year {i}" for i in range(1, 11)] + ["Year 11 (exit NOI)", "Year 1 per unit", "How"], {1, OB_HOW})
+    G = OB_REV
+    put(G, "Gross potential rent", lambda i, c: f'IF(C{OB_GPR_IN}="",{os_ref("gpr")},C{OB_GPR_IN})' if i == 0 else
+        f'{Y[i - 1]}{G}*(1+IF({c}{OB_RENT_G}="",N({p}$B$6),{c}{OB_RENT_G}))', v.get("gpr", 0.0), how="Year 1 from C7 or the T-12; then grows at row 8")
+    for j, (k, ir) in enumerate(OB_PCT_IN.items(), start=1):
+        r = G + j
+        first = f'IF(C{ir}="",IFERROR({os_ref(k)}/{os_ref("gpr")}*C{G},{os_ref(k)}),-C{ir}*C{G})'
+        later = lambda i, c, r=r, ir=ir: f'IF({c}{ir}="",IFERROR({Y[i - 1]}{r}/{Y[i - 1]}{G}*{c}{G},{Y[i - 1]}{r}),-{c}{ir}*{c}{G})'
+        put(r, CATEGORY_NAMES[k], lambda i, c, first=first, later=later: first if i == 0 else later(i, c), v.get(k, 0.0),
+            how=f"-(% on row {ir}) x GPR")
+    put(OB_NRI, "Net rental income", lambda i, c: f"SUM({c}{G}:{c}{G + 5})", sum(v.get(k, 0.0) for k in ["gpr", *OB_PCT_IN]), bold=True,
+        border=TOTAL_BORDER)
+    put(OB_OTHER, CATEGORY_NAMES["other_income"], lambda i, c: os_ref("other_income") if i == 0 else
+        f'{Y[i - 1]}{OB_OTHER}*(1+IF({c}{OB_OTHER_G}="",N({p}$B$6),{c}{OB_OTHER_G}))', v.get("other_income", 0.0), how="Grows at row 14")
+    put(OB_UNMAPPED, "Unmapped income (see Flags)", lambda i, c: os_ref("unmapped_income") if i == 0 else
+        f"{Y[i - 1]}{OB_UNMAPPED}*(1+N({p}$B$6))", v.get("unmapped_income", 0.0), how="Grows at the Pro Forma income growth")
+    put(OB_INCOME, "Total income (before renovation premiums)", lambda i, c: f"{c}{OB_NRI}+{c}{OB_OTHER}+{c}{OB_UNMAPPED}",
+        v.get("income", 0.0), bold=True, border=TOTAL_BORDER, how="Pro Forma row 14 adds the renovation premiums")
+    gpr0 = v.get("gpr", 0.0)
+    put(OB_ECON, "Economic occupancy (net rental income / GPR)", lambda i, c: f'IFERROR({c}{OB_NRI}/{c}{G},"")',
+        (sum(v.get(k, 0.0) for k in ["gpr", *OB_PCT_IN]) / gpr0) if gpr0 else "", fmt=PCT)
+
+    _, exp_keys = _os_rows(ctx.report.t12)
+    _header_row(ws, OB_EXP_HEAD, ["Operating expenses", "Growth per year"] + [f"Year {i}" for i in range(1, 11)] +
+                ["Year 11 (exit NOI)", "Year 1 per unit", "How"], {1, OB_HOW})
+    r0 = OB_EXP_HEAD + 1
+    for j, k in enumerate(exp_keys):
+        r = r0 + j
+        c_in = ws.cell(row=r, column=2)
+        c_in.fill, c_in.number_format, c_in.font = INPUT_FILL, '0.00%', _font(BLUE)
+        grow = lambda i, c, r=r: f'{Y[i - 1]}{r}*(1+IF($B{r}="",N({p}$B$7),$B{r}))'
+        if k == "management_fee":
+            f = lambda i, c, grow=grow: (f'IF({u}$B$10="",{os_ref(k)},{u}$B$10*{p}{c}14)' if i == 0 else  # noqa: E731
+                                         f'IF({u}$B$10="",{grow(i, c)},{u}$B$10*{p}{c}14)')
+            how = "Quick Underwrite fee % x Pro Forma income each year; blank % = the T-12 fee, grown"
+        elif k in ("taxes", "insurance"):
+            adj = 20 if k == "taxes" else 21
+            f = lambda i, c, grow=grow, adj=adj, k=k: f"{os_ref(k)}+{u}$B${adj}" if i == 0 else grow(i, c)  # noqa: E731
+            how = f"Year 1 = Quick Underwrite ({'row 11 or the reassessment' if k == 'taxes' else 'row 12'}); then grows at column B"
+        else:
+            f = lambda i, c, grow=grow, k=k: os_ref(k) if i == 0 else grow(i, c)  # noqa: E731
+            how = f"Year 1 = {A}; then grows at column B"
+        put(r, CATEGORY_NAMES[k], f, v.get(k, 0.0), how=how)
+    tot = r0 + len(exp_keys)
+    ctx.ob_expense_row = tot
+    put(tot, "Total operating expenses", lambda i, c: f"SUM({c}{r0}:{c}{tot - 1})", v.get("expense", 0.0), bold=True, border=TOTAL_BORDER)
+    put(tot + 1, "Expense ratio (% of total income)", lambda i, c: f'IFERROR({c}{tot}/{p}{c}14,"")',
+        (v.get("expense", 0.0) / v["income"]) if v.get("income") else "", fmt=PCT)
+    ws.cell(row=tot + 3, column=1, value=(
+        "Blank inputs change nothing: GPR and other income grow at the Pro Forma income growth, each loss keeps its T-12 share of GPR, "
+        "and each expense grows at the Pro Forma expense growth. The year after your hold is the buyer's first year, used only for the sale price. "
+        "The management fee follows income when a % is set on Quick Underwrite. Reserves and capital spending stay below NOI on the Pro Forma.")
+    ).font = _font(GREY, italic=True)
+    ws.freeze_panes = "C7"
+    _widths(ws, [44, 14] + [14] * 10 + [16, 14, 60])
+    _print_setup(ws)
+
+
 PF_SHEET = "Pro Forma"
+MAX_HOLD = 10
+PF_YEARS = [get_column_letter(3 + i) for i in range(MAX_HOLD + 1)]  # C..M = years 1-11 (year 11 only as a 10-year hold's exit NOI)
+PF_TEN = PF_YEARS[:MAX_HOLD]  # C..L = years 1-10
+HOLD = "$C$12"  # the hold period in use (B12, or 5 when blank)
 PF_INPUTS = [
     (6, "Income growth per year", '0.00%', "Blank = flat (no growth)"),
     (7, "Expense growth per year", '0.00%', "Blank = flat (no growth)"),
-    (8, "Exit cap rate (on year-6 NOI)", '0.00%', "Blank = no sale, so no IRR"),
+    (8, "Exit cap rate (on the year after the sale)", '0.00%', "Blank = no sale, so no IRR"),
     (9, "Selling costs (% of sale price)", '0.00%', "Blank = none"),
     (10, "Closing costs at purchase ($)", MONEY, "Blank = none"),
-    (11, "Capital spending by year ($)", MONEY, "Years 1 to 5 across (B to F). Blank = none. Below NOI"),
+    (11, "Capital spending by year ($)", MONEY, "Years 1 to 10 across (B to K). Blank = none. Below NOI"),
+    (12, "Hold period (years)", "0", "1 to 10. Blank = 5. C12 shows the hold in use"),
 ]
 
 
 def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
-    """Five years from the Quick Underwrite year 1, a sale at the end of year 5, and IRR. Price, loan, rate and amortization
+    """Ten years from the Quick Underwrite year 1, a sale at the end of the hold (1-10 years, blank = 5), and IRR. Price, loan, rate and amortization
     come from the Quick Underwrite inputs; growth, exit cap and costs are typed here. Nothing is assumed: blank growth is
     flat, and with no price or no exit cap the returns stay blank."""
     ws = book.sheet(PF_SHEET, grid=False)
-    _title_block(book, ws, ctx, "5-year pro forma (your inputs, our cleaned T-12)", 8)
+    _title_block(book, ws, ctx, "Pro forma: 10-year cash flow, sale at the end of your hold (your inputs, our cleaned T-12)", 13)
     ws.cell(row=5, column=1, value="Inputs (yellow cells; blank until you type). Price and loan are on the Quick Underwrite tab.").font = _font(NAVY, True)
     for r, label, fmt, note in PF_INPUTS:
         ws.cell(row=r, column=1, value=label)
-        for col in range(2, 7 if r == 11 else 3):
+        for col in range(2, 2 + MAX_HOLD if r == 11 else 3):
             c = ws.cell(row=r, column=col)
             c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
-        ws.cell(row=r, column=7 if r == 11 else 4, value=note).font = _font(GREY, italic=True)
+        ws.cell(row=r, column=2 + MAX_HOLD if r == 11 else 4, value=note).font = _font(GREY, italic=True)
+    book.formula(ws, 12, 3, f"IF(N($B$12)<1,5,MIN({MAX_HOLD},INT($B$12)))", 5, "0", bold=True)
     u = f"{q(UW_SHEET)}!"
     price, loan, rate, amort = f"{u}$B$6", f"{u}$B$7", f"{u}$B$8", f"{u}$B$9"
     inc0, exp0 = ctx.os_vals["income"][0], ctx.os_vals["expense"][0]
-    years = ["C", "D", "E", "F", "G", "H"]  # years 1-6 (year 6 only for the exit NOI)
-    _header_row(ws, 13, ["", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6 (exit NOI)"], {1})
+    years = PF_YEARS
+    _header_row(ws, 13, ["", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)] + [f"Year {MAX_HOLD + 1} (exit NOI)"], {1})
 
     def row(r: int, label: str, cells: dict[str, tuple[str, Any]], fmt: str = MONEY, bold: bool = False, border=None) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
@@ -1137,64 +1434,82 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         if border is not None:
             ws.cell(row=r, column=1).border = border
 
-    grow = lambda first, r, g: {c: (f"{first}" if i == 0 else f"{years[i - 1]}{r}*(1+N($B${g}))", None) for i, c in enumerate(years)}  # noqa: E731
-    # Income: the base grows at the income rate; renovation premiums (row RH+7) are added on top each year, not grown.
-    inc = {c: (f"{u}$B$17+{c}{RH + 7}" if i == 0 else f"({years[i - 1]}14-{years[i - 1]}{RH + 7})*(1+N($B$6))+{c}{RH + 7}", None)
-           for i, c in enumerate(years)}
-    exp = grow(f"{u}$B$22", 15, 7)
-    for c in years:
-        inc[c], exp[c] = (inc[c][0], inc0), (exp[c][0], exp0)  # blank growth: every year equals year 1
+    # Income and expenses come line by line from the Operating Build tab (same columns, years 1-6); renovation premiums
+    # (row RH+7) are added to income on top, not grown. Blank build inputs = the old lump growth at B6 / B7.
+    b = f"{q(OB_SHEET)}!"
+    inc = {c: (f"{b}{c}{OB_INCOME}+{c}{RH + 7}", inc0) for c in years}
+    exp = {c: (f"{b}{c}{ctx.ob_expense_row}", exp0) for c in years}
     row(14, "Total income", inc)
     row(15, "Operating expenses", exp)
     row(16, "Net operating income", {c: (f"{c}14-{c}15", inc0 - exp0) for c in years}, bold=True, border=NOI_BORDER)
-    five = years[:5]
+    five = PF_TEN  # cash flow years 1-10
     row(17, "Replacement reserves", {c: (f"N({u}$B$24)", 0.0) for c in five})
     row(18, "Capital spending (incl. renovations)", {c: (f"N({chr(ord('B') + i)}11)+{c}{RH + 6}", 0.0) for i, c in enumerate(five)})
     row(19, "Cash flow before debt service", {c: (f"{c}16-{c}17-{c}18", inc0 - exp0) for c in five}, bold=True)
-    row(20, "Debt service", {c: (f"N({u}$B$33)", 0.0) for c in five})
+    row(20, "Debt service", {c: (f"{c}{DB + 15}", 0.0) for c in five})
     row(21, "Cash flow after debt service", {c: (f"{c}19-{c}20", inc0 - exp0) for c in five}, bold=True)
 
-    ws.cell(row=23, column=1, value="Sale at the end of year 5").font = _font(NAVY, True)
-    bal = (f"IF(N({loan})=0,0,IF(N({amort})=0,{loan},-FV({rate}/12,60,PMT({rate}/12,{amort}*12,{loan}),{loan})))")
-    row(24, "Sale price (year-6 NOI / exit cap)", {"G": ('IF(N($B$8)=0,"",H16/$B$8)', "")})
-    row(25, "Selling costs", {"G": ('IF(G24="","",-G24*N($B$9))', "")})
-    row(26, "Loan payoff", {"G": (f'IF(G24="","",-{bal})', "")})
-    row(27, "Net sale proceeds", {"G": ('IF(G24="","",G24+G25+G26)', "")}, bold=True)
+    ws.cell(row=23, column=1, value="Sale at the end of the hold (C12)").font = _font(NAVY, True)
+    exit_noi = f"INDEX($D$16:${years[-1]}$16,{HOLD})"  # NOI of the year after the sale (the buyer's first year)
+    row(24, "Sale price (next year's NOI / exit cap)", {"B": (f'IF(N($B$8)=0,"",{exit_noi}/$B$8)', "")})
+    row(25, "Selling costs", {"B": ('IF(B24="","",-B24*N($B$9))', "")})
+    row(26, "Loan payoff", {"B": (f'IF(B24="","",-INDEX($C${DB + 18}:${PF_TEN[-1]}${DB + 18},{HOLD}))', "")})
+    row(27, "Net sale proceeds", {"B": ('IF(B24="","",B24+B25+B26)', "")}, bold=True)
 
     ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
-    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)))', "")}
-    lev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)-N({loan})))', "")}
-    for c in five:
-        last = c == "G"
-        unlev[c] = (f"{c}19" + ('+IF(G24="",0,G24+G25)' if last else ""), inc0 - exp0)
-        lev[c] = (f"{c}21" + ("+N(G27)" if last else ""), inc0 - exp0)
+    # Year 0: unlevered = price, closing costs and cash spent at closing; levered = the equity from sources and uses.
+    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)+N($B${SU + 3})+N($B${SU + 4})))', "")}
+    # A loan with no interest rate would be free money: debt service reads 0 and levered returns balloon. So levered
+    # returns stay blank until the rate is typed, and when the loan covers the whole cost (no equity, so no IRR).
+    no_lev = f'OR(N({price})=0,AND(N({loan})>0,N({rate})<=0),N($B${SU + 17})<=0)'
+    lev = {"B": (f'IF({no_lev},"",-$B${SU + 17})', "")}
+    for i, c in enumerate(five):
+        y = i + 1  # after the sale year every flow is 0
+        unlev[c] = (f'IF({y}>{HOLD},0,{c}19+IF({y}={HOLD},IF($B$24="",0,$B$24+$B$25),0))', inc0 - exp0 if y <= 5 else 0.0)
+        lev[c] = (f"IF({y}>{HOLD},0,{c}21+{c}{DB + 22}+IF({y}={HOLD},N($B$27),0))", inc0 - exp0 if y <= 5 else 0.0)  # + net refinance proceeds
     row(30, "Unlevered cash flows", unlev)
     row(31, "Levered cash flows", lev)
     outs = [
-        (32, "Unlevered IRR", 'IF(OR(B30="",G24=""),"",IRR(B30:G30))', PCT, "Price + closing costs in; cash flow before debt service and the sale, net of selling costs, out"),
-        (33, "Levered IRR", 'IF(OR(B31="",G24=""),"",IRR(B31:G31))', PCT, "Equity in; cash flow after debt service and net sale proceeds out"),
-        (34, "Equity multiple", 'IF(OR(B31="",G24="",N(B31)>=0),"",SUM(C31:G31)/-B31)', '0.00"x"', "Everything back / equity in"),
+        (32, "Unlevered IRR", 'IF(OR(B30="",B24=""),"",IRR(B30:L30))', PCT, "Price + closing costs in; cash flow before debt service and the sale, net of selling costs, out"),
+        (33, "Levered IRR", 'IF(OR(B31="",B24=""),"",IRR(B31:L31))', PCT, "Equity in; cash flow after debt service and net sale proceeds out"),
+        (34, "Equity multiple", 'IF(OR(B31="",B24="",N(B31)>=0),"",SUM(C31:L31)/-B31)', '0.00"x"', "Everything back / equity in"),
         (35, "Cash-on-cash, year 1", 'IF(OR(B31="",N(B31)>=0),"",C21/-B31)', PCT, "Year-1 cash flow after debt service / equity"),
     ]
     for r, label, f, fmt, how in outs:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
         book.formula(ws, r, 2, f, "", fmt, bold=True)
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
+    why = (f'IF(AND(N({loan})>0,N({rate})<=0),"Levered returns are blank: type the interest rate on Quick Underwrite (row 8).",'
+           f'IF(AND(N({price})>0,{price}+N($B$10)-N({loan})<=0),"Levered returns are blank: the loan covers the whole cost, so there is no equity.",""))')
+    book.formula(ws, 29, 2, why, "", "General").font = _font("B91C1C", True)
     _rehab_block(book, ws, ctx, row, years)
     _exit_cap_sensitivity(book, ws)
     _downside_case(book, ws, inc0, exp0)
+    _sources_uses(book, ws, ctx)
+    _debt_schedule(book, ws)
+    _breakeven(book, ws, ctx)
+    _waterfall(book, ws)
+    _price_cap_grid(book, ws)
     ws.cell(row=37, column=1, value=(
-        "Year 1 is the Quick Underwrite T-12 column, with your tax, insurance and management changes. Each later year grows by the rates above. "
-        "Reserves and debt service come from the Quick Underwrite tab and stay flat. Sale price uses year-6 NOI (the buyer's first year). "
+        "Income and expenses are built line by line on the Operating Build tab: year 1 is the T-12 with your Quick Underwrite tax, insurance and "
+        "management changes, and each line grows by the rates above unless you set its own there. "
+        "Reserves come from the Quick Underwrite tab; debt service from the debt schedule below. The sale is at the end of the hold in C12 and "
+        "uses the next year's NOI (the buyer's first year); cash flows after the sale are 0. "
         "No assumption is made for you: blank growth means flat, and returns stay blank until there's a price and an exit cap.")).font = _font(GREY, italic=True)
     ws.freeze_panes = "B14"
-    _widths(ws, [40, 15, 15, 15, 15, 15, 15, 17])
+    _widths(ws, [40] + [15] * 11 + [17, 15])
     _print_setup(ws)
+
+
+def _reno_cached(ctx: Ctx) -> Any:
+    """The weighted renovation premium as written on the Unit Mix tab (its cached value), "" when there is none."""
+    ws_cache = ctx.reno_cache if hasattr(ctx, "reno_cache") else None
+    return ws_cache if ws_cache is not None else ""
 
 
 RH = 39  # value-add renovation block on the Pro Forma tab, below the returns
 RH_INPUTS = [
-    (RH + 1, "Units renovated per year", "0", "Years 1 to 5 across (B to F). Blank = none"),
+    (RH + 1, "Units renovated per year", "0", "Years 1 to 10 across (B to K). Blank = none"),
     (RH + 2, "Cost per unit renovated ($)", MONEY, "Blank = none. Counted as capital spending, below NOI"),
     (RH + 3, "Rent premium per renovated unit ($ per month)", MONEY, "Blank = none. Added to income, not grown"),
     (RH + 4, "Months of premium in the year a unit is done", "0", "Blank = 0 (premium starts the next year). 12 = the whole year"),
@@ -1208,17 +1523,17 @@ def _rehab_block(book: Book, ws, ctx: Ctx, row, years: list[str]) -> None:
     ws.cell(row=RH, column=1, value="Value-add renovations (yellow cells; blank until you type)").font = _font(NAVY, True)
     for r, label, fmt, note in RH_INPUTS:
         ws.cell(row=r, column=1, value=label)
-        for col in range(2, 7 if r == RH + 1 else 3):
+        for col in range(2, 2 + MAX_HOLD if r == RH + 1 else 3):
             c = ws.cell(row=r, column=col)
             c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
-        ws.cell(row=r, column=7 if r == RH + 1 else 4, value=note).font = _font(GREY, italic=True)
+        ws.cell(row=r, column=2 + MAX_HOLD if r == RH + 1 else 4, value=note).font = _font(GREY, italic=True)
     units = ctx.summary_cell.get("Total units")
-    did = lambda i: f"N({chr(ord('B') + i)}{RH + 1})" if i < 5 else "0"  # noqa: E731  units done in year i+1 (none in year 6)
+    did = lambda i: f"N({get_column_letter(2 + i)}{RH + 1})" if i < MAX_HOLD else "0"  # noqa: E731  units done in year i+1 (none in year 11)
     cum, cost, add = {}, {}, {}
     for i, c in enumerate(years):
         prev = f"{years[i - 1]}{RH + 5}" if i else "0"
         cum[c] = (f"{prev}+{did(i)}", 0.0)
-        if i < 5:
+        if i < MAX_HOLD:
             cost[c] = (f"{did(i)}*N($B${RH + 2})", 0.0)
         add[c] = (f"N($B${RH + 3})*({prev}*12+{did(i)}*MIN(12,N($B${RH + 4})))", 0.0)
     for r, label, cells, fmt in ((RH + 5, "Units renovated to date", cum, "#,##0"), (RH + 6, "Renovation cost", cost, MONEY),
@@ -1226,9 +1541,12 @@ def _rehab_block(book: Book, ws, ctx: Ctx, row, years: list[str]) -> None:
         ws.cell(row=r, column=1, value=label)
         for col, (f, v) in cells.items():
             book.formula(ws, r, ord(col) - 64, f, v, fmt)
+    if ctx.reno_cell:
+        book.formula(ws, RH + 3, 3, f'IF({ctx.reno_cell}="","",{ctx.reno_cell})', _reno_cached(ctx), MONEY, color=GREEN)
+        ws.cell(row=RH + 3, column=4, value="Blank = none. Added to income, not grown. C = the premium renovated units already get on the rent roll (Unit Mix), for reference only; type your own in B").font = _font(GREY, italic=True)
     ws.cell(row=RH + 8, column=1, value="Check: renovated units vs the rent roll")
     if units:
-        book.formula(ws, RH + 8, 2, f'IF(G{RH + 5}>{units},"More units renovated than the rent roll has","OK")', "OK", "General")
+        book.formula(ws, RH + 8, 2, f'IF({PF_TEN[-1]}{RH + 5}>{units},"More units renovated than the rent roll has","OK")', "OK", "General")
     else:
         ws.cell(row=RH + 8, column=2, value="No rent roll, so no unit count to check against").font = _font(GREY, italic=True)
     ws.cell(row=RH + 9, column=1, value=(
@@ -1249,20 +1567,21 @@ def _exit_cap_sensitivity(book: Book, ws) -> None:
     c = ws.cell(row=SN + 1, column=2)
     c.fill, c.number_format, c.font = INPUT_FILL, '0.00%', _font(BLUE)
     ws.cell(row=SN + 1, column=4, value="Blank = no table. A step of 0.25% shows your exit cap -0.50% to +0.50%").font = _font(GREY, italic=True)
-    _header_row(ws, SN + 2, ["Exit cap", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Levered IRR", "Equity multiple"], set())
+    _header_row(ws, SN + 2, ["Exit cap", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)] + ["Levered IRR", "Equity multiple"], set())
     for i, k in enumerate(SN_STEPS):
         r = SN + 3 + i
         cap = f"$B$8+{k}*$B${SN + 1}" if k else "$B$8"
         book.formula(ws, r, 1, f'IF(OR(N($B${SN + 1})<=0,N($B$8)=0,$B$31="",{cap}<=0),"",{cap})', "", '0.00%', bold=k == 0)
-        for col in "BCDEF":
-            book.formula(ws, r, ord(col) - 64, f'IF($A{r}="","",{col}$31)', "", MONEY)
-        book.formula(ws, r, 7, f'IF($A{r}="","",G21+H16/$A{r}*(1-N($B$9))+N(G26))', "", MONEY)
-        book.formula(ws, r, 8, f'IF($A{r}="","",IRR(B{r}:G{r}))', "", PCT, bold=k == 0)
-        book.formula(ws, r, 9, f'IF(OR($A{r}="",N(B{r})>=0),"",SUM(C{r}:G{r})/-B{r})', "", '0.00"x"', bold=k == 0)
+        book.formula(ws, r, 2, f'IF($A{r}="","",B$31)', "", MONEY)
+        ex = f"INDEX($D$16:${PF_YEARS[-1]}$16,{HOLD})"
+        for i, col in enumerate(PF_TEN):  # the sale year re-prices the sale at this row's cap; every other flow is row 31's
+            book.formula(ws, r, 3 + i, f'IF($A{r}="","",{col}$31+IF({i + 1}={HOLD},({ex}/$A{r}-{ex}/$B$8)*(1-N($B$9)),0))', "", MONEY)
+        book.formula(ws, r, 3 + MAX_HOLD, f'IF($A{r}="","",IRR(B{r}:{PF_TEN[-1]}{r}))', "", PCT, bold=k == 0)
+        book.formula(ws, r, 4 + MAX_HOLD, f'IF(OR($A{r}="",N(B{r})>=0),"",SUM(C{r}:{PF_TEN[-1]}{r})/-B{r})', "", '0.00"x"', bold=k == 0)
     ws.cell(row=SN + 3 + len(SN_STEPS), column=1, value=(
         "The middle row is your exit cap and matches the levered IRR above. Only the sale price changes from row to row; "
         "cash flow, selling costs and the loan payoff are the same.")).font = _font(GREY, italic=True)
-    ws.column_dimensions["I"].width = 15
+    ws.column_dimensions[get_column_letter(4 + MAX_HOLD)].width = 15
 
 
 DN = 60  # downside case block on the Pro Forma tab, below the exit cap sensitivity
@@ -1285,9 +1604,9 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
         c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
         ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
     H = DN + 5
-    _header_row(ws, H, ["", "Year 0", "Year 1", "Year 2", "Year 3", "Year 4", "Year 5", "Year 6 (exit NOI)"], {1})
-    years = ["C", "D", "E", "F", "G", "H"]
-    five = years[:5]
+    _header_row(ws, H, ["", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)] + [f"Year {MAX_HOLD + 1} (exit NOI)"], {1})
+    years = PF_YEARS
+    five = PF_TEN
     R = {k: H + 1 + i for i, k in enumerate(("gross", "loss", "inc", "exp", "noi", "cf", "dscr", "flow"))}
     cap = f"($B$8+N($B${DN + 4}))"
 
@@ -1296,25 +1615,31 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
         for col, (f, v) in cells.items():
             book.formula(ws, R[key], ord(col) - 64, f, v, fmt, bold=bold)
 
+    # Each year moves by the base case's own year-on-year change (renovation premium aside) plus the shock. With uniform
+    # growth that change is 1 + B6, so this is the same as growing at B6 + shock.
+    ratio = lambda c, p, r, extra: f"IFERROR(({c}{r}{extra.format(c=c)})/({p}{r}{extra.format(c=p)}),1+N($B${6 if r == 14 else 7}))"  # noqa: E731
     put("gross", "Income before the extra loss", {c: ("C14" if i == 0 else
-        f"({years[i - 1]}{R['gross']}-{years[i - 1]}{RH + 7})*(1+N($B$6)+N($B${DN + 2}))+{c}{RH + 7}", inc0) for i, c in enumerate(years)})
+        f"({years[i - 1]}{R['gross']}-{years[i - 1]}{RH + 7})*({ratio(c, years[i - 1], 14, '-{c}' + str(RH + 7))}+N($B${DN + 2}))+{c}{RH + 7}", inc0)
+        for i, c in enumerate(years)})
     put("loss", "Extra income loss", {c: (f"-{c}{R['gross']}*N($B${DN + 1})", 0.0) for c in years})
     put("inc", "Total income", {c: (f"{c}{R['gross']}+{c}{R['loss']}", inc0) for c in years})
-    put("exp", "Operating expenses", {c: ("C15" if i == 0 else f"{years[i - 1]}{R['exp']}*(1+N($B$7)+N($B${DN + 3}))", exp0)
+    put("exp", "Operating expenses", {c: ("C15" if i == 0 else f"{years[i - 1]}{R['exp']}*({ratio(c, years[i - 1], 15, '')}+N($B${DN + 3}))", exp0)
                                        for i, c in enumerate(years)})
     put("noi", "Net operating income", {c: (f"{c}{R['inc']}-{c}{R['exp']}", inc0 - exp0) for c in years}, bold=True)
-    put("cf", "Cash flow after debt service", {c: (f"{c}{R['noi']}-{c}17-{c}18-{c}20", inc0 - exp0) for c in five})
-    put("dscr", "DSCR (after reserves)", {c: (f'IF(N({c}20)=0,"",({c}{R["noi"]}-{c}17)/{c}20)', "") for c in five}, '0.00"x"')
-    sale = f'IF(OR(N($B$8)=0,{cap}<=0),0,H{R["noi"]}/{cap}*(1-N($B$9))+N(G26))'
+    put("cf", "Cash flow after debt service (and any refinance)", {c: (f"{c}{R['noi']}-{c}17-{c}18-{c}20+{c}{DB + 22}", inc0 - exp0) for c in five})
+    put("dscr", "DSCR (after reserves)", {c: (f'IF(OR({i + 1}>{HOLD},N({c}20)=0),"",({c}{R["noi"]}-{c}17)/{c}20)', "")
+                                          for i, c in enumerate(five)}, '0.00"x"')
+    sale = f'IF(OR(N($B$8)=0,{cap}<=0),0,INDEX($D${R["noi"]}:${years[-1]}${R["noi"]},{HOLD})/{cap}*(1-N($B$9))+N($B$26))'
     flows = {"B": ("B31", "")}
-    flows.update({c: (f"{c}{R['cf']}" + (f"+{sale}" if c == "G" else ""), inc0 - exp0) for c in five})
+    flows.update({c: (f"IF({i + 1}>{HOLD},0,{c}{R['cf']}+IF({i + 1}={HOLD},{sale},0))", inc0 - exp0 if i < 5 else 0.0)
+                  for i, c in enumerate(five)})
     put("flow", "Levered cash flows", flows)
     o = R["flow"] + 2
     ok = f'OR(B31="",N($B$8)=0,{cap}<=0)'
     outs = [
-        ("Levered IRR", f'IF({ok},"",IRR(B{R["flow"]}:G{R["flow"]}))', "B33", PCT),
-        ("Equity multiple", f'IF(OR({ok},N(B31)>=0),"",SUM(C{R["flow"]}:G{R["flow"]})/-B31)', "B34", '0.00"x"'),
-        ("Lowest DSCR, years 1-5", f'IF(COUNT(C{R["dscr"]}:G{R["dscr"]})=0,"",MIN(C{R["dscr"]}:G{R["dscr"]}))', "", '0.00"x"'),
+        ("Levered IRR", f'IF({ok},"",IRR(B{R["flow"]}:L{R["flow"]}))', "B33", PCT),
+        ("Equity multiple", f'IF(OR({ok},N(B31)>=0),"",SUM(C{R["flow"]}:L{R["flow"]})/-B31)', "B34", '0.00"x"'),
+        ("Lowest DSCR during the hold", f'IF(COUNT(C{R["dscr"]}:L{R["dscr"]})=0,"",MIN(C{R["dscr"]}:L{R["dscr"]}))', "", '0.00"x"'),
     ]
     _header_row(ws, o, ["", "Downside", "Base case"], {1})
     for i, (label, f, base, fmt) in enumerate(outs):
@@ -1326,6 +1651,304 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
     ws.cell(row=o + 1 + len(outs) + 1, column=1, value=(
         "Base case DSCR is on the Quick Underwrite tab (year 1). Reserves, capital spending, renovation premiums and debt service "
         "are the same as the base case; only the shocks above change.")).font = _font(GREY, italic=True)
+
+
+SU = 83  # sources and uses block on the Pro Forma tab, below the downside case
+SU_INPUTS = [
+    (SU + 1, "Loan fees (% of loan)", '0.00%', "Origination and lender fees. Blank = none. Financing cost: in equity, not in the unlevered return"),
+    (SU + 2, "Other financing costs ($)", MONEY, "Rate cap, lender legal, and so on. Blank = none"),
+    (SU + 3, "Capital spending funded at closing ($)", MONEY, "Renovations paid at closing. Blank = none. Don't also put it in row 11 or the renovation block"),
+    (SU + 4, "Reserves and working capital funded at closing ($)", MONEY, "Blank = none. Treated as spent, not added back at the sale"),
+]
+
+
+def _sources_uses(book: Book, ws, ctx: Ctx) -> None:
+    """Every dollar needed at closing and where it comes from. Equity is the plug (total uses less the loan) and is the
+    year-0 levered cash flow. Blank inputs add nothing, so with only a price and loan this matches the old equity."""
+    ws.cell(row=SU, column=1, value="Sources and uses at closing (yellow cells; blank = none)").font = _font(NAVY, True)
+    for r, label, fmt, note in SU_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    u = f"{q(UW_SHEET)}!"
+    price, loan = f"{u}$B$6", f"{u}$B$7"
+    units = ctx.summary_cell.get("Total units")
+    has = f"N({price})=0"
+    _header_row(ws, SU + 6, ["Uses", "$", "% of total", "Per unit"], {1})
+    uses = [
+        ("Purchase price", f"N({price})"),
+        ("Closing costs (row 10)", "N($B$10)"),
+        ("Loan fees", f"N($B${SU + 1})*N({loan})"),
+        ("Other financing costs", f"N($B${SU + 2})"),
+        ("Capital spending funded at closing", f"N($B${SU + 3})"),
+        ("Reserves and working capital", f"N($B${SU + 4})"),
+    ]
+    tot = SU + 7 + len(uses)  # SU + 13
+
+    def line(r: int, label: str, f: str, bold: bool = False) -> None:
+        ws.cell(row=r, column=1, value=label).font = _font(bold=bold)
+        book.formula(ws, r, 2, f'IF({has},"",{f})', "", MONEY, bold=bold)
+        book.formula(ws, r, 3, f'IF(OR(B{r}="",N($B${tot})=0),"",B{r}/$B${tot})', "", PCT, bold=bold)
+        if units:
+            book.formula(ws, r, 4, f'IF(B{r}="","",B{r}/{units})', "", MONEY, bold=bold)
+        if bold:
+            for col in range(1, 5):
+                ws.cell(row=r, column=col).border = TOTAL_BORDER
+
+    for i, (label, f) in enumerate(uses):
+        line(SU + 7 + i, label, f)
+    line(tot, "Total uses", f"SUM(B{SU + 7}:B{tot - 1})", bold=True)
+    _header_row(ws, SU + 15, ["Sources", "$", "% of total", "Per unit"], {1})
+    line(SU + 16, "Loan", f"N({loan})")
+    line(SU + 17, "Equity required", f"B{tot}-B{SU + 16}")
+    line(SU + 18, "Total sources", f"B{SU + 16}+B{SU + 17}", bold=True)
+    ws.cell(row=SU + 20, column=1, value=(
+        "Equity is what's left after the loan, and it is the year-0 levered cash flow (row 31). The unlevered return (row 30) "
+        "pays the price, closing costs and cash spent at closing, but not loan fees or financing costs.")).font = _font(GREY, italic=True)
+
+
+DB = 106  # debt schedule on the Pro Forma tab, below sources and uses
+DB_INPUTS = [
+    (DB + 1, "Interest-only years", "0", "Blank = none (fully interest-only if amortization on Quick Underwrite is blank)"),
+    (DB + 2, "Floating rate: spread over the index", '0.00%', "Blank = fixed at the Quick Underwrite rate"),
+    (DB + 3, "Floating rate: index by year", '0.00%', "Years 1 to 10 across (C to L). Your forecast; used only with a spread"),
+    (DB + 4, "Rate cap strike (highest index you pay)", '0.00%', "Blank = no cap. The cap's cost goes in sources and uses"),
+    (DB + 5, "Refinance at the end of year", "0", "Before the sale year (C12). Blank = no refinance"),
+    (DB + 6, "Refinance loan amount ($)", MONEY, "The new loan. Pays off the old one; the rest goes to equity"),
+    (DB + 7, "Refinance interest rate", '0.00%', "Fixed"),
+    (DB + 8, "Refinance amortization (years)", "0", "Blank = interest-only"),
+    (DB + 9, "Refinance costs (% of new loan)", '0.00%', "Blank = none"),
+]
+
+
+def _debt_schedule(book: Book, ws) -> None:
+    """Year-by-year loan: rate (fixed, or index capped plus spread), interest-only years then amortizing on the remaining
+    term, an optional refinance at the end of a year, and the balance paid off at the sale. Debt service is computed as
+    12 monthly payments, so with the new inputs blank it equals the old fixed-rate loan exactly."""
+    ws.cell(row=DB, column=1, value="Debt schedule (yellow cells; blank = the Quick Underwrite loan as typed)").font = _font(NAVY, True)
+    for r, label, fmt, note in DB_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        for col in PF_TEN if r == DB + 3 else ("B",):
+            c = ws[f"{col}{r}"]
+            c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=3 + MAX_HOLD if r == DB + 3 else 4, value=note).font = _font(GREY, italic=True)
+    u = f"{q(UW_SHEET)}!"
+    loan, rate, amort = f"N({u}$B$7)", f"N({u}$B$8)", f"N({u}$B$9)"
+    io, sp, cap, ry = f"N($B${DB + 1})", f"$B${DB + 2}", f"$B${DB + 4}", f"N($B${DB + 5})"
+    ramt, rrate, ram, rcost = f"N($B${DB + 6})", f"N($B${DB + 7})", f"N($B${DB + 8})", f"N($B${DB + 9})"
+    refi_ok = f"AND({ry}>=1,{ry}<{HOLD},{ramt}>0)"
+    five = PF_TEN
+    _header_row(ws, DB + 11, ["", ""] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)], {1})
+    rows = {"year": DB + 12, "rate": DB + 13, "begin": DB + 14, "ds": DB + 15, "int": DB + 16, "prin": DB + 17, "end": DB + 18,
+            "payoff": DB + 19, "new": DB + 20, "cost": DB + 21, "net": DB + 22}
+    R = rows
+
+    def put(key: str, label: str, f, val, fmt: str = MONEY, bold: bool = False) -> None:
+        ws.cell(row=R[key], column=1, value=label).font = _font(bold=bold)
+        for i, c in enumerate(five):
+            book.formula(ws, R[key], 3 + i, f(i, c), val, fmt, bold=bold)
+
+    for i, c in enumerate(five):
+        book.value(ws, R["year"], 3 + i, i + 1, "0", color=BLACK)
+    ws.cell(row=R["year"], column=1, value="Year")
+    after = lambda c: f"AND({refi_ok},{c}{R['year']}>{ry})"  # noqa: E731  this year is on the refinance loan
+    put("rate", "Interest rate", lambda i, c: (
+        f'IF({after(c)},{rrate},IF(AND({sp}<>"",{c}{DB + 3}<>""),IF({cap}="",{c}{DB + 3},MIN({c}{DB + 3},{cap}))+{sp},{rate}))'), 0.0, '0.00%')
+    put("begin", "Beginning balance", lambda i, c: f"{loan}" if i == 0 else
+        f"IF(AND({refi_ok},{five[i - 1]}{R['year']}={ry}),{ramt},{five[i - 1]}{R['end']})", 0.0)
+    # Amortizing months already paid before this year: original loan after its IO years; refinance loan since it began.
+    orig = (f"IF(OR({amort}=0,{c_}{R['year']}<={io}),{c_}{R['begin']}*{c_}{R['rate']},"
+            f"-PMT({c_}{R['rate']}/12,{amort}*12-12*MAX(0,{c_}{R['year']}-1-{io}),{c_}{R['begin']})*12)") if (c_ := "{c}") else ""
+    new = (f"IF({ram}=0,{c_}{R['begin']}*{c_}{R['rate']},"
+           f"-PMT({c_}{R['rate']}/12,{ram}*12-12*({c_}{R['year']}-1-{ry}),{c_}{R['begin']})*12)")
+    put("ds", "Debt service", lambda i, c: f"IF({c}{R['begin']}=0,0,IF({after(c)},{new.format(c=c)},{orig.format(c=c)}))", 0.0, bold=True)
+    put("end", "Ending balance", lambda i, c: (
+        f"IF({c}{R['begin']}=0,0,IF({c}{R['rate']}=0,{c}{R['begin']}-{c}{R['ds']},FV({c}{R['rate']}/12,12,{c}{R['ds']}/12,-{c}{R['begin']})))"), 0.0)
+    put("prin", "Principal paid", lambda i, c: f"{c}{R['begin']}-{c}{R['end']}", 0.0)
+    put("int", "Interest paid", lambda i, c: f"{c}{R['ds']}-{c}{R['prin']}", 0.0)
+    put("payoff", "Refinance: old loan paid off", lambda i, c: f"IF(AND({refi_ok},{c}{R['year']}={ry}),-{c}{R['end']},0)", 0.0)
+    put("new", "Refinance: new loan", lambda i, c: f"IF(AND({refi_ok},{c}{R['year']}={ry}),{ramt},0)", 0.0)
+    put("cost", "Refinance: costs", lambda i, c: f"-{c}{R['new']}*{rcost}", 0.0)
+    put("net", "Net refinance proceeds to equity", lambda i, c: f"SUM({c}{R['payoff']}:{c}{R['cost']})", 0.0, bold=True)
+    ws.cell(row=R["net"] + 2, column=1, value=(
+        "Debt service is 12 monthly payments. After the interest-only years the loan amortizes over what's left of its term. "
+        "A floating rate is your index forecast, capped at the strike, plus the spread. Net refinance proceeds go to equity in "
+        "the refinance year (row 31); a negative number means cash in to close the refinance. The ending balance in the sale "
+        "year is paid off at the sale (B26).")).font = _font(GREY, italic=True)
+
+
+BE = DB + 25  # breakeven occupancy on the Pro Forma tab, below the debt schedule
+
+
+def _breakeven(book: Book, ws, ctx: Ctx) -> None:
+    """Breakeven occupancy each year: the share of potential income needed to pay operating expenses and debt service.
+    Potential income = gross potential rent + other income (Operating Build, plus any renovation premium). Reserves and
+    capital spending are left out, as the note says."""
+    b = f"{q(OB_SHEET)}!"
+    ws.cell(row=BE, column=1, value="Breakeven occupancy").font = _font(NAVY, True)
+    _header_row(ws, BE + 1, ["", ""] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)], {1})
+    five = PF_TEN
+    pot = lambda c: f"({b}{c}{OB_REV}+{b}{c}{OB_OTHER}+{b}{c}{OB_UNMAPPED}+{c}{RH + 7})"  # noqa: E731
+    v = {k: x[0] for k, x in ctx.os_vals.items()}
+    p0 = v.get("gpr", 0.0) + v.get("other_income", 0.0) + v.get("unmapped_income", 0.0)
+    e0 = v.get("expense", 0.0)
+    lines = [
+        ("Potential income (GPR + other income)", lambda c: pot(c), MONEY, p0),
+        ("Operating expenses + debt service", lambda c: f"{c}15+{c}20", MONEY, e0),
+        ("Breakeven occupancy", lambda c: f'IFERROR(({c}15+{c}20)/{pot(c)},"")', PCT, e0 / p0 if p0 else ""),
+    ]
+    for j, (label, f, fmt, val) in enumerate(lines):
+        r = BE + 2 + j
+        ws.cell(row=r, column=1, value=label).font = _font(bold=j == 2)
+        for i, c in enumerate(five):
+            book.formula(ws, r, 3 + i, f(c), val, fmt, bold=j == 2)
+    ws.cell(row=BE + 6, column=1, value=(
+        "Breakeven occupancy = (operating expenses + debt service) / (gross potential rent + other income). The share of potential "
+        "income the property must collect to cover both. Reserves and capital spending are not in it. Compare with the economic "
+        "occupancy on the Operating Build tab.")).font = _font(GREY, italic=True)
+
+
+WF = BE + 9  # GP/LP waterfall on the Pro Forma tab, below breakeven occupancy
+WF_INPUTS = [
+    (WF + 1, "LP share of equity", '0.00%', "e.g. 90%. Blank = no waterfall. GP puts in the rest, on the same terms"),
+    (WF + 2, "Preferred return (per year)", '0.00%', "Compounded yearly on LP capital. Blank = 0% (capital back first, then the promote)"),
+    (WF + 3, "GP promote above the preferred return", '0.00%', "Share of cash off the top to the GP once the LP has its pref. Blank = 0%"),
+    (WF + 4, "Second hurdle: LP IRR", '0.00%', "Blank = one tier only (the promote above stays all the way up)"),
+    (WF + 5, "GP promote above the second hurdle", '0.00%', "Blank = 0%"),
+]
+WF_ROWS = ["flow", "call", "dist", "h1beg", "t1", "lp1", "rest", "h2beg", "t2", "lp2", "t3", "lp3", "lp", "gp", "h1end", "h2end", "lpcf", "gpcf"]
+WF_OUT = WF + 7 + len(WF_ROWS) + 2  # header of the waterfall returns; LP IRR is the next row
+WF_LABELS = {
+    "flow": "Levered cash flow (row 31)", "call": "Capital called", "dist": "Cash to distribute",
+    "h1beg": "LP pref balance before this year's cash", "t1": "Tier 1: capital back + pref (split by equity share)",
+    "lp1": "  LP from tier 1", "rest": "Cash above the pref", "h2beg": "LP second-hurdle balance before this year's cash",
+    "t2": "Tier 2: up to the second hurdle", "lp2": "  LP from tier 2", "t3": "Tier 3: above the second hurdle", "lp3": "  LP from tier 3",
+    "lp": "LP distributions", "gp": "GP distributions (co-invest + promote)", "h1end": "LP pref balance after", "h2end": "LP second-hurdle balance after",
+    "lpcf": "LP cash flows", "gpcf": "GP cash flows",
+}
+
+
+def _waterfall(book: Book, ws) -> None:
+    """GP/LP distribution waterfall on the levered cash flows (row 31). Equity is split by the LP share; tier 1 returns
+    capital plus a compounding preferred return pari passu; above it the GP takes a promote off the top and the rest is
+    split by equity share; an optional second LP-IRR hurdle steps the promote up. Hurdle balances grow at their rate and
+    every LP distribution reduces them; negative years are capital calls, split by equity share. Blank LP share = off."""
+    ws.cell(row=WF, column=1, value="GP / LP waterfall (yellow cells; blank LP share = no waterfall)").font = _font(NAVY, True)
+    for r, label, fmt, note in WF_INPUTS:
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    on = f"$C${WF + 1}"
+    book.formula(ws, WF + 1, 3, f'AND(N($B${WF + 1})>0,N($B${WF + 1})<=1,N($B$31)<0)', False, "General")
+    sh, pref, p1, h2, p2 = (f"N($B${WF + 1})", f"N($B${WF + 2})", f"N($B${WF + 3})", f"$B${WF + 4}", f"N($B${WF + 5})")
+    head = WF + 7
+    _header_row(ws, head, ["", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)], {1})
+    R = {k: head + 1 + i for i, k in enumerate(WF_ROWS)}
+    cols = ["B"] + PF_TEN
+    F: dict[str, Callable[[str, str], str]] = {
+        "flow": lambda c, p: f"{c}31",
+        "call": lambda c, p: f"MAX(0,-{c}{R['flow']})",
+        "dist": lambda c, p: f"MAX(0,{c}{R['flow']})",
+        "h1beg": lambda c, p: f"{p}{R['h1end']}*(1+{pref})+{c}{R['call']}*{sh}",
+        "t1": lambda c, p: f"MIN({c}{R['dist']},{c}{R['h1beg']}/{sh})",
+        "lp1": lambda c, p: f"{c}{R['t1']}*{sh}",
+        "rest": lambda c, p: f"{c}{R['dist']}-{c}{R['t1']}",
+        "h2beg": lambda c, p: f'IF({h2}="",0,{p}{R["h2end"]}*(1+N({h2}))+{c}{R["call"]}*{sh})',
+        "t2": lambda c, p: (f'IF({h2}="",{c}{R["rest"]},MIN({c}{R["rest"]},IFERROR(MAX(0,{c}{R["h2beg"]}-{c}{R["lp1"]})/((1-{p1})*{sh}),{c}{R["rest"]})))'),
+        "lp2": lambda c, p: f"{c}{R['t2']}*(1-{p1})*{sh}",
+        "t3": lambda c, p: f"{c}{R['rest']}-{c}{R['t2']}",
+        "lp3": lambda c, p: f"{c}{R['t3']}*(1-{p2})*{sh}",
+        "lp": lambda c, p: f"{c}{R['lp1']}+{c}{R['lp2']}+{c}{R['lp3']}",
+        "gp": lambda c, p: f"{c}{R['dist']}-{c}{R['lp']}",
+        "h1end": lambda c, p: f"MAX(0,{c}{R['h1beg']}-{c}{R['lp']})",
+        "h2end": lambda c, p: f'IF({h2}="",0,MAX(0,{c}{R["h2beg"]}-{c}{R["lp"]}))',
+        "lpcf": lambda c, p: f"{c}{R['lp']}-{c}{R['call']}*{sh}",
+        "gpcf": lambda c, p: f"{c}{R['gp']}-{c}{R['call']}*(1-{sh})",
+    }
+    year0 = {"h1end": f"-B31*{sh}", "h2end": f'IF({h2}="",0,-B31*{sh})', "lpcf": f"B31*{sh}", "gpcf": f"B31*(1-{sh})", "flow": "B31"}
+    for k in WF_ROWS:
+        r = R[k]
+        bold = k in ("lp", "gp", "lpcf", "gpcf")
+        ws.cell(row=r, column=1, value=WF_LABELS[k]).font = _font(bold=bold)
+        if k in year0:
+            book.formula(ws, r, 2, f'IF(NOT({on}),"",{year0[k]})', "", MONEY, bold=bold)
+        for i, c in enumerate(PF_TEN):
+            book.formula(ws, r, 3 + i, f'IF(NOT({on}),"",{F[k](c, cols[i])})', "", MONEY, bold=bold)
+    L = PF_TEN[-1]
+    o = WF_OUT
+    outs = [
+        ("LP IRR", f'IF(OR(NOT({on}),$B$24=""),"",IRR(B{R["lpcf"]}:{L}{R["lpcf"]}))', PCT),
+        ("LP equity multiple", f'IF(OR(NOT({on}),$B$24=""),"",SUM(C{R["lpcf"]}:{L}{R["lpcf"]})/-B{R["lpcf"]})', '0.00"x"'),
+        ("GP IRR", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",IRR(B{R["gpcf"]}:{L}{R["gpcf"]}))', PCT),
+        ("GP equity multiple", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",SUM(C{R["gpcf"]}:{L}{R["gpcf"]})/-B{R["gpcf"]})', '0.00"x"'),
+        ("GP promote earned", f'IF(NOT({on}),"",SUM(C{R["gp"]}:{L}{R["gp"]})-(1-{sh})*SUM(C{R["dist"]}:{L}{R["dist"]}))', MONEY),
+        ("Check: LP + GP = levered cash flows", f'IF(NOT({on}),"",IF(ABS(SUM(B{R["lpcf"]}:{L}{R["lpcf"]})+SUM(B{R["gpcf"]}:{L}{R["gpcf"]})-SUM(B31:{L}31))<1,"OK","DOES NOT TIE"))', "General"),
+    ]
+    _header_row(ws, o, ["Waterfall returns", ""], {1})
+    for i, (label, f, fmt) in enumerate(outs):
+        r = o + 1 + i
+        ws.cell(row=r, column=1, value=label).font = _font(bold=True)
+        book.formula(ws, r, 2, f, "", fmt, bold=True)
+    ws.cell(row=o + len(outs) + 2, column=1, value=(
+        "Tier 1 pays capital back plus the preferred return, split by equity share. Above it the GP takes its promote off the top "
+        "and the rest is split by equity share; with a second hurdle, the higher promote starts once the LP's IRR reaches it. "
+        "Hurdles compound yearly on the cash flows here (yearly, not monthly). Promote earned = GP cash beyond its equity share.")
+    ).font = _font(GREY, italic=True)
+
+
+GR = WF_OUT + 11  # two-way sensitivity grid (price x exit cap) on the Pro Forma tab, below the waterfall
+GR_IRR = GR + 4  # first row of the levered IRR grid (5 prices down, 5 exit caps across in B-F)
+GR_EM = GR + 11  # first row of the equity multiple grid
+GR_FLOW = GR + 19  # first of the 25 cash-flow rows behind the grids
+
+
+def _price_cap_grid(book: Book, ws) -> None:
+    """Levered IRR and equity multiple at five prices (down) and five exit caps (across), each a step from your inputs.
+    Steps are typed; blank = no grid, so no spread is assumed. Each cell is its own row of cash flows below: year 0 moves
+    by the price change (the loan and closing costs stay as typed), the sale year re-prices the sale at that exit cap,
+    every other flow is row 31's. The middle cell is your levered IRR."""
+    u = f"{q(UW_SHEET)}!"
+    ws.cell(row=GR, column=1, value="Sensitivity: price x exit cap (levered)").font = _font(NAVY, True)
+    for r, label, fmt, note in ((GR + 1, "Price step ($)", MONEY, "Blank = no grid. $250,000 shows your price -$500,000 to +$500,000"),
+                                (GR + 2, "Exit cap step", '0.00%', "Blank = no grid. 0.25% shows your exit cap -0.50% to +0.50%")):
+        ws.cell(row=r, column=1, value=label)
+        c = ws.cell(row=r, column=2)
+        c.fill, c.number_format, c.font = INPUT_FILL, fmt, _font(BLUE)
+        ws.cell(row=r, column=4, value=note).font = _font(GREY, italic=True)
+    ps, cs = f"$B${GR + 1}", f"$B${GR + 2}"
+    on = f'AND(N({ps})>0,N({cs})>0,N($B$8)>0,N({u}$B$6)>0,$B$31<>"",$B$33<>"")'
+    caps = [f"$B$8+{k}*{cs}" if k else "$B$8" for k in SN_STEPS]
+    prices = [f"{u}$B$6+{k}*{ps}" if k else f"{u}$B$6" for k in SN_STEPS]
+    ex = f"INDEX($D$16:${PF_YEARS[-1]}$16,{HOLD})"
+    L = PF_TEN[-1]
+    for top, title in ((GR_IRR, "Levered IRR"), (GR_EM, "Equity multiple")):
+        _header_row(ws, top - 1, [f"{title}: price (down) x exit cap (across)", "", "", "", "", ""], {1})
+        for j, cap in enumerate(caps):
+            book.formula(ws, top - 1, 2 + j, f'IF(OR(NOT({on}),{cap}<=0),"",{cap})', "", '0.00%', bold=True)
+    for i, pr in enumerate(prices):
+        for top in (GR_IRR, GR_EM):
+            book.formula(ws, top + i, 1, f'IF(OR(NOT({on}),{pr}<=0),"",{pr})', "", MONEY, bold=True)
+    _header_row(ws, GR_FLOW - 1, ["Cash flows behind the grid (price, exit cap)", "Year 0"] + [f"Year {n}" for n in range(1, MAX_HOLD + 1)]
+                + ["Levered IRR", "Equity multiple"], {1})
+    for i, k in enumerate(SN_STEPS):
+        for j, kc in enumerate(SN_STEPS):
+            r = GR_FLOW + 5 * i + j
+            hp, hc = f"$A${GR_IRR + i}", f"{get_column_letter(2 + j)}${GR_IRR - 1}"
+            ws.cell(row=r, column=1, value=f"Price {k:+d} step(s), exit cap {kc:+d} step(s)" if k or kc else "Your price and exit cap")
+            book.formula(ws, r, 2, f'IF(OR({hp}="",{hc}=""),"",$B$31-({hp}-{u}$B$6))', "", MONEY)
+            for n, col in enumerate(PF_TEN):
+                book.formula(ws, r, 3 + n, f'IF($B{r}="","",{col}$31+IF({n + 1}={HOLD},({ex}/{hc}-{ex}/$B$8)*(1-N($B$9)),0))', "", MONEY)
+            book.formula(ws, r, 3 + MAX_HOLD, f'IF($B{r}="","",IFERROR(IRR(B{r}:{L}{r}),""))', "", PCT)
+            book.formula(ws, r, 4 + MAX_HOLD, f'IF(OR($B{r}="",N($B{r})>=0),"",SUM(C{r}:{L}{r})/-B{r})', "", '0.00"x"')
+            m, n_ = get_column_letter(3 + MAX_HOLD), get_column_letter(4 + MAX_HOLD)
+            book.formula(ws, GR_IRR + i, 2 + j, f'IF($B{r}="","",{m}{r})', "", PCT, bold=k == 0 and kc == 0)
+            book.formula(ws, GR_EM + i, 2 + j, f'IF($B{r}="","",{n_}{r})', "", '0.00"x"', bold=k == 0 and kc == 0)
+    ws.cell(row=GR_EM + 6, column=1, value=(
+        "The middle cell is your price and exit cap and matches the levered IRR above. A higher price is paid with more equity: the loan, "
+        "closing costs, NOI and taxes stay as typed (taxes reassessed on the price, Quick Underwrite rows 14-15, are not re-run here).")
+    ).font = _font(GREY, italic=True)
 
 
 VAL_SHEET = "Deal Summary"
@@ -1373,19 +1996,39 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
             ("DSCR, year 1", f"{u}$B$34", '0.00"x"', "Quick Underwrite, after reserves"),
             ("Max loan from your lender's limits", f"{u}$B$46", MONEY, "Quick Underwrite debt sizing"),
             ("Binding limit", f"{u}$B$47", "General", "Quick Underwrite debt sizing"),
+            ("Breakeven occupancy, year 1", f"{p}$C${BE + 4}", PCT, "Pro Forma: (operating expenses + debt service) / (GPR + other income)"),
+            ("Interest-only years", f"{p}$B${DB + 1}", "0", "Pro Forma debt schedule input"),
+            ("Refinance at the end of year", f"{p}$B${DB + 5}", "0", "Pro Forma debt schedule input"),
+            ("Net refinance proceeds", f'IF(N({p}$B${DB + 5})=0,"",SUM({p}$C${DB + 22}:$L${DB + 22}))', MONEY, "Pro Forma debt schedule"),
         ]),
-        ("Returns, base case (5-year hold)", [
+        ("Sources and uses", [
+            ("Total uses", f"{p}$B${SU + 13}", MONEY, "Pro Forma sources and uses: price, closing and financing costs, cash spent at closing"),
+            ("Equity required", f"{p}$B${SU + 17}", MONEY, "Pro Forma sources and uses: total uses less the loan"),
+            ("Equity % of total uses", f"{p}$C${SU + 17}", PCT, "Pro Forma sources and uses"),
+        ]),
+        ("Returns, base case", [
+            ("Hold period (years)", f"{p}$C$12", "0", "Pro Forma B12 (blank = 5)"),
             ("Unlevered IRR", f"{p}$B$32", PCT, "Pro Forma"),
             ("Levered IRR", f"{p}$B$33", PCT, "Pro Forma"),
             ("Equity multiple", f"{p}$B$34", '0.00"x"', "Pro Forma"),
             ("Cash-on-cash, year 1", f"{p}$B$35", PCT, "Pro Forma"),
             ("Exit cap rate", f"{p}$B$8", '0.00%', "Pro Forma input"),
-            ("Sale price, end of year 5", f"{p}$G$24", MONEY, "Pro Forma"),
+            ("Sale price at exit", f"{p}$B$24", MONEY, "Pro Forma: the year after the sale's NOI / exit cap"),
+        ]),
+        ("GP / LP waterfall", [
+            ("LP IRR", f"{p}$B${WF_OUT + 1}", PCT, "Pro Forma waterfall (blank until you type an LP share)"),
+            ("LP equity multiple", f"{p}$B${WF_OUT + 2}", '0.00"x"', "Pro Forma waterfall"),
+            ("GP IRR", f"{p}$B${WF_OUT + 3}", PCT, "Pro Forma waterfall"),
+            ("GP promote earned", f"{p}$B${WF_OUT + 5}", MONEY, "Pro Forma waterfall: GP cash beyond its equity share"),
         ]),
         ("Returns, downside case", [
             ("Levered IRR", f"{p}$B${DN + 16}", PCT, "Pro Forma downside case"),
             ("Equity multiple", f"{p}$B${DN + 17}", '0.00"x"', "Pro Forma downside case"),
-            ("Lowest DSCR, years 1-5", f"{p}$B${DN + 18}", '0.00"x"', "Pro Forma downside case"),
+            ("Lowest DSCR during the hold", f"{p}$B${DN + 18}", '0.00"x"', "Pro Forma downside case"),
+        ]),
+        ("Value-add", [
+            ("Proven renovation premium (rent roll, $/month)", ctx.reno_cell or None, MONEY, "Unit Mix: renovated vs classic, occupied units, same bedroom count"),
+            ("Renovation premium you underwrote ($/month)", f"{p}$B${RH + 3}", MONEY, "Pro Forma renovation block input"),
         ]),
     ]
     mv = {m.name: m.value for _, m in ctx.report.metrics}
@@ -1393,7 +2036,11 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
     cached = {k: mv.get(k) for k in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})")}
     cached["Units"] = mv.get("Total units")
     cached["Underwritten NOI"] = ctx.os_vals["income"][0] - ctx.os_vals["expense"][0]
+    cached["Proven renovation premium (rent roll, $/month)"] = _reno_cached(ctx)
     cached["Flags"] = f"{errs} error(s), {warns} warning(s)"
+    cached["Hold period (years)"] = 5
+    _p0 = sum(ctx.os_vals.get(k, (0.0, 0.0))[0] for k in ("gpr", "other_income", "unmapped_income"))
+    cached["Breakeven occupancy, year 1"] = ctx.os_vals["expense"][0] / _p0 if _p0 else ""
     cached = {k: ("" if v is None else v) for k, v in cached.items()}
     r = 8
     rows: dict[str, int] = {}
@@ -1413,14 +2060,14 @@ def _deal_summary_tab(book: Book, ctx: Ctx) -> None:
     book.formula(ws, v, 2, f'IF(N({t})<=0,"",{u}$B$23/{t})', "", MONEY)
     book.formula(ws, vu, 2, f'IF(OR(B{v}="",N({units or 0})=0),"",B{v}/{units or 0})', "", MONEY)
     book.formula(ws, d, 2, f'IF(OR(B{v}="",N({u}$B$6)=0),"",{u}$B$6-B{v})', "", MONEY)
-    for label in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})"):
+    for label in ("Units", "Physical occupancy", "Average in-place rent (occupied)", f"NOI ({A})", "Proven renovation premium (rent roll, $/month)"):
         if ws.cell(row=rows[label], column=2).value is None:
             ws.cell(row=rows[label], column=2, value="Not in these files").font = _font(GREY, italic=True)
     ws.cell(row=r, column=1, value=(
         "Green = link to another tab; black = worked out here. Blank = not typed yet on Quick Underwrite or Pro Forma. "
         "Nothing on this page is assumed.")).font = _font(GREY, italic=True)
     ws.freeze_panes = "A4"
-    _widths(ws, [40, 18, 70])
+    _widths(ws, [40, 22, 70])  # 22 fits "0 error(s), 1 warning(s)"
     _print_setup(ws, landscape=False)
 
 
@@ -1435,6 +2082,7 @@ def _summary_tab(book: Book, ctx: Ctx, ws) -> None:
             "Every number is a formula back to the data tabs, or traced on the Sources tab.").font = _font(GREY, italic=True)
     for col in range(1, 5):
         ws.cell(row=3, column=col).border = Border(bottom=Side(style="medium", color=NAVY))
+    _error_banner(ws, rep)
 
     def info(r: int, label: str, v: Any, note: str, fmt: str | None = None, color: str = BLUE) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
@@ -1529,7 +2177,7 @@ def _flags_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet("Flags")
     _header_row(ws, 1, ["Severity", "File", "What to check", "Cell"])
     for r, f in enumerate(ctx.report.flags, start=2):
-        for c, v in enumerate([f.severity, "Rent roll" if f.source == "rent_roll" else "T-12", f.message, f.ref], start=1):
+        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}.get(f.source, "T-12"), f.message, f.ref], start=1):
             cell = book.value(ws, r, c, v, color=BLACK)
             cell.fill = SEV_FILL.get(f.severity, PatternFill())
             cell.alignment = Alignment(wrap_text=c == 3, vertical="top")
@@ -1735,13 +2383,26 @@ def build(report: Report) -> Book:
         _reconciliation_tab(book, ctx)
     if report.t12:
         _quick_underwrite_tab(book, ctx)
+        _operating_build_tab(book, ctx)
         _pro_forma_tab(book, ctx)
         _deal_summary_tab(book, ctx)
+    if getattr(report, "om", None) is not None:
+        from .om_tab import broker_tab  # the offering memo tab lives in its own module
+
+        broker_tab(book, ctx)
+    if getattr(report, "docs", None):
+        from .intake_tab import docs_tab  # tax bills, insurance and loan quotes
+
+        docs_tab(book, ctx)
+    if getattr(report, "ar", None) is not None:
+        from .ar_tab import ar_tab  # the A/R aging tab
+
+        ar_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, "Unit Mix", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Unit Mix", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it

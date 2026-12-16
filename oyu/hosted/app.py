@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from .. import __version__
 from .. import web as core
 from ..coa import CATEGORY_NAMES
+from ..theme import APP_CSS
 from ..pipeline import Report, to_workbook
 from . import tokens
 from .billing import Billing
@@ -40,20 +41,9 @@ RUN_TICKET_HOURS = 6  # re-checks and re-downloads of the same files within this
 ROLES = ["Analyst", "Associate", "VP / Director", "Principal / Owner", "Asset manager", "Broker", "Lender", "Other"]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
-STYLE = """<style>
-body{font:16px/1.5 system-ui,sans-serif;max-width:980px;margin:40px auto;padding:0 20px;color:#111}
-h1{font-size:28px;margin:0 0 6px} h2{font-size:20px;margin:28px 0 8px} p.lead{color:#555;margin:0 0 24px}
-form.card,.card{border:1px solid #ddd;border-radius:12px;padding:20px;display:grid;gap:12px;margin:0 0 18px}
-label{font-weight:600;display:grid;gap:6px} input,select{font:inherit;padding:6px 8px}
-button{font:inherit;font-weight:600;background:#111;color:#fff;border:0;border-radius:8px;padding:10px 16px;cursor:pointer}
-button.secondary{background:#fff;color:#111;border:1px solid #111} button.link{background:none;color:#111;padding:0;text-decoration:underline;font-weight:400}
-small,.muted{color:#666;font-weight:400} table{border-collapse:collapse;width:100%;font-size:14px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee} th{background:#f6f6f6}
-.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px} .note{background:#f6f6f6;border-radius:10px;padding:12px 14px}
-footer{margin-top:28px;color:#777;font-size:14px}
-</style>"""
+STYLE = APP_CSS
 
-TOPBAR = """<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;font-size:14px;color:#555">
+TOPBAR = """<div class="topbar">
 <span>{plan} plan &middot; <span id="usage">{usage}</span></span>
 <span><a href="/account">Account</a> &middot; <form method="post" action="/logout" style="display:inline"><button class="link">Log out</button></form></span></div>"""
 
@@ -64,8 +54,8 @@ def _e(v) -> str:
 
 def page(title: str, body: str) -> HTMLResponse:
     return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_e(title)} | Own Your Underwriting</title>{STYLE}</head><body>{body}
-<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{__version__}.</footer></body></html>""")
+<title>{_e(title)} | Own Your Underwriting</title>{STYLE}</head><body><main class="app">{body}
+<footer>Your files are processed in memory and never stored. Open source under AGPLv3, v{__version__}.</footer></main></body></html>""")
 
 
 # Abuse limits, kept in memory (one app process; they reset on restart). Behind a proxy the client IP
@@ -313,7 +303,7 @@ Your files are processed in memory and never stored.</p>
                      f"<small>({n} saved line{'s' if n != 1 else ''} applied automatically; manage them on your Account page)</small></label>")
         else:
             extra = "<p class='muted' style='margin:0'>Pro and Team save your re-maps, so the next T-12 from the same manager maps itself.</p>"
-        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False))
+        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False, scans=False))
 
     @app.post("/api/review")
     async def review(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
@@ -345,6 +335,11 @@ Your files are processed in memory and never stored.</p>
         user, team = need(request)
         report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         return await core.fill_response(report, template, fill_map, run_headers(store.team(team["id"]), ticket))
+
+    @app.post("/api/fill/suggest")
+    async def fill_suggest(request: Request, template: UploadFile | None = File(None)):
+        need(request)  # labels only; no run is counted and nothing is kept
+        return await core.suggest_response(template)
 
     @app.post("/api/mapping")
     async def mapping_file(request: Request, mapping: UploadFile | None = File(None), overrides: str | None = Form(None)):

@@ -30,6 +30,7 @@ CATEGORIES: list[tuple[str, str, str]] = [
     ("taxes", "Real estate taxes", "expense"),
     ("insurance", "Insurance", "expense"),
     ("unmapped_expense", "Unmapped expense (see Flags)", "expense"),
+    ("one_time", "One-time / non-recurring (left out of NOI)", "one_time"),
     ("below_line", "Below NOI (capex, reserves, debt, non-operating)", "below_line"),
 ]
 CATEGORY_NAMES = {k: n for k, n, _ in CATEGORIES}
@@ -49,7 +50,7 @@ INCOME_RULES: list[tuple[str, list[str]]] = [
     ("vacancy", ["vacancy", "vacant loss", "physical vacancy", "economic vacancy"]),
     ("concessions", ["concession", "free rent", "rent discount", "move in special", "specials"]),
     ("bad_debt", ["bad debt", "write off", "writeoff", "collection loss", "uncollect", "delinquen"]),
-    ("non_revenue_units", ["model unit", "employee unit", "down unit", "admin unit", "non revenue", "courtesy"]),
+    ("non_revenue_units", ["model unit", "model office", "office unit", "employee unit", "down unit", "admin unit", "non revenue", "courtesy"]),
     ("gpr", [
         "gross potential", "potential rent", "gpr", "market rent", "scheduled rent", "rental income", "rental revenue",
         "tenant rent", "housing assistance", "hap income", "hap rent", "hap payment", "section 8 rent",
@@ -58,9 +59,35 @@ INCOME_RULES: list[tuple[str, list[str]]] = [
     ("other_income", [
         "utility reimb", "rubs", "water reimb", "reimbursement", "late", "pet", "parking", "garage",
         "laundry", "application", "admin fee", "administrative fee", "storage", "cable", "internet",
-        "misc", "other income", "fee", "forfeit", "termination", "damage", "valet", "amenity", "income",
+        "misc", "other income", "fee", "forfeit", "termination", "damage", "valet", "amenity", "washer", "dryer", "income",
     ]),
 ]
+
+# Other income broken out by type, for the Operating Statement's "Other income by type" table. Read from the line's
+# label only, first match wins; a line that matches none is "other". The type is a column on the T-12 (mapped) tab,
+# so an analyst can retype a line there and the table follows.
+OTHER_INCOME_TYPES: list[tuple[str, str, list[str]]] = [
+    ("utility_reimb", "Utility reimbursement (RUBS)", ["utility reimb", "utilities reimb", "rubs", "water reimb", "sewer reimb", "trash reimb",
+                                                       "electric reimb", "gas reimb", "utility recovery", "utility income", "reimbursement"]),
+    ("parking", "Parking and garage", ["parking", "garage", "carport", "covered space"]),
+    ("pet", "Pet rent and fees", ["pet"]),
+    ("storage", "Storage", ["storage"]),
+    ("tech", "Cable, internet, technology", ["cable", "internet", "wifi", "technology", "tech package"]),
+    ("laundry", "Laundry and vending", ["laundry", "vending", "washer", "dryer"]),
+    ("fees", "Fees (late, application, admin, termination)", ["late", "application", "admin fee", "administrative fee", "fee", "forfeit",
+                                                            "termination", "damage", "nsf", "lease break", "month to month", "mtm"]),
+]
+OTHER_TYPE_NAMES = {k: n for k, n, _ in OTHER_INCOME_TYPES} | {"other": "Other / not typed by label"}
+
+
+def other_income_type(label: str) -> str:
+    """The other-income type key for a line's label ("other" when no rule matches)."""
+    n = normalize_label(label)
+    for key, _, patterns in OTHER_INCOME_TYPES:
+        if _hits(n, patterns):
+            return key
+    return "other"
+
 
 EXPENSE_RULES: list[tuple[str, list[str]]] = [
     # Payroll first, so "Property Management Salaries" is payroll and not the management fee.
@@ -78,8 +105,10 @@ EXPENSE_RULES: list[tuple[str, list[str]]] = [
         "security system", "security monitor", "courtesy patrol", "patrol", "elevator", "janitorial",
         "fire", "alarm", "grounds", "common area",
     ]),
-    ("utilities", ["electric", "gas", "water", "sewer", "trash", "refuse", "garbage", "utilit", "power", "energy"]),
-    ("marketing", ["marketing", "advertis", "promotion", "leasing commission", "locator", "resident event", "resident relations", "ils"]),
+    ("utilities", ["electric", "gas", "water", "sewer", "trash", "refuse", "garbage", "utilit", "power", "energy",
+                   "bulk internet", "bulk cable", "internet service", "cable service", "cable tv"]),
+    ("marketing", ["marketing", "advertis", "promotion", "leasing commission", "locator", "resident event", "resident relations", "resident retention",
+                   "retention", "listing service", "ils"]),
     ("general_admin", [
         "admin", "office", "legal", "accounting", "audit", "professional", "telephone", "phone",
         "software", "bank", "dues", "subscription", "license", "postage", "g a", "general",
@@ -94,6 +123,7 @@ EXCLUDE: dict[str, list[str]] = {
     "taxes": ["sales tax", "franchise tax", "use tax", "excise tax"],
     "utilities": ["vehicle", "mileage", "gasoline"],
     "turnover": ["common area", "janitorial"],
+    "contract_services": ["electric", "water", "sewer"],  # "Electric - Common Area" is a utility, not a contract
 }
 # Words that look like a below-NOI keyword but aren't: "Reserved Parking" is income, not a reserve.
 NOT_BELOW_LINE = re.compile(r"\breserved\b")

@@ -15,16 +15,24 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.27",
   "python-multipart>=0.0.9",
+  "python-docx>=1.1",
+  "python-pptx>=1.0",
+  "pypdfium2>=4.30",  # renders scanned PDF pages for OCR (oyu/ocr.py); OCR itself needs the free Tesseract program
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "reportlab>=4", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12"]
+dev = ["pytest>=8", "reportlab>=4", "httpx>=0.27", "sqlalchemy>=2.0", "stripe>=12", "mcp>=2.3.0,<2.4"]
+ai = ["anthropic>=2.21"]  # optional AI reader for offering memos (oyu/om_ai.py), your own API key
+mcp = ["mcp>=2.3.0,<2.4"]  # oyu-mcp: the Claude / ChatGPT connector (oyu/connector.py); pinned, MCP SDK 2.x still moves fast
 hosted = ["sqlalchemy>=2.0", "stripe>=12", "psycopg[binary]>=3.1"]
 
 [project.scripts]
 oyu = "oyu.cli:main"
 oyu-scrub = "oyu.scrub:main"
+oyu-report = "oyu.report:main"
+oyu-deals = "oyu.deals:main"
 oyu-app = "oyu.desktop:main"
+oyu-mcp = "oyu.connector:main"
 oyu-admin = "oyu.hosted.admin:main"
 
 [tool.setuptools]

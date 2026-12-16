@@ -14,8 +14,15 @@ Plain rules, no AI, all on this computer:
 - File properties (author, company), cell comments, links and page headers/footers are removed.
 - Numbers, dates, unit numbers, floorplans, statuses, charge codes and T-12 line names are not touched.
 
+Shape-only mode (--shape-only), for sending a file to someone outside your firm (the "worst export" bounty): on top
+of the above, every dollar amount is multiplied by one hidden random factor (0.6 to 0.9 or 1.1 to 1.4, never shown or
+saved) and unit numbers become stand-ins ("U001"). The layout stays exactly as it was: header rows, merged cells,
+subtotal rows, codes, column order, dates, square feet, bedrooms and counts. Because every dollar moves by the same
+factor, the file's own totals still tie, so what breaks the parser on your file breaks it on the copy too.
+
 Then it re-reads the scrubbed file and checks every number the tool computes (units, rents, occupancy, NOI ...)
-against the original. If anything moved, it says so: don't share that file. It can't know every way a file can
+against the original (in shape-only mode: counts, square feet and percentages unchanged, every dollar figure moved
+by the same factor). If anything is off, it says so: don't share that file. It can't know every way a file can
 hold a name (a vendor in a T-12 line, a name typed into a unit column), so open the file and look before sending.
 """
 
@@ -91,6 +98,17 @@ def _value_like(v) -> bool:
         return True
     t = str(v).strip()
     return bool(t) and (parse_number(t) is not None or parse_date(t) is not None)
+
+
+def _number_like(v) -> bool:
+    from datetime import date
+
+    if isinstance(v, bool) or v is None or isinstance(v, date):
+        return False
+    if isinstance(v, (int, float)):
+        return True
+    t = str(v).strip()
+    return bool(t) and parse_number(t) is not None and parse_date(t) is None
 
 
 def _is_status_text(v: str) -> bool:
@@ -179,8 +197,149 @@ def _scrub_rows(rows: list[list], props: list[str], stand: StandIns, where: str,
     return out
 
 
-def _numbers(data: bytes, name: str) -> tuple[str, dict[str, float]] | None:
-    """('rent roll' or 'T-12', metric name -> value) for a file, or None if it reads as neither."""
+# ---- shape-only mode ----------------------------------------------------------------------------------------------
+# A column whose header names one of these holds dollars, whatever else it says ("Rent / SF" is still money).
+DOLLAR_WORDS = ("rent", "amount", "amt", "charge", "balance", "deposit", "concession", "price", "fee", "income", "expense",
+                "budget", "actual", "subsidy", "hap", "payment", "paid", "owed", "delinquen", "prepaid", "credit", "debit")
+# Otherwise one of these means the numbers under it are not money: they stay as they are.
+NOT_DOLLAR_WORDS = ("unit", "apt", "apartment", "bldg", "building", "sq", "sf", "sqft", "square", "feet", "ft", "area",
+                    "size", "bed", "beds", "bedroom", "bedrooms", "bath", "baths", "br", "ba", "bd", "floor", "plan",
+                    "type", "term", "months", "days", "year", "yr", "pct", "percent", "occupancy", "occ", "count",
+                    "number", "no", "qty", "quantity", "units")
+# Identifiers are never scaled, even next to a money word ("Charge Code", "GL Account").
+ID_WORDS = ("code", "id", "account", "acct", "gl")
+# A row labelled like one of these (a recap block, an occupancy line on a T-12) is counts or shares, not money.
+COUNT_ROW = re.compile(r"occupancy|occupied units|vacant units|unit count|number of|# of|total units|units? (occupied|"
+                       r"vacant|available|leased)|sq ?ft|square f|percent|exposure|^(occupied|vacant|leased|notice|units|"
+                       r"model|down|available)$|%")
+UNIT_HEADER = re.compile(r"^(unit|apt|apartment|bldg unit|building unit|unit no|unit number|unit num|apt no)$")
+UNIT_VALUE = re.compile(r"^(?=.*\d)[A-Za-z0-9][A-Za-z0-9 ./-]{0,11}$")
+SHAPE_LOW, SHAPE_HIGH = (0.6, 0.9), (1.1, 1.4)
+
+
+def new_factor() -> float:
+    """One hidden multiplier for every dollar in a run: 0.6-0.9 or 1.1-1.4, so it is never close to the real number."""
+    import secrets
+
+    r = secrets.SystemRandom()
+    lo, hi = SHAPE_LOW if r.random() < 0.5 else SHAPE_HIGH
+    return r.uniform(lo, hi)
+
+
+def column_kind(header: str) -> str:
+    """'unit', 'id', 'keep' or 'money' for a column header in shape-only mode. No header (a T-12's month columns)
+    means money."""
+    h = _norm(header)
+    if not h:
+        return "money"
+    if UNIT_HEADER.match(h):
+        return "unit"
+    words = h.split()
+    if any(w in ID_WORDS for w in words):
+        return "id"
+    if any(any(w.startswith(d) for d in DOLLAR_WORDS) for w in words):
+        return "money"
+    if "total" in words and not any(w in ("sq", "sf", "sqft", "square", "feet", "ft", "bed", "beds", "bedrooms", "units")
+                                     for w in words):
+        return "money"  # "12 Mo Total", "Total" column of a T-12
+    if any(w in NOT_DOLLAR_WORDS for w in words) or "%" in header or "#" in header:
+        return "keep"
+    return "money"
+
+
+_TEXT_NUMBER = re.compile(r"^(?P<open>\(?)(?P<sign>-?)(?P<cur>\$?)\s*(?P<num>\d[\d,]*(?:\.\d+)?|\.\d+)(?P<close>\)?)$")
+
+
+def _scale_value(v, factor: float):
+    """A number scaled and rounded to the cent; a number written as text keeps its look ($, commas, brackets)."""
+    from datetime import date
+
+    if isinstance(v, bool) or v is None or isinstance(v, date):
+        return v
+    if isinstance(v, (int, float)):
+        return round(v * factor, 2) if v else v
+    t = str(v).strip()
+    m = _TEXT_NUMBER.match(t)
+    if not m or parse_date(t) is not None or bool(m["open"]) != bool(m["close"]):
+        return v
+    raw = float(m["num"].replace(",", ""))
+    if not raw:
+        return v
+    body = f"{raw * factor:,.2f}" if "," in m["num"] else f"{raw * factor:.2f}"
+    return f"{m['open']}{m['sign']}{m['cur']}{body}{m['close']}"
+
+
+def _unit_stand_in(v, stand: StandIns):
+    if isinstance(v, bool) or v is None:
+        return v
+    t = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v).strip()
+    if not UNIT_VALUE.match(t) or _is_status_text(t) or re.search(r"total|subtotal|summary", t, re.I):
+        return v
+    key = ("unit", t.lower())
+    if key not in stand.seen:
+        n = stand.counts["unit"] = stand.counts.get("unit", 0) + 1
+        stand.seen[key] = f"U{n:03d}"
+    return stand.seen[key]
+
+
+def _shape_rows(rows: list[list], factor: float, stand: StandIns, where: str, notes: list[str]) -> list[list]:
+    """Scale every money cell by `factor` and swap unit numbers for stand-ins; everything else as it was. Header rows
+    (3+ text cells, no numbers or dates) set the kind of each column below them until the next header row."""
+    kinds: dict[int, str] = {}
+    heads: dict[int, str] = {}
+    scaled = units = 0
+    prev_header = False
+    out = []
+    for row in rows:
+        texts = [(i, v) for i, v in enumerate(row) if isinstance(v, str) and v.strip() and not _value_like(v)]
+        # A header row: 2+ words and nothing that reads as a plain number (month dates are fine: a T-12's header).
+        if len(texts) >= 2 and len([v for v in row if v not in (None, "")]) >= 3 and not any(_number_like(v) for v in row):
+            if not prev_header:
+                heads = {}
+            for i, v in texts:  # a second header row right under the first adds to it ("Rent" over "Market")
+                heads[i] = f"{heads.get(i, '')} {v}".strip()
+            kinds = {i: column_kind(h) for i, h in heads.items()}
+            prev_header = True
+            out.append(list(row))
+            continue
+        prev_header = False
+        label = " ".join(_norm(str(v)) + (" %" if "%" in str(v) else "") for _, v in texts if not _value_like(v))
+        # A unit row is never a count row, even with "60% AMI" or "Occupied" in it.
+        unit_row = any(k == "unit" and i < len(row) and _unit_stand_in(row[i], StandIns()) is not row[i] for i, k in kinds.items())
+        count_row = not unit_row and bool(COUNT_ROW.search(label))
+        new = list(row)
+        for i, v in enumerate(row):
+            kind = kinds.get(i, "money")
+            if kind == "unit":
+                nv = _unit_stand_in(v, stand)
+                units += nv is not v
+            elif kind == "money" and not count_row:
+                nv = _scale_value(v, factor)
+                scaled += nv is not v
+            else:
+                nv = v
+            new[i] = nv
+        out.append(new)
+    if scaled:
+        notes.append(f"{where}: {scaled} dollar amount(s) multiplied by the hidden factor")
+    if units:
+        notes.append(f"{where}: {units} unit number(s) replaced with stand-ins")
+    return out
+
+
+def _expect_scaled(metric: str) -> bool:
+    """True when a metric is money (moves by the factor); False for counts, square feet and shares."""
+    m = metric.split(": ", 1)[-1]
+    if "%" in m:
+        return False
+    return not m.startswith(("Total units", "Occupied units", "Vacant units", "Non-revenue units", "Units ", "Leases ",
+                             "Month-to-month leases", "Subsidized / affordable units", "Total bedrooms", "Total rentable",
+                             "Average unit size", "Physical occupancy", "Economic occupancy", "Expense ratio",
+                             "Exposure", "Leased", "Vacant units, pre-leased"))
+
+
+def _numbers(data: bytes, name: str) -> tuple[str, dict[str, float], tuple[int, int]] | None:
+    """('rent roll' or 'T-12', metric name -> value, (errors, warnings)) for a file, or None if it reads as neither."""
     from .pipeline import process
 
     is_t12 = bool(re.search(r"t[\s_-]?12|ttm|operating|statement|p\s?&\s?l", name.lower()))
@@ -193,7 +352,8 @@ def _numbers(data: bytes, name: str) -> tuple[str, dict[str, float]] | None:
         nums = {f"{sec}: {m.name}": round(float(m.value), 6) for sec, m in rep.metrics
                 if isinstance(m.value, (int, float)) and not isinstance(m.value, bool)}
         if nums:
-            return label, nums
+            flags = rep.flags
+            return label, nums, (sum(f.severity == "error" for f in flags), sum(f.severity == "warning" for f in flags))
     return None
 
 
@@ -214,8 +374,26 @@ def property_names(data: bytes, name: str) -> list[str]:
     return found
 
 
-def scrub_file(data: bytes, name: str, extra_names: list[str] | None = None, stand: StandIns | None = None) -> ScrubResult:
-    stand = stand or StandIns()
+def scrub_file(data: bytes, name: str, extra_names: list[str] | None = None, stand: StandIns | None = None,
+               shape_only: bool = False, factor: float | None = None) -> ScrubResult:
+    """Scrub one file. shape_only also scales every dollar by one hidden factor and swaps unit numbers (see top).
+    factor is for tests; left out, a random one is drawn, and drawn again (up to 5 times) if cent rounding ever
+    tips a printed total past the parser's $1 tie-out tolerance."""
+    if not shape_only:
+        return _scrub_once(data, name, extra_names, stand or StandIns(), None)
+    tries = [factor] if factor is not None else [new_factor() for _ in range(5)]
+    res = None
+    for f in tries:
+        trial = StandIns(dict((stand or StandIns()).seen), dict((stand or StandIns()).counts))
+        res = _scrub_once(data, name, extra_names, trial, f)
+        if res.numbers_ok is not False:
+            break
+    if stand is not None:
+        stand.seen, stand.counts = trial.seen, trial.counts
+    return res
+
+
+def _scrub_once(data: bytes, name: str, extra_names: list[str] | None, stand: StandIns, factor: float | None) -> ScrubResult:
     suffix = Path(name).suffix.lower()
     notes: list[str] = []
     kept: list[str] = []
@@ -236,6 +414,8 @@ def scrub_file(data: bytes, name: str, extra_names: list[str] | None = None, sta
             raise ValueError(f"{name}: couldn't read the text of this CSV.")
         rows = [list(r) for r in csv.reader(io.StringIO(text))]
         new = _scrub_rows(rows, props, stand, name, notes, kept)
+        if factor is not None:
+            new = _shape_rows(new, factor, stand, name, notes)
         buf = io.StringIO()
         csv.writer(buf, lineterminator="\r\n").writerows(new)
         out = buf.getvalue().encode("utf-8-sig" if text.startswith("﻿") or data.startswith(b"\xef\xbb\xbf") else "utf-8")
@@ -245,6 +425,8 @@ def scrub_file(data: bytes, name: str, extra_names: list[str] | None = None, sta
             cells = [list(r) for r in ws.iter_rows()]
             rows = [[c.value for c in r] for r in cells]
             new = _scrub_rows(rows, props, stand, f"{name} [{ws.title}]", notes, kept)
+            if factor is not None:
+                new = _shape_rows(new, factor, stand, f"{name} [{ws.title}]", notes)
             for r_cells, r_new in zip(cells, new):
                 for c, v in zip(r_cells, r_new):
                     if type(c).__name__ == "MergedCell":
@@ -279,12 +461,30 @@ def scrub_file(data: bytes, name: str, extra_names: list[str] | None = None, sta
         ok = None
         notes.append(f"{name}: couldn't be read as a rent roll or T-12, so the numbers couldn't be checked before and after. Check them by eye.")
     else:
-        label, b = before
-        a = after[1] if after and after[0] == label else {}
-        moved = [k for k in b if k not in a or abs(a[k] - b[k]) > 1e-6]
+        label, b, b_flags = before
+        a, a_flags = (after[1], after[2]) if after and after[0] == label else ({}, (10**6, 10**6))
+        if factor is None:
+            moved = [k for k in b if k not in a or abs(a[k] - b[k]) > 1e-6]
+        else:
+            # Money moves by the factor. Each scaled cell is rounded to the cent, so a sum can drift a little: allow
+            # $1 or 1%, whichever is more (a misread column moves a figure by 10% or more: the factor is never
+            # within 0.1 of 1). Counts and square feet can't move at all; a share of two dollar sums (loss-to-lease %)
+            # only by that rounding: 0.02 points.
+            def off(k: str) -> bool:
+                if k not in a:
+                    return True
+                if _expect_scaled(k):
+                    return abs(a[k] - b[k] * factor) > max(1.0, abs(b[k] * factor) * 0.01)
+                return abs(a[k] - b[k]) > (1e-6 if float(b[k]).is_integer() else 2e-4)
+            moved = [k for k in b if off(k)]
+            if a_flags[0] > b_flags[0] or a_flags[1] > b_flags[1]:
+                moved.append("a new error or warning from the parser")
         ok = not moved
-        if ok:
+        if ok and factor is None:
             notes.append(f"{name}: numbers check passed: all {len(b)} {label} numbers the tool computes are the same before and after")
+        elif ok:
+            notes.append(f"{name}: numbers check passed: all {len(b)} {label} numbers the tool computes match: counts, square feet "
+                         "and percentages unchanged, every dollar figure moved by the same hidden factor, and no new flags")
         else:
             notes.append(f"{name}: NUMBERS CHECK FAILED, don't share this file: {len(moved)} number(s) changed, e.g. {moved[0]}")
     return ScrubResult(name, out, notes, ok, kept)
@@ -315,13 +515,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="oyu-scrub", description="Remove names, contact details and the property name from a rent roll or T-12, numbers untouched, so it can be shared.")
     ap.add_argument("files", nargs="+", type=Path, help=".xlsx or .csv files")
     ap.add_argument("--property", action="append", default=[], metavar="TEXT", help="Text to replace with 'Sample Property' (property name, address, owner). Repeat for more.")
+    ap.add_argument("--shape-only", action="store_true", help="Also multiply every dollar by one hidden random factor and replace unit numbers, keeping the layout. For sending a file outside your firm. Only send it if you're allowed to.")
     ap.add_argument("--out-dir", type=Path, default=None, help="Folder for the scrubbed copies (default: next to each file)")
     a = ap.parse_args(argv)
     stand = StandIns()
     failed = False
     for f in a.files:
         try:
-            res = scrub_file(f.read_bytes(), f.name, a.property, stand)
+            res = scrub_file(f.read_bytes(), f.name, a.property, stand, shape_only=a.shape_only)
         except (ValueError, OSError) as e:
             print(f"oyu-scrub: {e}", file=sys.stderr)
             failed = True
@@ -334,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
         if res.kept_text_columns:
             print(f"  - Left as they were (look before you share): {', '.join(res.kept_text_columns[:20])}")
         failed |= res.numbers_ok is False
+    if a.shape_only:
+        print("\nShape-only: dollars were scaled by a factor that isn't shown or saved anywhere. Totals still tie.")
     print("\nOpen each scrubbed file and look it over before you send it: no tool catches every name.")
     return 1 if failed else 0
 
