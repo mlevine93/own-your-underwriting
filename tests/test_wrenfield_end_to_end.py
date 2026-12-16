@@ -186,8 +186,8 @@ def test_scan_with_an_unreadable_rent_code_is_an_error():
 
 def test_scan_unit_number_out_of_order_names_both_units():
     units = [(str(101 + i), "rent") for i in range(25)]
-    units[10] = ("181", "rent")  # 111 misread as 181: the next unit, 112, now comes after a bigger number
+    units[10] = ("188", "rent")  # 111 misread as 188 (two digits off, so not renumbered): 112 now comes after a bigger number
     rr = parse_rent_roll(_charge_grid(units, scanned=True))
     bad = [x.message for x in rr.result.flags if "out of the report's order" in x.message]
-    assert bad == [next(m for m in bad if m.startswith("Unit 181 comes before Unit 112"))]
+    assert bad == [next(m for m in bad if m.startswith("Unit 188 comes before Unit 112"))]
     assert not [x for x in parse_rent_roll(_charge_grid(units, scanned=False)).result.flags if "out of the report's order" in x.message]
