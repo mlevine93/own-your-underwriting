@@ -5,7 +5,8 @@
 Needs openpyxl (to read the workbook back). Checks:
 1. the app starts, answers /health on 127.0.0.1, and only there;
 2. the Larkspur Flats sample goes through /process and comes back as a workbook with the right NOI;
-3. files given on the command line (or dropped on the icon) go through the command line instead, Excel and PDF.
+3. files given on the command line (or dropped on the icon) go through the command line instead: Excel, PDF, and
+   a scanned PDF read with OCR (on Windows, the Tesseract copy bundled next to the app).
 """
 
 from __future__ import annotations
@@ -108,6 +109,14 @@ def main(exe: str) -> int:
         noi = noi_in(out.read_bytes())
         assert abs(noi - EXPECTED["t12"]["noi"]) < 0.01, noi
         print(f"PDF: NOI {noi:,.2f} matches")
+        # A scanned T-12 (picture only) goes through OCR: the bundled Tesseract on Windows.
+        out = Path(d, "from-scan.xlsx")
+        r = subprocess.run([exe, "--t12", str(ROOT / "tests" / "fixtures" / "scan" / "larkspur-t12-scan.pdf"), "--out", str(out)],
+                           capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, (r.returncode, r.stdout[-2000:], r.stderr[-2000:])
+        noi = noi_in(out.read_bytes())
+        assert abs(noi - EXPECTED["t12"]["noi"]) < 0.01, noi
+        print(f"scanned PDF (OCR): NOI {noi:,.2f} matches")
     print("smoke test passed")
     return 0
 

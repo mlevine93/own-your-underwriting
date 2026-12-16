@@ -7,8 +7,10 @@ to the OCR program through a pipe and the words come back the same way. Nothing 
 ## What you need
 
 - The free OCR program **Tesseract** (Apache-2.0).
-  - Windows: install it from the UB Mannheim build (github.com/UB-Mannheim/tesseract/wiki), keeping the default folder
-    (`C:\Program Files\Tesseract-OCR`). The app finds it there.
+  - Windows app (the installer): nothing to do. Tesseract comes inside the app (`tesseract` folder in the install
+    folder, English only, its license notices in `tesseract\doc` and `TESSERACT-NOTICE.txt`).
+  - Windows with Python: install it from the UB Mannheim build (github.com/UB-Mannheim/tesseract/wiki), keeping the
+    default folder (`C:\Program Files\Tesseract-OCR`). The app finds it there.
   - Mac: `brew install tesseract`
   - Linux: `sudo apt install tesseract-ocr`
   - Somewhere else: set `OYU_TESSERACT` to the full path of the program.

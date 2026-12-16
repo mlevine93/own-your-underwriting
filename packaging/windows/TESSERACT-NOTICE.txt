@@ -1,0 +1,17 @@
+Tesseract OCR, bundled with Own Your Underwriting
+
+This folder holds Tesseract, the open-source OCR program Own Your Underwriting uses to read scanned PDF rent rolls,
+T-12s and A/R reports on this computer. Nothing is sent anywhere.
+
+Tesseract is licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Source: https://github.com/tesseract-ocr/tesseract
+This Windows build comes from the Universitätsbibliothek Mannheim (https://github.com/UB-Mannheim/tesseract/wiki),
+installed with Chocolatey ("choco install tesseract") when the app is built.
+
+The .dll files are the libraries that build of Tesseract loads (Leptonica, BSD 2-clause; image libraries such as
+libpng, libjpeg, libtiff, libwebp, zlib and others, each under its own open-source license). Their license texts
+are in the doc folder next to this file, as shipped with that build.
+
+The English language data (tessdata/eng.traineddata) is from https://github.com/tesseract-ocr/tessdata, Apache-2.0.
+
+Own Your Underwriting itself is AGPL-3.0-only; Tesseract is a separate program it runs, not part of its code.
