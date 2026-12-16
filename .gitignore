@@ -16,6 +16,8 @@ private/
 !tests/fixtures/intake/*.pdf
 # ...and the made-up Wrenfield Commons deal package, built by scripts/make_deal_package.py
 !samples/wrenfield-commons/*.pdf
+# ...and "office scans" of those, built by scripts/make_scan_samples.py
+!tests/fixtures/scan/*.pdf
 *.db
 
 # landing page

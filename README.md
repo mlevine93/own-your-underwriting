@@ -49,7 +49,7 @@ The honest catch: the same person built the test files and wrote the fixes, so a
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR); see [PDFs](#pdfs) below. It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page; scanned PDFs are read with OCR on your computer if you install the free Tesseract program. See [PDFs](#pdfs) below. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
@@ -146,7 +146,9 @@ Text-based PDFs (the kind you get from "Print to PDF" or a PM system's PDF expor
 
 What it flags instead of guessing: two numbers printed so close they run together, a value that lines up with no column, text printed on top of other text, pages with no text. Totals the file prints are tied out as usual, so a column it misreads shows up as a mismatch.
 
-What it refuses: scanned PDFs and photos (no text to read; it won't guess numbers from an image) and password-protected files. Export to Excel or CSV for those.
+Scanned PDFs (a picture of the report, no text in it) are read with OCR on your own computer, once you install the free Tesseract program; nothing is uploaded. On a scan every total is tied to the cent, a rent roll's per-unit charge totals are checked, and anything OCR couldn't read cleanly is flagged instead of used. Without Tesseract a scan is refused, never guessed at. How it works, what it can't check, and how well it reads: [docs/SCANNED.md](docs/SCANNED.md).
+
+What it refuses: password-protected files, and scans when Tesseract isn't installed. Export to Excel or CSV for those.
 
 Tested so far on synthetic PDFs only (`scripts/make_pdf_samples.py`), not yet on real PM-system PDFs.
 
@@ -156,7 +158,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Scanned rent rolls and T-12s (a picture of a report, with no text in it, is refused rather than guessed at), checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 

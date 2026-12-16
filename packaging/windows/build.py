@@ -35,6 +35,9 @@ args = [
     "--collect-data", "pdfminer",
     "--collect-data", "docx",
     "--collect-data", "pptx",
+    # pypdfium2 (renders scanned pages for OCR) ships the PDFium library as a binary next to its Python code.
+    "--collect-all", "pypdfium2",
+    "--collect-all", "pypdfium2_raw",
     "--hidden-import", "python_multipart",
     "--hidden-import", "multipart",
     # Not used by the desktop app; keeps the hosted version's billing and database code out of the bundle.

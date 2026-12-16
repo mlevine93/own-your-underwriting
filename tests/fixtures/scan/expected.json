@@ -1,0 +1,17 @@
+{
+  "larkspur-rent-roll-scan.pdf": {
+    "source": "tests/fixtures/pdf/larkspur-rent-roll.pdf",
+    "expected": "samples/expected.json",
+    "kind": "rent_roll"
+  },
+  "larkspur-t12-scan.pdf": {
+    "source": "tests/fixtures/pdf/larkspur-t12.pdf",
+    "expected": "samples/expected.json",
+    "kind": "t12"
+  },
+  "wrenfield-t12-scan.pdf": {
+    "source": "samples/wrenfield-commons/wrenfield-commons-t12.pdf",
+    "expected": "samples/wrenfield-commons/expected.json",
+    "kind": "t12"
+  }
+}

@@ -147,9 +147,13 @@ def test_ar_aging_ties_to_the_rent_roll():
 
 
 @pytest.mark.parametrize("name", ["rent-roll-scanned.pdf", "t12-scanned.pdf", "ar-aging-scanned.pdf"])
-def test_scanned_copies_are_refused_not_guessed(name):
+def test_scanned_copies_are_refused_without_ocr(name, monkeypatch):
+    """Without OCR on the computer a scan is refused, never guessed at. With it, tests/test_ocr.py reads them."""
+    from oyu import ocr
+
     if not f(name).exists():
         pytest.skip("scanned copies need pdftoppm to build")
+    monkeypatch.setattr(ocr, "missing", lambda: "Tesseract isn't installed")
     with pytest.raises(PdfError, match="scan"):
         read_path(f(name))
 
