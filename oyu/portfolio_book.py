@@ -144,9 +144,12 @@ def build_portfolio(pf: Portfolio) -> Book:
             _rent_roll_tab(book, x)
         if x.t_tab:
             _t12_tab(book, x)
+    from .portfolio_analytics import SHEET as AN_SHEET, analytics_tab
+
+    analytics_tab(book, pf, ps)
     _flags_tab(book, pf)
     _sources_tab(book, pf, ps)
-    order = ["Summary", DS, PORT, PF] + [t for x in ps for t in (x.rr_tab, x.t_tab) if t] + ["Flags", "Sources"]
+    order = ["Summary", DS, PORT, PF, AN_SHEET] + [t for x in ps for t in (x.rr_tab, x.t_tab) if t] + ["Flags", "Sources"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     return book
@@ -666,7 +669,10 @@ def _rent_roll_tab(book: Book, x: _P) -> None:
     ws = book.sheet(x.rr_tab)
     ws.cell(row=1, column=1, value=x.p.name or "Property name not printed").font = _font(NAVY, True, 12)
     ws.cell(row=2, column=1, value=f"Rent roll as read from {x.p.rr_from}. One row per unit; edit a status or rent here and the Portfolio tab follows.").font = _font(GREY, italic=True)
-    _header_row(ws, 5, ["Unit", "Status", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Lease end", "Source row"], {1, 2, 3, 8})
+    from .portfolio_analytics import EXTRA, extra_values
+
+    _header_row(ws, 5, ["Unit", "Status", "Floorplan", "Sq ft", "Market rent", "In-place rent", "Lease end", "Source row"]
+                + [h for _, h in EXTRA.values()], {1, 2, 3, 8, 10, 11, 12})
     for k, u in enumerate(x.units):
         r = DATA_TOP + k
         book.value(ws, r, 1, u.unit)
@@ -677,9 +683,12 @@ def _rent_roll_tab(book: Book, x: _P) -> None:
         book.value(ws, r, 6, u.rent, "#,##0.00")
         book.value(ws, r, 7, u.lease_end)
         book.value(ws, r, 8, u.row_ref, color=GREY)
+        for key, v in extra_values(u).items():  # read for the Rent Roll Analytics tab
+            col, _ = EXTRA[key]
+            book.value(ws, r, ord(col) - 64, v, "#,##0.00" if key in ("prior", "conc", "bal") else None)
     ws.freeze_panes = f"A{DATA_TOP}"
-    ws.auto_filter.ref = f"A5:H{x.rr_end}"
-    _widths(ws, [12, 13, 14, 9, 13, 13, 12, 26])
+    ws.auto_filter.ref = f"A5:O{x.rr_end}"
+    _widths(ws, [12, 13, 14, 9, 13, 13, 12, 26, 12, 10, 14, 11, 11, 12, 12])
 
 
 def _t12_tab(book: Book, x: _P) -> None:

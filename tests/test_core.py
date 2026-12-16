@@ -296,7 +296,7 @@ def test_classification_edge_cases(label, section, expected):
 def test_workbook_has_every_tab_and_traces_numbers():
     report = process(rent_roll=load("larkspur-flats-rent-roll.xlsx"), t12=load("larkspur-flats-t12.xlsx"), as_of=AS_OF)
     wb = load_workbook(io.BytesIO(to_workbook(report)))
-    assert wb.sheetnames == ["Summary", "Deal Summary", "Quick Underwrite", "Pro Forma", "Operating Build", "Unit Mix", "Rent Roll (clean)", "Lease Expirations", "Operating Statement", "T-12 (mapped)", "Reconciliation", "Flags", "Sources", "Model Link"]
+    assert wb.sheetnames == ["Summary", "Deal Summary", "Quick Underwrite", "Pro Forma", "Operating Build", "Unit Mix", "Rent Roll Analytics", "Rent Roll (clean)", "Lease Expirations", "Operating Statement", "T-12 (mapped)", "Reconciliation", "Flags", "Sources", "Model Link"]
     src = wb["Sources"]
     n = len(report.metrics)
     assert all(src.cell(row=r, column=3).value for r in range(2, n + 2))

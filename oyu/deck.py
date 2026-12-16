@@ -17,6 +17,8 @@ from .report import (
     Model,
     Table,
     _ref_span,
+    analytics_figs,
+    analytics_section,
     broker_tables,
     deal_figs,
     exit_cap_table,
@@ -174,7 +176,7 @@ def to_pptx(m: Model) -> bytes:
                 run.text = val
                 run.font.name, run.font.size = FONT, Pt(size)
                 run.font.bold = head or (c == 0 and val in ("Net operating income", "Total income", "Net rental income",
-                                                           "Total operating expenses", "Total / average"))
+                                                           "Total operating expenses", "Total / average", "Total"))
                 run.font.color.rgb = rgb(SURFACE if head else INK)
                 tf.paragraphs[0].alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
                 tc_pr = cell._tc.get_or_add_tcPr()
@@ -246,6 +248,28 @@ def to_pptx(m: Model) -> bytes:
         if um:
             table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), size=10, first_w=Inches(2.4))
         footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
+
+    # 3b. Rent roll analytics
+    an_figs, an_tables = analytics_section(m)
+    if port and an_tables:
+        t = an_tables[0]
+        s = new_slide("Rent roll analytics by property", "Leasing, rollover, concessions and delinquency from each property's rent roll")
+        row_h = min(Inches(0.36), int(Inches(4.7) / (len(t.rows) + 1)))
+        table(s, t, Inches(0.5), Inches(2.0), Inches(12.33), row_h=row_h, size=10, first_w=Inches(5.0))
+        footer(s, refs_of(t), "Rent roll analytics by property")
+    elif an_figs:
+        short = {f.label: f for f in analytics_figs(m, short=True)}
+        order = ["Leased %", "Trade-out, new leases", "Trade-out, recent leases", "New leases vs in-place (90 days)",
+                 "Recent leases vs in-place (90 days)", "Rent rolling in 90 days", "Concessions burning off (12 mo)",
+                 "Top 10 share of balances owed", "A/R over 60 days (current)", "Rent MTM or past lease end"]
+        pick = [short[k] for k in order if k in short][:4]
+        s = new_slide("Rent roll analytics", "Recent leases against the same floorplan, rent rolling soon, concessions and balances owed")
+        kpis(s, pick, Inches(2.0), cols=4, h=Inches(1.05))
+        lt = an_tables[0] if an_tables else None
+        if lt:
+            row_h = min(Inches(0.3), int(Inches(3.6) / (len(lt.rows) + 1)))
+            table(s, lt, Inches(0.5), Inches(3.3), Inches(12.33), row_h=row_h, size=10 if row_h >= Inches(0.26) else 8, first_w=Inches(3.0))
+        footer(s, refs_of(*pick, *([lt] if lt else [])), "Rent roll analytics")
 
     # 4. Operations
     tf = t12_figs(m)
