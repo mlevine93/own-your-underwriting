@@ -336,6 +336,11 @@ Your files are processed in memory and never stored.</p>
         report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         return await core.fill_response(report, template, fill_map, run_headers(store.team(team["id"]), ticket))
 
+    @app.post("/api/fill/suggest")
+    async def fill_suggest(request: Request, template: UploadFile | None = File(None)):
+        need(request)  # labels only; no run is counted and nothing is kept
+        return await core.suggest_response(template)
+
     @app.post("/api/mapping")
     async def mapping_file(request: Request, mapping: UploadFile | None = File(None), overrides: str | None = Form(None)):
         _, team = need(request)
