@@ -68,6 +68,9 @@ function render(d) {
   $("out-sub").textContent = (d.property ? d.property + ". " : "") + "From " + names + ".";
   const k = $("kpis"); k.replaceChildren();
   d.summary.forEach((s) => { const b = el("div", null, "kpi"); b.append(el("span", s.name), el("b", s.text)); k.append(b); });
+  const an = $("analytics"); an.replaceChildren();
+  (d.analytics || []).forEach((s) => { const b = el("div", null, "kpi"); b.title = s.name + ": " + s.how; b.append(el("span", s.short), el("b", s.text)); an.append(b); });
+  $("analytics-block").classList.toggle("hidden", !(d.analytics || []).length);
 
   const ct = $("checks"); ct.replaceChildren(head(["Check", "Result", "Detail"]));
   const body = el("tbody");
