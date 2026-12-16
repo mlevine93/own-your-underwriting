@@ -23,7 +23,7 @@ from .coa import Mapping
 from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
-from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides  # noqa: F401  (re-exported)
+from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides, workbook_name  # noqa: F401  (re-exported)
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
@@ -433,15 +433,6 @@ async def process_upload(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{workbook_name(report)}"'},
     )
-
-
-def workbook_name(report: Report) -> str:
-    """'<Property> underwriting.xlsx' when the files print a property name, else 'underwriting.xlsx'. Only plain
-    characters, so the header stays valid; the name itself comes from the files, never made up."""
-    from .review import _property_name
-
-    name = re.sub(r"[^A-Za-z0-9 .,&()'-]", "", _property_name(report) or "").strip(" .")[:80].strip()
-    return f"{name} underwriting.xlsx" if name else "underwriting.xlsx"
 
 
 @app.post("/api/scrub")
