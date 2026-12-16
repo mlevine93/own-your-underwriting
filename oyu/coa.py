@@ -30,6 +30,7 @@ CATEGORIES: list[tuple[str, str, str]] = [
     ("taxes", "Real estate taxes", "expense"),
     ("insurance", "Insurance", "expense"),
     ("unmapped_expense", "Unmapped expense (see Flags)", "expense"),
+    ("one_time", "One-time / non-recurring (left out of NOI)", "one_time"),
     ("below_line", "Below NOI (capex, reserves, debt, non-operating)", "below_line"),
 ]
 CATEGORY_NAMES = {k: n for k, n, _ in CATEGORIES}

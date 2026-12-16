@@ -3,6 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = (v) => (v === null || v === undefined ? "" : Math.round(v).toLocaleString("en-US"));
+const GROUPS = { income: "Income", expense: "Operating expenses", one_time: "One-time (left out of NOI)", below_line: "Below NOI" };
 const STATUSES = [["occupied", "Occupied"], ["vacant", "Vacant"], ["non_revenue", "Non-revenue (model, down, staff)"]];
 
 const files = { rentRoll: null, t12: null }; // { name, bytes: ArrayBuffer }
@@ -112,7 +113,7 @@ function drawLines() {
     const none = el("option", "-- not mapped --"); none.value = ""; sel.append(none);
     let group = null, og = null;
     d.categories.forEach((c) => {
-      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = group; sel.append(og); }
+      if (c.group !== group) { group = c.group; og = document.createElement("optgroup"); og.label = GROUPS[group] || group; sel.append(og); }
       const o = el("option", c.name); o.value = c.key; og.append(o);
     });
     sel.value = overrides[l.label] ?? l.category ?? "";

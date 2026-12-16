@@ -429,6 +429,16 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         elif category.startswith("unmapped"):
             flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it on the review screen or in a mapping file (oyu --export-mapping).", row[label_col].ref))
 
+        if category == "one_time":
+            side = {"income": "income", "expense": "expense"}.get(line_section or "")
+            if side:
+                flags.append(Flag("warning", "t12", f"'{label}' ({computed:,.0f}) is set aside as one-time: it stays in the tie-out to the file's own "
+                                  f"{'total income' if side == 'income' else 'total expenses'}, but it's left out of NOI and everything built on it. "
+                                  "Make sure it really won't recur.", row[label_col].ref))
+            else:
+                flags.append(Flag("warning", "t12", f"'{label}' is set aside as one-time, but the file doesn't say whether it's income or an expense, "
+                                  "so the tie-out to the file's totals leaves it out. Check the tie-out.", row[label_col].ref))
+
         items.append(LineItem(label, account, line_section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
 
     if not items:
@@ -510,6 +520,10 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
 
     noi_t12 = income_t12 - expense_t12
     noi_t3 = income_t3 - expense_t3
+    # One-time lines the user set aside: out of NOI, but still part of the file's own printed totals.
+    ot_inc = sum(i.total for i in items if i.category == "one_time" and i.section == "income")
+    ot_exp = sum(i.total for i in items if i.category == "one_time" and i.section == "expense")
+    n_ot = sum(1 for i in items if i.category == "one_time")
     item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
     m = result.metrics
     nri = [i for i in items if i.category == "gpr" or i.category in DEDUCTIONS]
@@ -538,17 +552,22 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     if units:
         m.append(Metric(f"NOI per unit ({annual})", noi_t12 * factor / units, f"NOI ({annual}) / {units} units from the rent roll"))
         m.append(Metric(f"Operating expenses per unit ({annual})", expense_t12 * factor / units, f"Operating expenses ({annual}) / {units} units"))
+    if n_ot:
+        m.append(Metric(f"One-time income set aside ({P})", ot_inc, "Income lines you marked one-time; in the file's total income, not in NOI" + ann_note))
+        m.append(Metric(f"One-time expenses set aside ({P})", ot_exp, "Expense lines you marked one-time; in the file's total expenses, not in NOI" + ann_note))
     below = sum(i.total for i in items if i.category == "below_line")
     if below:
         m.append(Metric(f"Below-NOI items ({P})", below, "Capex, reserves, debt service and non-operating lines; not in NOI" + ann_note))
 
-    for key, label, computed in (("income", "Total income", income_t12), ("expense", "Total operating expenses", expense_t12), ("noi", "NOI", noi_t12)):
+    with_ot = f", counting the {n_ot} one-time line(s) you set aside" if n_ot else ""
+    for key, label, computed in (("income", "Total income", income_t12 + ot_inc), ("expense", "Total operating expenses", expense_t12 + ot_exp),
+                                 ("noi", "NOI", noi_t12 + ot_inc - ot_exp)):
         if key in file_tot:
             ft, ref = file_tot[key]
             if abs(ft - computed) > tie_tol:
-                flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f} (difference {computed - ft:,.2f}).", ref))
+                flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f}{with_ot} (difference {computed - ft:,.2f}).", ref))
             else:
-                flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}).", ref))
+                flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}){with_ot}.", ref))
     if "noi" not in file_tot:
         flags.append(Flag("info", "t12", "The file has no NOI row to tie out against."))
 
