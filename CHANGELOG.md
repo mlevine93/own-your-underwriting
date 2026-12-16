@@ -37,6 +37,13 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Deal Summary tab, second in the workbook: one page with the file numbers (units, occupancy, in-place rent, NOI, flags), pricing and going-in cap, value at your target cap rate, debt (LTV, debt yield, DSCR, max loan and binding limit), base and downside returns. Every line links to the tab that works it out; only the value at your target cap is computed here. Blank inputs leave lines blank.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### Portfolio deals (Dec 16, 2026)
+- Several properties bought together: `oyu-portfolio` and the self-host page `/portfolio`. Each property is underwritten on its own, then rolled up into one live workbook: a Portfolio tab (one column per property plus the total), the price and loan split by NOI or units (or a price you type per property), a combined pro forma with one loan and a sale, and each property's own workbook alongside. See [docs/PORTFOLIO.md](docs/PORTFOLIO.md).
+- Files that hold several properties are split: `Property:` heading rows, a Property column, or one sheet per property. Every cell keeps its original reference. A Grand Total row or a Consolidated statement must tie to the properties added up, else an error flag.
+- Rent rolls pair with T-12s by the property name the files print, never by upload order; anything unpaired is flagged.
+- The IC memo, deck and saved deals read the portfolio workbook (a "Properties in the portfolio" section and slide).
+- Calder Valley Portfolio sample: three fictional properties in three export shapes, with an answer key (`scripts/make_portfolio_samples.py`).
+
 ### Offering memos: Broker vs Actual (Dec 15, 2026)
 - `oyu ... --om om.pdf` and an "Offering memo" field on the web page read a text-PDF OM or broker package with plain rules: units, year built, rentable sq ft, occupancy, asking price, price per unit / sq ft, in-place and pro forma cap rates, and the broker's financial summary by column (T-12 as reported, Year 1 pro forma...). Each number keeps its page and line.
 - A new "Broker vs Actual" tab shows them next to your rent roll and T-12 (live links), with the differences, plus the cap rate on the asking price at your own T-12 NOI. The IC memo and deck get a matching section and slide.

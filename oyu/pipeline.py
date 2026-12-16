@@ -69,12 +69,26 @@ def process(
 def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
-    flags: list[Flag] = []
     rr_grid = pick_sheet(read_sheets(*rent_roll)) if rent_roll else None
-    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
-    units = len(rr.units) if rr else None
     t12_grid = read_grid(*t12) if t12 else None
+    report = process_grids(rr_grid, t12_grid, as_of, mapping, unit_status)
+    report.inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
+    return report
+
+
+def process_grids(rr_grid, t12_grid, as_of=None, mapping=None, unit_status=None, rr_name: tuple[str, str] | None = None,
+                  t12_name: tuple[str, str] | None = None) -> Report:
+    """The same as process(), on grids already read (oyu/portfolio.py passes one property's rows cut from a bigger file).
+    rr_name / t12_name: the property name and its cell when the caller knows it better than the title rows (a
+    'Property:' heading). Thresholds come from the caller's `using()` block. Report.inputs is left for the caller."""
+    flags: list[Flag] = []
+    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
+    if rr is not None and rr_name:
+        rr.property_name = rr_name
+    units = len(rr.units) if rr else None
     tt = parse_t12(t12_grid, units=units, mapping=mapping) if t12_grid is not None else None
+    if tt is not None and t12_name:
+        tt.property_name = t12_name
     # What the PDF reader wasn't sure of (see oyu/pdf.py); empty for Excel and CSV.
     for source, grid in (("rent_roll", rr_grid), ("t12", t12_grid)):
         flags += [Flag(sev, source, msg, ref) for sev, msg, ref in getattr(grid, "notes", [])]
@@ -96,8 +110,7 @@ def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
         flags.append(Flag("warning", "t12", f"The rent roll says '{rr.property_name[0]}' ({rr.property_name[1]}) but the T-12 says '{tt.property_name[0]}'. Check both files are for the same property.", tt.property_name[1]))
     order = {"error": 0, "warning": 1, "info": 2}
     flags.sort(key=lambda f: order.get(f.severity, 3))
-    inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
-    return Report(rr, tt, flags, metrics, checks, inputs)
+    return Report(rr, tt, flags, metrics, checks, [])
 
 
 def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_client=None) -> None:

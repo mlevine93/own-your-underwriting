@@ -23,6 +23,8 @@ from .report import (
     operating_table,
     present,
     two_way_tables,
+    PORT_OPS_ROWS,
+    portfolio_table,
     pro_forma_table,
     rent_roll_figs,
     review_items,
@@ -52,6 +54,8 @@ def to_pptx(m: Model) -> bytes:
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     blank = prs.slide_layouts[6]
     d = deal_figs(m)
+    port = m.is_portfolio
+    keep = (lambda figs: [f for f in figs if f.ref]) if port else (lambda figs: figs)  # noqa: E731  a portfolio has no QU rows
     prop = m.text("Summary", "B5") or "Property name not printed in the files"
     as_of, period = m.text("Summary", "B6"), m.text("Summary", "B7")
     sources: list[tuple[str, list[str]]] = []  # (slide title, refs) for the last slide
@@ -222,26 +226,36 @@ def to_pptx(m: Model) -> bytes:
     kpis(s, g2, Inches(4.8))
     footer(s, refs_of(*g, *g2), "Deal at a glance")
 
-    # 3. Property and rent roll
+    # 3. Property and rent roll (a portfolio: the properties side by side)
     rr = {f.label: f for f in rent_roll_figs(m)}
-    pick = [rr[k] for k in ("Total units", "Physical occupancy", "Leased %", "Average in-place rent (occupied)", "Loss-to-lease %")]
-    pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)  # fits the tile
-    s = new_slide("Property and rent roll", f"From the rent roll as of {as_of or DASH}")
-    kpis(s, pick, Inches(2.0), cols=5)
-    um = unit_mix_table(m)
-    if um:
-        table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), size=10, first_w=Inches(2.4))
-    footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
+    pt = portfolio_table(m) if port else None
+    if pt:
+        pick = [m.find("Deal Summary", "Properties"), rr["Total units"], rr["Physical occupancy"], rr["Average in-place rent (occupied)"], rr["Loss-to-lease %"]]
+        pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)
+        s = new_slide("Properties in the portfolio", "Each property from its own files, and the price and loan split across them")
+        kpis(s, pick, Inches(2.0), cols=5)
+        row_h = min(Inches(0.3), int(Inches(3.4) / (len(pt.rows) + 1)))
+        table(s, pt, Inches(0.5), Inches(3.4), Inches(12.33), row_h=row_h, size=9, first_w=Inches(3.0))
+        footer(s, refs_of(*pick, pt), "Properties in the portfolio")
+    else:
+        pick = [rr[k] for k in ("Total units", "Physical occupancy", "Leased %", "Average in-place rent (occupied)", "Loss-to-lease %")]
+        pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)  # fits the tile
+        s = new_slide("Property and rent roll", f"From the rent roll as of {as_of or DASH}")
+        kpis(s, pick, Inches(2.0), cols=5)
+        um = unit_mix_table(m)
+        if um:
+            table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), size=10, first_w=Inches(2.4))
+        footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
 
     # 4. Operations
     tf = t12_figs(m)
     s = new_slide("In-place operations", f"Operating statement {period or DASH}, mapped to standard categories")
-    ot = operating_table(m)
+    ot = operating_table(m) or (portfolio_table(m, PORT_OPS_ROWS, "Operations by property") if port else None)
     if ot:
         row_h = min(Inches(0.3), int(Inches(4.85) / (len(ot.rows) + 1)))
         table(s, ot, Inches(0.5), Inches(2.0), Inches(7.9), row_h=row_h, size=9 if len(ot.rows) <= 16 else 8,
               first_w=Inches(3.1))
-    side = [tf[2], tf[3], tf[4], tf[5]]
+    side = keep([tf[2], tf[3], tf[4], tf[5]])
     for i, f in enumerate(side):
         kpi(s, Inches(8.75), Inches(2.0) + i * Inches(1.2), Inches(4.08), Inches(1.05), f, highlight=(i == 0))
     footer(s, refs_of(*([ot] if ot else []), *side), "In-place operations")
@@ -294,11 +308,12 @@ def to_pptx(m: Model) -> bytes:
     footer(s, refs_of(*([pf] if pf else [])), pf_title)
 
     # 6. Debt and returns
-    s = new_slide("Debt and returns", "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
-    debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    s = new_slide("Debt and returns", "Base case from the Pro Forma tab; debt from the Portfolio tab" if port else
+                  "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
+    debt = keep([d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]])
     debt += [f for f in (d["breakeven"],) if f.ref]
     debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
-    rets = [f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
+    rets = [f for f in (d["hold"],) if f.ref] + keep([d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]])
     rets += present(d["lp_irr"], d["lp_em"], d["gp_irr"], d["gp_promote"])
     va = present(d["va_proven"], d["va_uw"])
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])

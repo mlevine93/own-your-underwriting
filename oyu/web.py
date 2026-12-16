@@ -28,10 +28,13 @@ from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_pa
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
 MAX_REQUEST_BYTES = 3 * MAX_BYTES + 1024 * 1024
+# A portfolio request (/api/portfolio...) carries up to this many rent roll and T-12 files together.
+MAX_PORTFOLIO_FILES = 12
+MAX_PORTFOLIO_BYTES = MAX_PORTFOLIO_FILES * MAX_BYTES + 1024 * 1024
 
 # Starlette writes any uploaded file over 1 MB to a temp file on disk. Raise that line above the
 # largest request we accept, so an upload always stays in memory (UploadLimit below enforces the cap).
-MultiPartParser.spool_max_size = MAX_REQUEST_BYTES + 1
+MultiPartParser.spool_max_size = max(MAX_REQUEST_BYTES, MAX_PORTFOLIO_BYTES) + 1
 
 
 class UploadLimit:
@@ -52,8 +55,9 @@ class UploadLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
+        cap = MAX_PORTFOLIO_BYTES if scope.get("path", "").startswith(("/api/portfolio", "/api/deals/from-portfolio")) and self.max_bytes == MAX_REQUEST_BYTES else self.max_bytes
         length = dict(scope.get("headers") or []).get(b"content-length")
-        if length is not None and length.isdigit() and int(length) > self.max_bytes:
+        if length is not None and length.isdigit() and int(length) > cap:
             return await self._too_big()(scope, receive, send)
         chunks, total, more = [], 0, True
         while more:
@@ -62,7 +66,7 @@ class UploadLimit:
                 return
             body = message.get("body", b"")
             total += len(body)
-            if total > self.max_bytes:
+            if total > cap:
                 return await self._too_big()(scope, receive, send)
             chunks.append(body)
             more = message.get("more_body", False)
@@ -88,7 +92,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
-<form id="f" action="/process" method="post" enctype="multipart/form-data">
+{portfolio_link}<form id="f" action="/process" method="post" enctype="multipart/form-data">
 <h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
 <label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
@@ -319,19 +323,25 @@ SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes long
 
 
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
-                deals_offer: bool = False) -> str:
+                deals_offer: bool = False, portfolio: bool | None = None) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
     folder only) adds the "Your deals" link and the "Save to my deals" button; the hosted app never sets it."""
     report = scrub if report is None else report
+    portfolio = scrub if portfolio is None else portfolio  # self-host only, like the scrub tool
     if deals and not topbar:
         topbar = DEALS_TOPBAR
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
         topbar = DEALS_OFFER_TOPBAR
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
             .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
-            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals)))
+            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals))
+            .replace("{portfolio_link}", PORTFOLIO_LINK if portfolio else ""))
+
+
+PORTFOLIO_LINK = '<p class="muted">Buying several properties together? <a href="/portfolio">Underwrite a portfolio</a>: one rent roll and T-12 per property, or files that hold several.</p>\n'
+
 
 
 OM_TIP = " If you added the OM and it prints an asking price, that price is on the Broker vs Actual tab."
@@ -912,4 +922,138 @@ document.getElementById('on').addEventListener('submit', async e => {
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (x) {} st.textContent = m; return; }
   location.href = '/deals';
 });
+</script></body></html>"""
+
+
+# ---------------------------------------------------------------- portfolio (self-host only)
+
+
+async def _portfolio(rent_rolls: list[UploadFile], t12s: list[UploadFile], as_of: str | None, mapping: UploadFile | None,
+                     thresholds: UploadFile | None, name: str | None):
+    from .coa import DEFAULT_MAPPING, load_mapping
+    from .portfolio import process_portfolio
+
+    files = [f for f in (rent_rolls or []) + (t12s or []) if f is not None and f.filename]
+    if len(files) > MAX_PORTFOLIO_FILES:
+        raise HTTPException(422, f"Up to {MAX_PORTFOLIO_FILES} files at once. A file can hold several properties.")
+    rr = [x for x in [await _read(f) for f in rent_rolls or []] if x]
+    tt = [x for x in [await _read(f) for f in t12s or []] if x]
+    mf = await _read(mapping)
+    thf = await _read(thresholds)
+    try:
+        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
+        th = load_thresholds(thf[0]) if thf else None
+        return process_portfolio(rent_rolls=rr, t12s=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, thresholds=th,
+                                 name=(name or "")[:120])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/portfolio", response_class=HTMLResponse)
+def portfolio_page() -> str:
+    from .deals import workspace_from_env
+
+    on = workspace_from_env() is not None
+    return (PORTFOLIO_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__)
+            .replace("{save_deal}", '<button class="secondary" id="save-deal" type="button">Save to my deals</button>' if on else ""))
+
+
+@app.post("/api/portfolio/review")
+async def portfolio_review(rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                           as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                           thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> JSONResponse:
+    """What the files hold, before the download: each property, where its rows came from, its headline numbers and the flags."""
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    props = []
+    for p in pf.properties:
+        mv = {m.name: m.value for _, m in p.report.metrics}
+        noi = next((v for k, v in mv.items() if k.startswith("NOI (T-") and "T-3" not in k), None)
+        props.append({"name": p.name, "rent_roll": p.rr_from, "t12": p.t12_from, "units": mv.get("Total units"),
+                      "occupancy": mv.get("Physical occupancy"), "noi": noi,
+                      "errors": sum(f.severity == "error" for f in p.report.flags), "warnings": sum(f.severity == "warning" for f in p.report.flags)})
+    flags = [{"property": prop, "severity": f.severity, "message": f.message, "ref": f.ref} for prop, f in pf.all_flags if f.severity != "info"]
+    flags += [{"property": "Portfolio", "severity": f.severity, "message": f.message, "ref": f.ref} for f in pf.flags if f.severity == "info"]
+    return JSONResponse({"properties": props, "flags": flags, "errors": len(pf.errors)})
+
+
+@app.post("/api/portfolio")
+async def portfolio_download(rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                             as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                             thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> Response:
+    """A zip: the portfolio workbook, and each property's own workbook under properties/. Nothing is kept."""
+    from .portfolio_cli import portfolio_zip
+
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    data, fname = portfolio_zip(pf)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@app.post("/api/deals/from-portfolio")
+async def deals_save_from_portfolio(request: Request, rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                                    as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                                    thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> JSONResponse:
+    """Save the portfolio workbook these files make as a new Screening deal (the workbook only, never the files)."""
+    from .portfolio_book import to_portfolio_workbook
+
+    _changing(request)
+    ws = _workspace()
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    data = to_portfolio_workbook(pf)
+    return JSONResponse(_deal_call(lambda: ws.save(data, "portfolio underwriting.xlsx", name=name or None, stage="screening")))
+
+
+PORTFOLIO_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portfolio · Own Your Underwriting</title>
+{style}</head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><a href="/">One property</a></span></div>
+<h1>Underwrite a portfolio</h1>
+<p class="lead">Several properties bought together. Add every rent roll and T-12: one file per property, or a file that holds several
+(a multi-property export with a heading or a Property column for each, or one sheet per property). Each rent roll is paired with its
+T-12 by the property name the files print. You get one portfolio workbook (each property side by side, the totals, the price and loan
+split across them, and a combined pro forma) plus each property's own full workbook.</p>
+<form id="f" action="/api/portfolio" method="post" enctype="multipart/form-data">
+<label>Rent rolls <small>.xlsx, .csv or PDF; pick several at once</small><input type="file" name="rent_roll" multiple accept=".xlsx,.csv,.pdf"></label>
+<label>T-12s <small>.xlsx, .csv or PDF; pick several at once</small><input type="file" name="t12" multiple accept=".xlsx,.csv,.pdf"></label>
+<label>Portfolio name <small>optional; blank = the property names as the files print them</small><input type="text" name="name" maxlength="120"></label>
+<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
+<label>Rent roll as-of date <small>optional; if blank, the date printed on each rent roll is used</small><input type="date" name="as_of"></label>
+<label>Your mapping file <small>optional .csv</small><input type="file" name="mapping" accept=".csv"></label>
+<label>Your thresholds file <small>optional .csv</small><input type="file" name="thresholds" accept=".csv"></label>
+</div></details>
+<div class="actions"><button type="button" id="review-btn">Review</button><button type="submit" class="secondary">Download workbooks (.zip)</button>{save_deal}</div>
+</form>
+<div id="status" class="muted"></div>
+<div id="out" class="hidden">
+<h2>Properties</h2><p class="muted">Check each rent roll found its T-12. A property with only one of the two is flagged below.</p>
+<div class="table-scroll"><table id="props"></table></div>
+<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet (for example, a file's grand total that doesn't match its properties). Warnings need a human look.</p>
+<div class="table-scroll"><table id="flags"></table></div>
+</div>
+<footer>Files are read in memory and never kept. Open source under AGPLv3, v{version}.</footer></main>
+<script>
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+const f = document.getElementById('f'), st = document.getElementById('status');
+const money = v => v === null || v === undefined ? '-' : '$' + Math.round(v).toLocaleString();
+const row = (cells, head) => { const tr = el('tr'); cells.forEach(c => tr.append(el(head ? 'th' : 'td', c))); return tr; };
+async function send(url, headers) {
+  st.textContent = 'Reading the files...';
+  const r = await fetch(url, {method: 'POST', body: new FormData(f), headers: headers || {}});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return null; }
+  st.textContent = ''; return r.json();
+}
+document.getElementById('review-btn').onclick = async () => {
+  const d = await send('/api/portfolio/review'); if (!d) return;
+  const p = document.getElementById('props'); p.replaceChildren(row(['Property', 'Units', 'Occupancy', 'NOI', 'Rent roll from', 'T-12 from', 'Flags'], true));
+  d.properties.forEach(x => p.append(row([x.name || 'Not printed', x.units ?? '-', x.occupancy == null ? '-' : (x.occupancy * 100).toFixed(1) + '%',
+    money(x.noi), x.rent_roll || 'None', x.t12 || 'None', `${x.errors} error(s), ${x.warnings} warning(s)`])));
+  const fl = document.getElementById('flags'); fl.replaceChildren(row(['', 'Property', 'What to check', 'Cell'], true));
+  d.flags.forEach(x => { const tr = row([x.severity, x.property, x.message, x.ref]); tr.firstChild.className = 'sev-' + x.severity; fl.append(tr); });
+  document.getElementById('out').classList.remove('hidden');
+};
+const save = document.getElementById('save-deal');
+if (save) save.onclick = async () => {
+  const d = await send('/api/deals/from-portfolio', {'X-OYU-Deals': '1'}); if (!d) return;
+  st.replaceChildren(el('span', `Saved ${d.name} as a Screening deal (the portfolio workbook only, not your files). `));
+  const a = el('a', 'See your deals'); a.href = '/deals'; st.append(a);
+};
 </script></body></html>"""
