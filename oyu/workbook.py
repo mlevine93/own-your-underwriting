@@ -864,6 +864,24 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
     line(r, "Net operating income", [inc_m[i] - exp_m[i] for i in range(n)], [f"{col}{ir}-{col}{er}" for col in month_cols], None, bold=True,
          border=NOI_BORDER, pct_of=(f"${T12C}$__INC__", income_t12))
     r += 2
+    one_time = [it for it in t.items if it.category == "one_time"]
+    if one_time:
+        # Lines the user set aside as one-time: shown here, left out of NOI, added back only in the tie-out below.
+        c = ws.cell(row=r, column=1, value="One-time items you set aside (in the file's totals, not in NOI)")
+        c.font, c.fill = _font(NAVY, True), SECTION_FILL
+        for col in range(2, ncols + 1):
+            ws.cell(row=r, column=col).fill = SECTION_FILL
+        r += 1
+        a = f'"{CATEGORY_NAMES["one_time"]}"'
+        sec_rng = f"{q(MAP_SHEET)}!$D$2:$D${last}"
+        for side, label in (("income", "One-time income"), ("expense", "One-time expenses")):
+            its = [it for it in one_time if it.section == side]
+            ctx.os_row[f"one_time_{side}"] = r
+            line(r, label, [sum(it.months[i] or 0.0 for it in its) for i in range(n)],
+                 [f'SUMIFS({q(MAP_SHEET)}!{get_column_letter(5 + i)}$2:{get_column_letter(5 + i)}${last},{cat_rng},{a},{sec_rng},"{side}")' for i in range(n)],
+                 (f'COUNTIFS({cat_rng},{a},{sec_rng},"{side}")', len(its)))
+            r += 1
+        r += 1
     c = ws.cell(row=r, column=1, value="Below NOI (not in NOI)")
     c.font, c.fill = _font(NAVY, True), SECTION_FILL
     for col in range(2, ncols + 1):
@@ -907,13 +925,20 @@ def _operating_statement_tab(book: Book, ctx: Ctx) -> None:
         c.font, c.alignment = _font(bold=True), Alignment(horizontal="right" if col < 9 else "left", indent=0 if col < 9 else 1)
         ws.merge_cells(start_row=r, start_column=col, end_row=r, end_column=col + 1)
     r += 1
-    computed = {"income": sum(inc_m), "expense": sum(exp_m), "noi": sum(inc_m) - sum(exp_m)}
+    ot_inc = sum(it.total for it in t.items if it.category == "one_time" and it.section == "income")
+    ot_exp = sum(it.total for it in t.items if it.category == "one_time" and it.section == "expense")
+    computed = {"income": sum(inc_m) + ot_inc, "expense": sum(exp_m) + ot_exp, "noi": sum(inc_m) - sum(exp_m) + ot_inc - ot_exp}
+    oti, ote = ctx.os_row.get("one_time_income"), ctx.os_row.get("one_time_expense")
+    add_back = {"income": f"+{T12C}{oti}" if oti else "", "expense": f"+{T12C}{ote}" if ote else "",
+                "noi": (f"+{T12C}{oti}-{T12C}{ote}" if oti else "")}
+    if oti:
+        ws.cell(row=r - 1, column=13, value="Mapped total adds back the one-time items set aside above").font = _font(GREY, italic=True)
     for key, label in (("income", "Total income"), ("expense", "Total operating expenses"), ("noi", "Net operating income")):
         ws.cell(row=r, column=1, value=label)
         if key in t.printed_totals:
             ft, ref = t.printed_totals[key]
             book.value(ws, r, 3, ft, MONEY2)
-            book.formula(ws, r, 5, f"{T12C}{ctx.os_row[key]}", computed[key], MONEY2)
+            book.formula(ws, r, 5, f"{T12C}{ctx.os_row[key]}{add_back[key]}", computed[key], MONEY2)
             book.formula(ws, r, 7, f"E{r}-C{r}", computed[key] - ft, MONEY2)
             book.formula(ws, r, 9, f'IF(ABS(G{r})<=1,"Ties","DOES NOT TIE")', "Ties" if abs(ft - computed[key]) <= 1.0 else "DOES NOT TIE")
             book.value(ws, r, 11, ref, color=GREY)

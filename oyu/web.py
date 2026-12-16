@@ -178,6 +178,7 @@ function render(d, scroll) {
   drawLines(); drawUnits();
   if (scroll) document.getElementById('summary-title').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
+const GROUPS = {income: 'Income', expense: 'Operating expenses', one_time: 'One-time (left out of NOI)', below_line: 'Below NOI'};
 const STATUSES = [['occupied', 'Occupied'], ['vacant', 'Vacant'], ['non_revenue', 'Non-revenue (model, down, staff)']];
 function drawUnits() {
   const d = lastData, all = document.getElementById('show-all-units').checked, t = document.getElementById('units'); t.replaceChildren();
@@ -205,7 +206,7 @@ function drawLines() {
     const sel = document.createElement('select');
     const none = el('option', '-- not mapped --'); none.value = ''; sel.append(none);
     let group = null, og = null;
-    d.categories.forEach(c => { if (c.group !== group) { group = c.group; og = document.createElement('optgroup'); og.label = group; sel.append(og); }
+    d.categories.forEach(c => { if (c.group !== group) { group = c.group; og = document.createElement('optgroup'); og.label = GROUPS[group] || group; sel.append(og); }
       const o = el('option', c.name); o.value = c.key; og.append(o); });
     sel.value = overrides[l.label] ?? l.category ?? '';
     sel.onchange = () => { if (sel.value) overrides[l.label] = sel.value; else delete overrides[l.label]; };
