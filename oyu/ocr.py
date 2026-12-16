@@ -75,11 +75,24 @@ class Word:
     malformed: bool = False  # looks like a number but isn't shaped like one even after the re-read: kept as text
 
 
+def bundled_dir() -> str | None:
+    """The copy of Tesseract the Windows app ships with (packaging/windows/build.py puts it in a 'tesseract' folder
+    next to the app), or None when not running as that app or the folder isn't there."""
+    if not getattr(sys, "frozen", False):
+        return None
+    d = os.path.join(os.path.dirname(sys.executable), "tesseract")
+    return d if os.path.exists(os.path.join(d, "tesseract.exe")) else None
+
+
 def tesseract_path() -> str | None:
-    """The Tesseract program: OYU_TESSERACT if set, else on PATH, else the usual Windows install folder."""
+    """The Tesseract program: OYU_TESSERACT if set, else the copy bundled with the Windows app, else on PATH,
+    else the usual Windows install folder."""
     env = os.environ.get("OYU_TESSERACT")
     if env:
         return env if os.path.exists(env) else None
+    bundled = bundled_dir()
+    if bundled:
+        return os.path.join(bundled, "tesseract.exe")
     found = shutil.which("tesseract")
     if found:
         return found
@@ -187,6 +200,9 @@ def _run(img, args: list[str]) -> str:
     buf = io.BytesIO()
     img.save(buf, "PNG")
     env = dict(os.environ, OMP_THREAD_LIMIT="1")
+    bundled = bundled_dir()
+    if bundled and exe.startswith(bundled):
+        env["TESSDATA_PREFIX"] = os.path.join(bundled, "tessdata")  # its language data, not some other install's
     proc = subprocess.run([exe, "stdin", "stdout", *args], input=buf.getvalue(), capture_output=True, env=env, timeout=300)
     if proc.returncode != 0:
         raise OcrUnavailable("Tesseract couldn't read the page: " + proc.stderr.decode("utf-8", "replace").strip()[:200])

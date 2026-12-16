@@ -260,3 +260,38 @@ def test_tesseract_path_from_env(monkeypatch, tmp_path):
     assert ocr.tesseract_path() == str(exe)
     monkeypatch.setenv("OYU_TESSERACT", str(tmp_path / "missing.exe"))
     assert ocr.tesseract_path() is None
+
+
+def test_windows_app_uses_its_bundled_tesseract(monkeypatch, tmp_path):
+    """The Windows app ships Tesseract in a 'tesseract' folder next to its exe (packaging/windows/build.py)."""
+    app = tmp_path / "OwnYourUnderwriting"
+    (app / "tesseract" / "tessdata").mkdir(parents=True)
+    (app / "tesseract" / "tesseract.exe").write_text("")
+    monkeypatch.delenv("OYU_TESSERACT", raising=False)
+    monkeypatch.setattr(ocr.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ocr.sys, "executable", str(app / "OwnYourUnderwriting.exe"))
+    assert ocr.bundled_dir() == str(app / "tesseract")
+    assert ocr.tesseract_path() == str(app / "tesseract" / "tesseract.exe")
+
+    seen = {}
+
+    class Done:
+        returncode, stdout, stderr = 0, b"ok", b""
+
+    def fake_run(cmd, **kw):
+        seen.update(cmd=cmd, env=kw["env"])
+        return Done()
+
+    monkeypatch.setattr(ocr.subprocess, "run", fake_run)
+    from PIL import Image
+    assert ocr._run(Image.new("L", (4, 4), 255), ["--psm", "6"]) == "ok"
+    assert seen["cmd"][0] == str(app / "tesseract" / "tesseract.exe")
+    assert seen["env"]["TESSDATA_PREFIX"] == str(app / "tesseract" / "tessdata")
+
+
+def test_bundled_tesseract_only_inside_the_windows_app(monkeypatch, tmp_path):
+    monkeypatch.setattr(ocr.sys, "frozen", False, raising=False)
+    assert ocr.bundled_dir() is None
+    monkeypatch.setattr(ocr.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(ocr.sys, "executable", str(tmp_path / "OwnYourUnderwriting.exe"))  # no tesseract folder
+    assert ocr.bundled_dir() is None
