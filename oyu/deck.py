@@ -246,7 +246,9 @@ def to_pptx(m: Model) -> bytes:
         kpis(s, pick, Inches(2.0), cols=5)
         um = unit_mix_table(m)
         if um:
-            table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), size=10, first_w=Inches(2.4))
+            # Rows 3.5" down to 6.85", clear of the footer at 7.0"; the header wraps to two lines, so it counts as 1.5 rows.
+            row_h = min(Inches(0.32), int(Inches(3.3) / (len(um.rows) + 1.5)))
+            table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), row_h=row_h, size=10 if row_h >= Inches(0.27) else 8, first_w=Inches(2.4))
         footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
 
     # 3b. Rent roll analytics

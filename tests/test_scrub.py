@@ -137,6 +137,17 @@ def test_command_line_writes_a_scrubbed_copy_next_to_the_file(tmp_path):
     assert f.read_bytes() == original  # the original is left alone
 
 
+def test_command_line_out_dir_is_made_and_a_file_name_is_a_plain_error(tmp_path, capsys):
+    """QA pass, Dec 16: `oyu-scrub file --out x.xlsx` used to end in a traceback (argparse reads --out as --out-dir)."""
+    f = tmp_path / "rent-roll.xlsx"
+    f.write_bytes(fake_rent_roll())
+    with pytest.raises(SystemExit):
+        main([str(f), "--out", str(tmp_path / "copy.xlsx")])
+    assert "takes a folder" in capsys.readouterr().err
+    assert main([str(f), "--out-dir", str(tmp_path / "new" / "folder")]) == 0
+    assert (tmp_path / "new" / "folder" / "rent-roll (scrubbed).xlsx").exists()
+
+
 def test_web_scrub_returns_the_copy_and_notes_and_hosted_page_leaves_it_out():
     import json
 

@@ -345,3 +345,25 @@ def test_two_way_grid_and_value_add_rows():
     prs = Presentation(io.BytesIO(to_pptx(m)))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
     assert "Sensitivity" in texts[7] and "Equity multiple by price and exit cap" in texts[7]
+
+
+def test_deck_unit_mix_table_stays_above_the_footer():
+    """Wrenfield has 10 floorplans: the unit mix table on "Property and rent roll" must end above the footer line
+    (7.0"), not run over it (QA pass, Dec 16). Row count from samples/wrenfield-commons/ANSWER_KEY.md: 5 floorplans,
+    each Classic or Reno = 10 rows plus the total row."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from oyu.deck import to_pptx
+
+    w = ROOT / "samples" / "wrenfield-commons"
+    rep = process(rent_roll=((w / "wrenfield-commons-rent-roll.xlsx").read_bytes(), "wrenfield-commons-rent-roll.xlsx"),
+                  t12=((w / "wrenfield-commons-t12.xlsx").read_bytes(), "wrenfield-commons-t12.xlsx"))
+    prs = Presentation(io.BytesIO(to_pptx(Model(to_workbook(rep), "wrenfield.xlsx"))))
+    slide = next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text == "Property and rent roll" for sh in s.shapes))
+    tables = [sh for sh in slide.shapes if sh.has_table]
+    assert len(tables) == 1 and len(tables[0].table.rows) == 12  # header + 10 floorplans + total
+    t = tables[0]
+    # The header wraps to two lines, so give it 1.5 rows when checking the bottom edge.
+    bottom = t.top + sum(r.height for r in t.table.rows) + t.table.rows[1].height // 2
+    assert bottom <= Inches(6.9)
