@@ -1,6 +1,6 @@
 """Build the double-click app with PyInstaller: dist/OwnYourUnderwriting/OwnYourUnderwriting(.exe).
 
-    pip install . "pyinstaller==6.22.3"
+    pip install ".[ai]" "pyinstaller==6.22.3"
     python packaging/windows/build.py
 
 Works on Windows (the real target) and on Linux/macOS (used to check the packaging in CI). The Windows
@@ -21,6 +21,15 @@ import sys
 from pathlib import Path
 
 import PyInstaller.__main__
+
+# The app imports these only when a feature is used (IC memo, deck, the optional AI reader), so PyInstaller would
+# quietly leave out any that aren't installed here and the feature would fail on the user's computer. Stop instead.
+NEEDED = {"docx": "python-docx", "pptx": "python-pptx", "pdfminer": "pdfminer.six", "pypdfium2": "pypdfium2", "anthropic": "anthropic (pip install \".[ai]\")"}
+for mod, pkg in NEEDED.items():
+    try:
+        __import__(mod)
+    except ImportError:
+        sys.exit(f"Can't build: {pkg} isn't installed, and the app needs it. Run: pip install \".[ai]\" pyinstaller")
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -52,6 +61,10 @@ args = [
     "--exclude-module", "stripe",
     "--exclude-module", "sqlalchemy",
     "--exclude-module", "tkinter",
+    # Dev tools that can get pulled in from the build machine's Python; the app never uses them.
+    "--exclude-module", "pytest",
+    "--exclude-module", "mypy",
+    "--exclude-module", "numpy",
 ]
 if sys.platform == "win32":
     args += ["--version-file", str(ROOT / "build" / "version-info.txt")]
