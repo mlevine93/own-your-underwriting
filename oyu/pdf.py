@@ -42,6 +42,8 @@ OCR_SEGMENT_GAP = 1.2
 # dropped as a scanner speck if it lands between them.
 OCR_FAINT = 60.0
 _PAGE_RE = re.compile(r"\bpage\s+\d+(\s*(of|/)\s*\d+)?\b", re.I)
+# The same footer as OCR reads it: "Page 1 of 3" comes back as "Page iol3" or "Page l of 3" (1 -> i/l/|, f -> l/1).
+_OCR_PAGE_RE = re.compile(r"^\s*page\s*[\dil|!]{1,3}\s*[o0][fl1]?\s*[\dil|!]{1,3}\s*$", re.I)
 
 
 class PdfGrid(list):
@@ -212,6 +214,9 @@ def _is_furniture(line: _Line, first_page_texts: set[str]) -> bool:
     on page 2 reads exactly like a row on page 1 and must not be dropped."""
     if any(_PAGE_RE.search(s.text) for s in line.segs):
         return True
+    if line.ocr and (line.top < BAND * line.page_height or line.top > (1 - BAND) * line.page_height) and any(
+            _OCR_PAGE_RE.match(s.text) for s in line.segs):
+        return True  # a misread page number at the top or bottom of a scanned page
     if line.page > 1 and line.ocr and (line.top < BAND * line.page_height or line.top > (1 - BAND) * line.page_height):
         # A scan reads the same title slightly differently on each page: close enough to a page-1 line is a match.
         # Only lines without a standalone amount, so a data row is never dropped.

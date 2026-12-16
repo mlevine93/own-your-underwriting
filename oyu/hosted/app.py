@@ -303,7 +303,7 @@ Your files are processed in memory and never stored.</p>
                      f"<small>({n} saved line{'s' if n != 1 else ''} applied automatically; manage them on your Account page)</small></label>")
         else:
             extra = "<p class='muted' style='margin:0'>Pro and Team save your re-maps, so the next T-12 from the same manager maps itself.</p>"
-        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False))
+        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False, scans=False))
 
     @app.post("/api/review")
     async def review(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),

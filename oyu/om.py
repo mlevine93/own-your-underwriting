@@ -240,9 +240,34 @@ def _show(v: float, key: str) -> str:
     return f"${v:,.0f}"
 
 
-def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, occupancy: float | None) -> list[Flag]:
-    """Where the broker's numbers differ from your own files. Warnings, never changes."""
+PF_LINE_NAMES = {"taxes": "taxes", "insurance": "insurance", "expense": "total operating expenses"}
+
+
+def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, occupancy: float | None,
+                  t12_lines: dict[str, float] | None = None) -> list[Flag]:
+    """Where the broker's numbers differ from your own files. Warnings, never changes.
+
+    t12_lines: your T-12's taxes / insurance / total operating expenses (positive). A broker projection below what the
+    property actually spent, or taxes that barely move although the OM prices a sale, is the usual place an OM is rosy."""
     out: list[Flag] = []
+    from .thresholds import current
+
+    reassess = current()["om_tax_reassess_share"]
+    for col in om.columns:
+        if not PROJECTED_HEADER.search(col) or ACTUAL_HEADER.search(col):
+            continue
+        for key, name in PF_LINE_NAMES.items():
+            line, mine = om.lines.get(key), (t12_lines or {}).get(key)
+            if not line or col not in line.values or not mine:
+                continue
+            b, ref = abs(line.values[col][0]), line.values[col][1]
+            if b < mine - 1:
+                out.append(Flag("warning", "om", f"The OM's {col} {name} ({b:,.0f}) is below your T-12 ({mine:,.0f}; {b - mine:+,.0f}, "
+                                f"{(b - mine) / mine:+.1%}). Ask what it's based on before using it.", ref))
+            elif key == "taxes" and reassess is not None and "price" in om.facts and b < mine * (1 + reassess):
+                out.append(Flag("warning", "om", f"The OM's {col} taxes ({b:,.0f}) are {(b - mine) / mine:+.1%} over your T-12 ({mine:,.0f}), "
+                                f"but the OM prices a sale ({om.facts['price'].value:,.0f}). A sale often resets the assessed value: "
+                                "check reassessed taxes on Quick Underwrite rows 14-15.", ref))
     col = om.actual_column()
     noi = om.lines.get("noi")
     if col and noi and col in noi.values and noi_t12 is not None:
@@ -251,6 +276,14 @@ def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, oc
             out.append(Flag("warning", "om", f"The OM's {col} NOI is {b:,.0f}; the T-12 you uploaded shows {noi_t12:,.0f} "
                             f"({b - noi_t12:+,.0f}, {((b - noi_t12) / noi_t12) if noi_t12 else 0:+.1%}). Ask the broker what's adjusted.",
                             noi.values[col][1]))
+        # Split the NOI gap: is the broker's history higher on income, lower on expenses, or both?
+        for key, name, mine in (("income", "total income", (t12_lines or {}).get("income")),
+                                ("expense", "total operating expenses", (t12_lines or {}).get("expense"))):
+            line = om.lines.get(key)
+            if line and col in line.values and mine and abs(abs(line.values[col][0]) - mine) > 1:
+                b = abs(line.values[col][0])
+                out.append(Flag("warning", "om", f"The OM's {col} {name} is {b:,.0f}; your T-12 shows {mine:,.0f} ({b - mine:+,.0f}).",
+                                line.values[col][1]))
     f = om.facts.get("units")
     if f and units is not None and int(f.value) != units:
         out.append(Flag("warning", "om", f"The OM says {f.value:,.0f} units; the rent roll lists {units}.", f.ref))

@@ -62,7 +62,7 @@ def test_rent_roll(ext):
     assert r.metric("Prepaid / credit balances (total)") == pytest.approx(RR["balance_prepaid"], abs=0.01)
     assert r.metric("Units on notice, not re-leased") + r.metric("Units on notice, re-leased") == RR["notice"]
     assert r.metric("Vacant units, pre-leased") == RR["vacant_leased"]
-    assert r.metric("Leases past their end date (holdover)") == RR["leases_past_end"]
+    assert r.metric("Leases past their end date (holdover)") + r.metric("Month-to-month leases") == RR["leases_past_end"]
     assert sum(u.finish == "Renovated" for u in rr.units) == RR["renovated_units"]
     assert not [x for x in r.flags if x.severity == "error"]
     assert any(f"{RR['future_residents_rows']} future resident" in x.message for x in r.flags)
@@ -73,7 +73,7 @@ def test_pdf_rent_roll_reads_its_own_as_of_date():
     r = parse_rent_roll(read_path(f("rent-roll.pdf"))).result
     assert not any("No 'as of' date" in x.message for x in r.flags)
     assert not any("Header spans two rows" in x.message for x in r.flags)
-    assert r.metric("Leases past their end date (holdover)") == RR["leases_past_end"]
+    assert r.metric("Leases past their end date (holdover)") + r.metric("Month-to-month leases") == RR["leases_past_end"]
 
 
 def test_pdf_keeps_charge_rows_that_repeat_page_one():

@@ -20,7 +20,10 @@ Without Tesseract, a scanned PDF is refused with a message that says so, the sam
 page can't run OCR; the installed app and the command line can.
 
 Nothing else changes: upload the scan where you'd upload the Excel or PDF export (`oyu rent-roll.pdf t12.pdf`, or the
-web page). A PDF with some scanned pages and some text pages works too; only the scanned pages go through OCR.
+web page; the self-host page says "text or scanned", the hosted page still asks for text PDFs). A PDF with some scanned
+pages and some text pages works too; only the scanned pages go through OCR. Pages are read side by side, one Tesseract
+per CPU core (up to 8), so a 21-page scanned rent roll takes about 20-30 seconds on a 4-core machine instead of ~80.
+The web page re-sends files on each step (it stores nothing), so a scan is read again when you download the workbook.
 
 ## How it reads a scan
 

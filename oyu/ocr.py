@@ -285,30 +285,41 @@ def read_pages(data: bytes, pages: list[int]) -> dict[int, tuple[float, list[Wor
     if reason:
         raise OcrUnavailable(reason)
     images = _render(data, pages)
+    # Each page is its own Tesseract process (OMP_THREAD_LIMIT=1), so pages run side by side: a 21-page scanned rent
+    # roll took ~80 s one page at a time. Results don't depend on the order, so the output is the same.
+    workers = max(1, min(len(images), os.cpu_count() or 2, 8))
+    if workers == 1:
+        return {i: _read_page(raw) for i, raw in images.items()}
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        done = dict(zip(images, pool.map(_read_page, images.values())))
+    return {i: done[i] for i in images}
+
+
+def _read_page(raw) -> tuple[float, list[Word], float]:
+    """One rendered page: (page height in points, words, tilt corrected in degrees)."""
     scale = 72 / DPI
-    out: dict[int, tuple[float, list[Word], float]] = {}
-    for i, raw in images.items():
-        img, angle = _clean(raw)
-        words: list[Word] = []
-        again: list[tuple[Word, tuple[int, int, int, int]]] = []  # number-like words to re-read digits-only
-        for text, left, top, width, height, conf in _tsv_words(_run(img, ["--psm", "6", *SAUVOLA, "tsv"])):
-            if text not in JOINERS and (not any(ch.isalnum() for ch in text) or _SPECK.match(text)):
-                continue  # scanner specks and rules read as '.', ':', '—', '__—s': no value in them
-            w = Word(text, left * scale, (left + width) * scale, top * scale, (top + height) * scale, conf)
-            if _numberish(text):
-                w.text = _strip_edges(text)
-                if not well_formed(w.text) or conf < LOW_CONFIDENCE or _SIGN_IN_DIGITS.search(w.text):
-                    again.append((w, (left, top, left + width, top + height)))
-            words.append(w)
-        for (w, _), (text, c2) in zip(again, _reread_many(img, [box for _, box in again])):
-            text = _strip_edges(text)
-            first_ok = well_formed(w.text) and not _SIGN_IN_DIGITS.search(w.text)
-            # The digits-only read wins only if it found as many characters as the first read had (a dropped digit
-            # would be a wrong number) and it's at least as sure.
-            if well_formed(text) and c2 > 0 and len(text) >= len(w.text) - 1 and (not first_ok or c2 > w.conf):
-                w.text, w.conf, w.reread = text, c2, True
-            elif not first_ok:
-                w.malformed = True
-            # else: the first read was well-formed and the re-read was no surer: kept, listed as low confidence
-        out[i] = (img.height * scale, words, angle)
-    return out
+    img, angle = _clean(raw)
+    words: list[Word] = []
+    again: list[tuple[Word, tuple[int, int, int, int]]] = []  # number-like words to re-read digits-only
+    for text, left, top, width, height, conf in _tsv_words(_run(img, ["--psm", "6", *SAUVOLA, "tsv"])):
+        if text not in JOINERS and (not any(ch.isalnum() for ch in text) or _SPECK.match(text)):
+            continue  # scanner specks and rules read as '.', ':', '—', '__—s': no value in them
+        w = Word(text, left * scale, (left + width) * scale, top * scale, (top + height) * scale, conf)
+        if _numberish(text):
+            w.text = _strip_edges(text)
+            if not well_formed(w.text) or conf < LOW_CONFIDENCE or _SIGN_IN_DIGITS.search(w.text):
+                again.append((w, (left, top, left + width, top + height)))
+        words.append(w)
+    for (w, _), (text, c2) in zip(again, _reread_many(img, [box for _, box in again])):
+        text = _strip_edges(text)
+        first_ok = well_formed(w.text) and not _SIGN_IN_DIGITS.search(w.text)
+        # The digits-only read wins only if it found as many characters as the first read had (a dropped digit
+        # would be a wrong number) and it's at least as sure.
+        if well_formed(text) and c2 > 0 and len(text) >= len(w.text) - 1 and (not first_ok or c2 > w.conf):
+            w.text, w.conf, w.reread = text, c2, True
+        elif not first_ok:
+            w.malformed = True
+        # else: the first read was well-formed and the re-read was no surer: kept, listed as low confidence
+    return (img.height * scale, words, angle)
