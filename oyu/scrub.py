@@ -518,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--shape-only", action="store_true", help="Also multiply every dollar by one hidden random factor and replace unit numbers, keeping the layout. For sending a file outside your firm. Only send it if you're allowed to.")
     ap.add_argument("--out-dir", type=Path, default=None, help="Folder for the scrubbed copies (default: next to each file)")
     a = ap.parse_args(argv)
+    if a.out_dir is not None:
+        # "--out x.xlsx" reaches here as --out-dir (argparse accepts the short form): say so instead of a traceback.
+        if a.out_dir.suffix.lower() in (".xlsx", ".xlsm", ".csv") or (a.out_dir.exists() and not a.out_dir.is_dir()):
+            ap.error(f"--out-dir takes a folder, not a file name ({a.out_dir}). Each copy is named '<file> (scrubbed)'.")
+        a.out_dir.mkdir(parents=True, exist_ok=True)
     stand = StandIns()
     failed = False
     for f in a.files:

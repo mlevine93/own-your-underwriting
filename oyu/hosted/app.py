@@ -324,7 +324,7 @@ Your files are processed in memory and never stored.</p>
         if save_mapping == "1" and overrides and PLANS[team["plan"]]["saved_mappings"]:
             ov = json.loads(overrides)
             store.save_lines(team["id"], {str(k): str(v) for k, v in ov.items() if str(v) in CATEGORY_NAMES})
-        headers = {"Content-Disposition": 'attachment; filename="underwriting.xlsx"', **run_headers(store.team(team["id"]), ticket)}
+        headers = {"Content-Disposition": f'attachment; filename="{core.workbook_name(report)}"', **run_headers(store.team(team["id"]), ticket)}
         return Response(content=to_workbook(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=headers)
 
     @app.post("/api/fill")

@@ -1421,7 +1421,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     paid = [u for u in occ if u.rent]
     if paid:
         total_rent = sum(u.rent for u in paid)
-        m.append(Metric("In-place rent, occupied units (monthly)", total_rent, f"Sum of '{columns.get('rent')}' over {len(paid)} occupied units"))
+        how = (f"Sum of '{columns['rent']}'" if columns.get("rent")  # a rent roll with lease charges has no rent column
+               else f"Sum of rent charges ('{columns.get('charge_amount')}' on rows coded rent)")
+        m.append(Metric("In-place rent, occupied units (monthly)", total_rent, f"{how} over {len(paid)} occupied units"))
         m.append(Metric("Average in-place rent (occupied)", total_rent / len(paid), "In-place rent / occupied units with rent"))
         both = [u for u in paid if u.market_rent]
         if both:
