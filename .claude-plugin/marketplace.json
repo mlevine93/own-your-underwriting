@@ -1,0 +1,12 @@
+{
+  "name": "own-your-underwriting",
+  "description": "Own Your Underwriting for Claude Code and Cowork (private build).",
+  "owner": { "name": "Own Your Underwriting" },
+  "plugins": [
+    {
+      "name": "own-your-underwriting",
+      "source": "./plugin/own-your-underwriting",
+      "description": "Underwrite multifamily deals from your own files. The math is never AI."
+    }
+  ]
+}

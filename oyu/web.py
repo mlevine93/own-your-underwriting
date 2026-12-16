@@ -23,7 +23,7 @@ from .coa import Mapping
 from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
-from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides  # noqa: F401  (re-exported)
+from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides, workbook_name  # noqa: F401  (re-exported)
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
@@ -128,14 +128,25 @@ and a Sources tab that traces every number to its cell.</p>
 <li>Save it in Excel.{next_after}</li>
 </ol></div>
 <h2>Fill your own model</h2>
-<p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. </p>
-<details class="more"><summary>How to write the cell map</summary><p class="muted">A .csv with three columns, one line per cell to fill:
-<code>sheet,cell,key</code>, for example <code>Inputs,C12,t12_noi</code>. The keys are the first column of the Model Link tab in the
-workbook (units, t12_noi, physical_occupancy and so on). Or skip the map: name each input cell in your template
-<code>oyu_</code> plus the key (Formulas, Define Name), and the tool finds them.</p></details>
+<p class="muted">Pick your underwriting template and we write these numbers into a copy of it: single inputs, the whole rent roll one unit per row, and the T-12 line by line or month by month. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. </p>
+<details class="more"><summary>How the map works</summary><p class="muted">Map once, reuse on every deal. A map is a .csv with
+<code>sheet,cell,key,rows</code>, one line per cell or block: <code>Inputs,D6,units</code> for one cell, <code>Rent Roll,A4,rr.unit,400</code>
+for a column of the rent roll (one unit per row, 400 rows set aside), <code>Historicals,B9,t12m.payroll</code> for payroll month by month across 12 cells.
+Single keys are the first column of the Model Link tab. Rows past this deal's last unit are emptied, so an old deal never lingers; a deal bigger
+than the rows you set aside is refused, never cut short. Easiest: pick your template and press "Draft a map from my template". Or keep the map
+inside the template on a sheet called <code>OYU Map</code>, or name single input cells <code>oyu_</code> plus the key.</p></details>
 <div class="stack">
 <label>Your template <small>.xlsx or .xlsm</small><input type="file" id="tpl" accept=".xlsx,.xlsm"></label>
-<label>Cell map <small>.csv with sheet,cell,key. Not needed if your template names its input cells oyu_&lt;key&gt;</small><input type="file" id="tplmap" accept=".csv"></label>
+<label>Map <small>a saved map, a .csv, or none if the template carries an OYU Map sheet</small>
+<select id="tplsaved"><option value="">None picked</option></select></label>
+<label>Or a map file <small>.csv</small><input type="file" id="tplmap" accept=".csv"></label>
+</div>
+<div class="actions"><button class="secondary" id="suggest">Draft a map from my template</button></div>
+<div id="draft" class="hidden">
+<p class="muted">Drafted from your template's labels. Untick anything that's wrong and fix a cell or a row count in place. Rows marked CHECK are a judgment call: look at those first.</p>
+<div class="table-scroll"><table id="draft-table"></table></div>
+<div class="actions"><input type="text" id="mapname" placeholder="Name this map (e.g. Our model v3)" style="max-width:18rem"><button class="secondary" id="savemap">Save this map on this computer</button><button class="secondary" id="dlmap">Download map (.csv)</button></div>
+<div id="map-status" class="muted"></div>
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
@@ -233,13 +244,67 @@ document.getElementById('show-all').onchange = drawLines;
 document.getElementById('show-all-units').onchange = drawUnits;
 document.getElementById('recheck').onclick = async () => { try { render(await (await call('/api/review')).json()); } catch (err) { clearResults(); } };
 document.getElementById('download').onclick = () => download('/process', 'underwriting.xlsx');
+// Fill your own model. Maps are cell addresses, not deal data; "save on this computer" keeps them in this browser only.
+const MAPS_KEY = 'oyu-fill-maps';
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const savedMaps = () => { try { return JSON.parse(localStorage.getItem(MAPS_KEY) || '{}'); } catch (e) { return {}; } };
+const tplSaved = document.getElementById('tplsaved');
+function drawSaved(pick) {
+  const m = savedMaps(); tplSaved.innerHTML = '<option value="">None picked</option>' + Object.keys(m).sort().map(n => `<option>${esc(n)}</option>`).join('');
+  if (pick) tplSaved.value = pick;
+}
+drawSaved();
+let draft = null;
+const csvCell = v => /[",\\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+function draftCsv() {
+  const rows = [['sheet', 'cell', 'key', 'rows']];
+  document.querySelectorAll('#draft-table tbody tr').forEach((tr, i) => {
+    if (!tr.querySelector('.use').checked) return;
+    const d = draft[i]; rows.push([d.sheet, tr.querySelector('.cell').value.trim().toUpperCase(), d.key, d.rows ? tr.querySelector('.rows').value.trim() : '']);
+  });
+  return rows.length > 1 ? rows.map(r => r.map(csvCell).join(',')).join('\\n') + '\\n' : '';
+}
+document.getElementById('suggest').onclick = async () => {
+  const t = document.getElementById('tpl').files[0], st = document.getElementById('fill-status');
+  if (!t) { st.textContent = 'Pick your template first.'; return; }
+  const d = new FormData(); d.append('template', t);
+  const r = await fetch('/api/fill/suggest', {method: 'POST', body: d});
+  if (!r.ok) { let m = await r.text(); try { m = JSON.parse(m).detail } catch (e) {} st.textContent = m; return; }
+  draft = (await r.json()).suggestions;
+  if (!draft.length) { st.textContent = 'No labels we know in this template. Write the map by hand (see How the map works).'; return; }
+  st.textContent = '';
+  document.getElementById('draft-table').innerHTML = '<thead><tr><th>Use</th><th>Sheet</th><th>Cell</th><th>Key</th><th>Rows</th><th>Why</th></tr></thead><tbody>' +
+    draft.map(x => `<tr><td><input type="checkbox" class="use" checked></td><td>${esc(x.sheet)}</td><td><input class="cell" value="${esc(x.cell)}" size="6"></td>` +
+      `<td><code>${esc(x.key)}</code>${x.what ? '<br><small class="muted">' + esc(x.what) + '</small>' : ''}</td>` +
+      `<td>${x.rows ? `<input class="rows" value="${x.rows}" size="5">` : ''}</td><td>${x.check ? '<b class="sev-warning">CHECK</b> ' : ''}${esc(x.why)}</td></tr>`).join('') + '</tbody>';
+  document.getElementById('draft').classList.remove('hidden');
+  tplSaved.value = '';
+};
+document.getElementById('savemap').onclick = () => {
+  const name = document.getElementById('mapname').value.trim(), csv = draftCsv(), ms = document.getElementById('map-status');
+  if (!name) { ms.textContent = 'Give the map a name first.'; return; }
+  if (!csv) { ms.textContent = 'Tick at least one row.'; return; }
+  const m = savedMaps(); m[name] = csv; localStorage.setItem(MAPS_KEY, JSON.stringify(m)); drawSaved(name);
+  ms.textContent = `Saved "${name}" in this browser. Pick it under Map on your next deal.`;
+};
+document.getElementById('dlmap').onclick = () => {
+  const csv = draftCsv(); if (!csv) return;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}));
+  a.download = (document.getElementById('mapname').value.trim() || 'template map') + '.csv'; a.click(); URL.revokeObjectURL(a.href);
+};
 document.getElementById('fill').onclick = async () => {
   const t = document.getElementById('tpl').files[0], m = document.getElementById('tplmap').files[0], fs = document.getElementById('fill-status');
   if (!t) { fs.textContent = 'Pick your template first.'; return; }
+  // Which map: the draft on screen, else a saved one, else a file, else the template's own (OYU Map sheet or oyu_ names).
+  const drafted = draft && !document.getElementById('draft').classList.contains('hidden') && !tplSaved.value ? draftCsv() : '';
+  const saved = tplSaved.value ? savedMaps()[tplSaved.value] : '';
+  const blob = drafted || saved ? new Blob([drafted || saved], {type: 'text/csv'}) : m;
   const name = t.name.replace(/(\\.xls[xm])$/i, ' (filled)$1');
-  const r = await download('/api/fill', name, d => { d.append('template', t); if (m) d.append('fill_map', m); });
+  const r = await download('/api/fill', name, d => { d.append('template', t); if (blob) d.append('fill_map', blob, 'map.csv'); });
   const info = JSON.parse(r.headers.get('X-OYU-Fill') || '{}');
-  fs.textContent = `Wrote ${info.written || 0} cell(s).` + (info.skipped && info.skipped.length ? ' Skipped: ' + info.skipped.join('; ') : '');
+  const probs = (info.problems || []).map(p => `<div class="sev-${p.severity}">${p.severity === 'error' ? 'Error' : 'Warning'}: ${esc(p.message)}</div>`).join('');
+  fs.innerHTML = `Wrote ${info.written || 0} cell(s).` + (info.cleared ? ` Emptied ${info.cleared} cell(s) inside your table blocks (blank for that unit or line, or past the last one).` : '') + probs +
+    (info.skipped && info.skipped.length ? '<div>Skipped: ' + info.skipped.map(esc).join('; ') + '</div>' : '');
 };
 const icFile = document.getElementById('ic-file');
 if (icFile) [['ic-deck', 'deck', ' IC deck.pptx'], ['ic-memo', 'memo', ' IC memo.docx'], ['ic-md', 'md', ' IC memo.md']].forEach(([id, kind, suffix]) => {
@@ -445,15 +510,6 @@ async def process_upload(
     )
 
 
-def workbook_name(report: Report) -> str:
-    """'<Property> underwriting.xlsx' when the files print a property name, else 'underwriting.xlsx'. Only plain
-    characters, so the header stays valid; the name itself comes from the files, never made up."""
-    from .review import _property_name
-
-    name = re.sub(r"[^A-Za-z0-9 .,&()'-]", "", _property_name(report) or "").strip(" .")[:80].strip()
-    return f"{name} underwriting.xlsx" if name else "underwriting.xlsx"
-
-
 @app.post("/api/scrub")
 async def scrub_upload(file: UploadFile = File(...), names: str | None = Form(None), shape_only: str | None = Form(None)) -> Response:
     """One file in, its scrubbed copy out (in memory, never stored). Notes ride in the X-OYU-Scrub header."""
@@ -498,7 +554,7 @@ async def fill_upload(
 
 async def fill_response(report: Report, template: UploadFile | None, fill_map: UploadFile | None, headers: dict | None = None) -> Response:
     """Shared by the self-hosted and hosted apps."""
-    from .fill import fill_template, link_values, load_fill_map
+    from .fill import deal_values, fill_template, load_fill_map
 
     tpl = await _read(template)
     if not tpl:
@@ -507,16 +563,43 @@ async def fill_response(report: Report, template: UploadFile | None, fill_map: U
         raise HTTPException(422, "The template has to be .xlsx or .xlsm (save an old .xls as .xlsx first).")
     fm = await _read(fill_map)
     try:
-        res = fill_template(tpl[0], link_values(report), load_fill_map(fm[0], fm[1]) if fm else None)
+        res = fill_template(tpl[0], deal_values(report), load_fill_map(fm[0], fm[1]) if fm else None)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     macro = tpl[1].lower().endswith(".xlsm")
-    info = {"written": len(res.written), "skipped": [f"{s}!{c} ({k}): {why}" for s, c, k, why in res.skipped]}
+    info = {"written": len(res.written), "cleared": len(res.cleared), "skipped": res.skip_lines(),
+            "problems": [{"severity": sev, "message": msg} for sev, msg in res.problems]}
     return Response(
         content=res.data,
         media_type="application/vnd.ms-excel.sheet.macroEnabled.12" if macro else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="filled-model.{"xlsm" if macro else "xlsx"}"', "X-OYU-Fill": json.dumps(info), **(headers or {})},
     )
+
+
+async def suggest_response(template: UploadFile | None) -> dict:
+    """A drafted fill map from the template's labels. Shared by the self-hosted and hosted apps. Read in memory, not kept."""
+    from .fill import table_keys
+    from .fill_suggest import suggest_map, suggestions_csv
+
+    tpl = await _read(template)
+    if not tpl:
+        raise HTTPException(422, "Pick your template (.xlsx or .xlsm).")
+    if not tpl[1].lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(422, "The template has to be .xlsx or .xlsm (save an old .xls as .xlsx first).")
+    try:
+        sugg = suggest_map(tpl[0])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    desc = dict(table_keys())
+    return {"suggestions": [{"sheet": x.sheet, "cell": x.cell, "key": x.key, "rows": x.rows, "why": x.why, "check": x.check,
+                             "what": desc.get(x.key, "")} for x in sugg],
+            "csv": suggestions_csv(sugg)}
+
+
+@app.post("/api/fill/suggest")
+async def fill_suggest(template: UploadFile | None = File(None)):
+    """Draft a map for the user's template. Needs no deal files: only the template's labels are read."""
+    return await suggest_response(template)
 
 
 REPORT_TYPES = {

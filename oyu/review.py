@@ -4,6 +4,7 @@ FastAPI apps (oyu/web.py, oyu/hosted/app.py) and in the visitor's browser on the
 from __future__ import annotations
 
 import json
+import re
 
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
 from .pipeline import Report
@@ -107,6 +108,13 @@ def _property_name(report: Report) -> str | None:
         if part is not None and part.property_name:
             return part.property_name[0]
     return None
+
+
+def workbook_name(report: Report) -> str:
+    """'<Property> underwriting.xlsx' when the files print a property name, else 'underwriting.xlsx'. Only plain
+    characters, so the header stays valid; the name itself comes from the files, never made up."""
+    name = re.sub(r"[^A-Za-z0-9 .,&()'-]", "", _property_name(report) or "").strip(" .")[:80].strip()
+    return f"{name} underwriting.xlsx" if name else "underwriting.xlsx"
 
 
 def _for_web(message: str) -> str:

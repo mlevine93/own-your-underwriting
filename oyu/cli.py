@@ -30,7 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
     p.add_argument("--mapping", type=Path, help="Your chart-of-accounts mapping file (.csv, see --export-mapping)")
     p.add_argument("--fill", type=Path, metavar="TEMPLATE", help="Your own model (.xlsx/.xlsm): write our numbers into a copy of it (see docs/TEMPLATES.md)")
-    p.add_argument("--fill-map", type=Path, metavar="CSV", help="Which cell gets which number: sheet,cell,key. Not needed if your template names its input cells oyu_<key>")
+    p.add_argument("--fill-map", type=Path, metavar="CSV", help="Which cell gets which number: sheet,cell,key[,rows]. Not needed if your template has an OYU Map sheet or names its input cells oyu_<key>")
+    p.add_argument("--suggest-map", type=Path, metavar="TEMPLATE", help="Draft a fill map from your template's own labels and write it as a CSV (to --out, or '<template> map (draft).csv'), then exit. Check it, then use it with --fill-map")
     p.add_argument("--overwrite-formulas", action="store_true", help="With --fill: also write into mapped cells that hold a formula (default: skip them)")
     p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
     p.add_argument("--thresholds", type=Path, metavar="CSV", help="Your warning thresholds (key,value). Change when a check warns; never changes a number (see --export-thresholds)")
@@ -51,6 +52,24 @@ def main(argv: list[str] | None = None) -> int:
     if a.export_mapping:
         a.export_mapping.write_text(mapping.to_csv())
         print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
+        return 0
+    if a.suggest_map:
+        from .fill_suggest import suggest_map, suggestions_csv
+
+        try:
+            sugg = suggest_map(a.suggest_map.read_bytes())
+        except (ValueError, OSError) as e:
+            print(f"oyu: {e}", file=sys.stderr)
+            return 2
+        out = a.out if a.out != Path("underwriting.xlsx") else a.suggest_map.with_name(f"{a.suggest_map.stem} map (draft).csv")
+        if out.suffix.lower() != ".csv":
+            print("oyu: with --suggest-map, --out should be a .csv file.", file=sys.stderr)
+            return 2
+        out.write_text(suggestions_csv(sugg))
+        checks = sum(s.check for s in sugg)
+        print(f"Wrote {out}: {len(sugg)} cell(s) or block(s) drafted from your template's labels"
+              + (f", {checks} marked CHECK" if checks else "") + ". Look it over (the why column says where each came from), fix what's off, "
+              "then fill with --fill-map. Keep it with your template, or paste it into a sheet called OYU Map inside the template.")
         return 0
     for f in a.files:
         is_t12 = bool(re.search(r"t[\s_-]?12|ttm|operating|statement|p\s?&\s?l", f.name.lower()))
@@ -84,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"oyu: {e}", file=sys.stderr)
         return 2
     if a.fill:
-        from .fill import fill_template, link_values, load_fill_map
+        from .fill import deal_values, fill_template, load_fill_map
 
         out = a.out if a.out != Path("underwriting.xlsx") else a.fill.with_name(f"{a.fill.stem} (filled){a.fill.suffix}")
         if out.resolve() == a.fill.resolve():
@@ -95,14 +114,16 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         try:
             fmap = load_fill_map(a.fill_map.read_bytes(), a.fill_map.name) if a.fill_map else None
-            res = fill_template(a.fill.read_bytes(), link_values(report), fmap, a.overwrite_formulas)
+            res = fill_template(a.fill.read_bytes(), deal_values(report), fmap, a.overwrite_formulas)
         except (ValueError, OSError) as e:
             print(f"oyu: {e}", file=sys.stderr)
             return 2
         out.write_bytes(res.data)
         print(res.report())
+        fill_errors = sum(sev == "error" for sev, _ in res.problems)
         a.out = out
     else:
+        fill_errors = 0
         a.out.write_bytes(to_workbook(report))
     ar_rows = [("A/R aging", m) for m in report.ar.metrics] if getattr(report, "ar", None) is not None else []
     for section, m in report.metrics + ar_rows:
@@ -115,7 +136,9 @@ def main(argv: list[str] | None = None) -> int:
         if f.severity != "info":
             print(f"[{f.severity}] {f.message} {f.ref}")
     print(f"\nWrote {a.out}  ({len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings)")
-    return 1 if report.errors else 0
+    if fill_errors:
+        print(f"{fill_errors} fill problem(s) above: the filled model is missing data until they're fixed.")
+    return 1 if report.errors or fill_errors else 0
 
 
 if __name__ == "__main__":

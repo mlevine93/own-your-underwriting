@@ -51,6 +51,7 @@ review; on the command line:
 
 ```
 oyu rent-roll.xlsx t12.xlsx --fill my-model.xlsx --fill-map my-map.csv
+oyu --suggest-map my-model.xlsx          # draft the map from your template's labels
 ```
 
 That writes `my-model (filled).xlsx` next to the template (or the file you give with `--out`). The map is a small
@@ -84,5 +85,70 @@ What it does, and why this way:
   up the new inputs. Tested by recalculating a filled template in LibreOffice.
 - **Nothing is kept.** On the web, the template is read in memory like the rent roll and T-12, and never stored.
 
+## The whole rent roll and T-12, not just totals
+
+Most models have a rent roll tab and a T-12 tab the analyst pastes into. The map can point at those too. Add a
+`rows` column: how many rows your template sets aside for the block.
+
+```
+sheet,cell,key,rows
+Rent Roll,A4,rr.unit,400
+Rent Roll,B4,rr.floorplan,400
+Rent Roll,E4,rr.rent,400
+Rent Roll,F4,rr.status,400
+T12 Drop,A3,t12.label,200
+T12 Drop,B3,t12.category,200
+T12 Drop,C3,t12.m01,200
+Historicals,B9,t12m.payroll,
+Historicals,B5,t12m.months,
+```
+
+- `rr.<field>`: one unit per row, from that cell down. Fields: unit, floorplan, beds, baths, sqft, market_rent, rent,
+  loss_to_lease, status (Occupied / Vacant / Non-revenue / Unknown, after your review fixes), occupied (1 / 0),
+  status_in_file, lease_start, lease_end, move_in, month_to_month, notice, lease_kind, prior_rent, concession,
+  effective_rent, other_charges, balance, subsidy, finish, source_row. No resident names: a model doesn't need them.
+- `t12.<field>`: one T-12 line per row. Fields: label, account, category (our category name, the same words as the
+  Operating Statement, so a `SUMIF` on them works), category_key, section, m01 to m12 (oldest month first), total,
+  file_total, source_row.
+- `t12m.<category>`: that category's 12 monthly totals, across 12 cells from the mapped one. Also `t12m.months`
+  (the statement's month names), `t12m.total_income`, `t12m.total_opex`, `t12m.noi`.
+
+How a block is filled, and what it refuses to do:
+
+- **Old deals never linger.** Rows past this deal's last unit or line are emptied (formats kept). So a 216-unit deal
+  after a 300-unit deal leaves no stale units at the bottom.
+- **Too big is refused, not cut short.** A deal with more units (or lines) than the block's rows gets an error and
+  nothing from that table is written. A rent roll silently missing its last 16 units is worse than no rent roll.
+- **Formulas stay, loudly.** A formula inside a block is never overwritten. If one sits where a unit's value should
+  go, that's an error naming the cells, because the table now has a hole.
+- **Merged cells.** A mapped cell hidden inside a merge (not its top-left cell) is skipped and listed.
+- **A map that writes one cell twice** is refused before anything is written.
+- **Lines with no category yet** get a warning naming them: a model that adds up by category would leave them out.
+- **Short statements.** A 6-month statement fills 6 months; months 7-12 are emptied and you get a warning.
+
+## Map once: the map helper and where a map lives
+
+- **Draft it.** `oyu --suggest-map our-model.xlsx` (or "Draft a map from my template" on the web page) reads your
+  template's labels and writes a draft map: "Total Units" next to D6 becomes `Inputs,D6,units`; a header row
+  "Unit # / Unit Type / SF / Market Rent / Lease Rent / Status" becomes the `rr.` block, down to the row above your
+  Total row; a column headed T-12 or T-3 next to "Payroll" becomes `t12_payroll` / `t3a_payroll`; rows under a run
+  of month headings become `t12m.` rows. Columns headed Year 1 / Pro Forma / Budget are yours and left alone, and a
+  cell holding a formula is never proposed. Each line says why (the label it came from); judgment calls (a column
+  with no T-12 heading, a block with no visible end) say CHECK. It's a draft: look it over before you use it.
+- **Keep it.** Three ways, pick one:
+  1. Save the CSV next to your template and pass it with `--fill-map` (or pick it on the web page).
+  2. On the web page, "Save this map on this computer" keeps it in your browser (cell addresses only, no deal
+     data); next deal, pick it from the Map list.
+  3. Paste it into a sheet called `OYU Map` inside your template (same columns). Then the template carries its
+     own map and needs nothing else: `oyu rr.xlsx t12.xlsx --fill our-model.xlsx`.
+- Order when more than one is there: the map you give, then the `OYU Map` sheet, then `oyu_` names.
+
+Tested on four made-up firm layouts (`scripts/make_template_samples.py`, `tests/fixtures/templates/`): inputs + rent
+roll tab + T-12 drop + formula summary; a one-page model with T12 / T3 / Pro Forma columns; a category-by-month
+history; a template carrying its own `OYU Map` sheet. Larkspur Flats and Wrenfield Commons (216 units) go into
+them, LibreOffice recalculates the firm's own formulas, and the results are checked against the samples' answer
+keys (`tests/test_fill_tables.py`).
+
 Not yet: templates that store their sheet XML with a namespace prefix (rare; refused with a message, nothing
-written), monthly T-12 keys by category (`t12_m01_payroll` ...), and a "save this map" button on the web app.
+written); growing an Excel Table (ListObject) to fit a bigger block (size the block in the template instead);
+and saving maps in the hosted app's account (the browser keeps them for now).

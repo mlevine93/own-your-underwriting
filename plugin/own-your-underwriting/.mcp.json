@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "own-your-underwriting": {
+      "command": "oyu-mcp",
+      "args": []
+    }
+  }
+}
