@@ -1,0 +1,19 @@
+Cedarline Court (synthetic)
+Delinquency Report as of 11/30/2026
+
+Unit,Tenant,Status,Current,31-60,61-90,90+,Total Balance
+A-101,"Okafor, Dana",Current,"$1,245.00",$0.00,$0.00,$0.00,"$1,245.00"
+A-104,"Lindqvist, Petra",Current,-$310.00,$0.00,$0.00,$0.00,-$310.00
+A-108,"Barros, Tomas",Notice,"$1,380.50","$1,380.50",$0.00,$0.00,"$2,761.00"
+A-112,"Whitcombe, Jo",Current,$95.00,$0.00,$0.00,$0.00,$95.00
+B-203,"Nakashima, Ren",Current,"$1,510.00","$1,510.00","$1,510.00",$410.00,"$4,940.00"
+B-207,"Adeyemi, Clara",Current,"-$1,495.00",$0.00,$0.00,$0.00,"-$1,495.00"
+B-210,"Fairbanks, Lou",Current,$62.75,$0.00,$0.00,$0.00,$62.75
+C-301,"Ortega-Shaw, Mia",Notice,"$1,625.00",$0.00,$0.00,$0.00,"$1,625.00"
+C-306,"Dubrovnik, Sam",Current,-$45.00,$0.00,$0.00,$0.00,-$45.00
+C-311,"Pemberton, Ava",Current,"$1,290.00","$1,290.00",$0.00,$0.00,"$2,580.00"
+A-110,"Halloran, Gus",Former,$0.00,$0.00,$0.00,"$4,225.60","$4,225.60"
+B-201,"Sato-Rivera, Kim",Former,$0.00,$0.00,$975.00,$0.00,$975.00
+C-304,"Mbeki, Lars",Former,$0.00,$0.00,$0.00,"$3,160.25","$3,160.25"
+C-309,"Quintero, Elle",Former,-$120.00,$0.00,$0.00,$0.00,-$120.00
+Totals,,,"$5,238.25","$4,180.50","$2,485.00","$7,795.85","$19,699.60"

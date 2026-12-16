@@ -23,6 +23,8 @@ same web app you'd get from `uvicorn oyu.web:app`, running on your own computer.
 - Drop a rent roll and a T-12 onto the app's icon (or desktop shortcut) to skip the browser: the workbook
   is written next to your files as `underwriting.xlsx` (or `underwriting (2).xlsx` if that name is taken).
   The T-12 is the file whose name says t12, ttm, operating or statement.
+- Scanned PDFs (a picture of a report, no text in it) work out of the box: the app ships with Tesseract, the free
+  OCR program, and reads them on your computer. Nothing is sent anywhere. See docs/SCANNED.md.
 - Sample files are in the Start menu under **Sample files**.
 
 ## What's in it
@@ -59,6 +61,11 @@ shortcuts. Your workbooks stay where you saved them.
   then installs it, runs the same smoke test against the installed copy, and uninstalls it.
 - The smoke test also runs against a Linux build of the same package (`python packaging/windows/build.py`
   works there), which catches a module or data file left out of the bundle when Windows CI isn't available.
+- Tesseract: the workflow installs the UB Mannheim build with Chocolatey, and `build.py` copies `tesseract.exe`,
+  its DLLs, English language data and license notices into `tesseract\` next to the app (OYU_REQUIRE_TESSERACT=1
+  makes a missing copy a failed build). Before the install test the system copy is uninstalled, so the smoke
+  test's scanned T-12 proves the installed app reads scans with its own copy. `oyu/ocr.py` looks for that
+  folder first when running as the app and points TESSDATA_PREFIX at its language data.
 
 ## Not done yet
 

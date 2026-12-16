@@ -251,6 +251,7 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 OM_FIELD = """<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
 <label>Tax bill <small>optional text PDF; the tax total and millage go on a Quotes and Bills tab next to the input they belong in, with a Matches? check (rules only, never types into your inputs)</small><input type="file" name="tax_bill" accept=".pdf"></label>
 <label>Insurance quote <small>optional text PDF; the premium goes on the same Quotes and Bills tab</small><input type="file" name="insurance_quote" accept=".pdf"></label>
+<label>A/R aging <small>optional .xlsx, .csv or text PDF of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
@@ -331,13 +332,14 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
 
 
 def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
-        om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None) -> tuple[Report, Mapping]:
+        om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None,
+        ar: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
@@ -347,7 +349,7 @@ DOC_FIELDS = (("tax_bill", "tax", "tax bill"), ("insurance_quote", "insurance", 
 
 
 async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om=None,
-                  tax_bill=None, insurance_quote=None, loan_quote=None) -> tuple[Report, Mapping]:
+                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
@@ -363,7 +365,7 @@ async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om
         if not got[1].lower().endswith(".pdf"):
             raise HTTPException(422, f"The {label} has to be a text PDF.")
         docs.append((got[0], got[1], kind))
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None)
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar))
 
 
 @app.post("/process")
@@ -378,9 +380,10 @@ async def process_upload(
     tax_bill: UploadFile | None = File(None),
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -427,9 +430,10 @@ async def fill_upload(
     tax_bill: UploadFile | None = File(None),
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
     """The user's own template with our numbers in the mapped cells. Everything stays in memory."""
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     return await fill_response(report, template, fill_map)
 
 
@@ -504,8 +508,9 @@ async def review(
     tax_bill: UploadFile | None = File(None),
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
 ):
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     return JSONResponse(review_payload(report))
 
 
@@ -670,13 +675,14 @@ async def deals_save_from_files(
     tax_bill: UploadFile | None = File(None),
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
     name: str | None = Form(None),
 ) -> JSONResponse:
     """Save the workbook these files make (same as Download workbook) as a new Screening deal. The files themselves
     are read in memory and not kept; only the workbook is saved."""
     _changing(request)
     ws = _workspace()
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
     data = to_workbook(report)
     d = _deal_call(lambda: ws.save(data, "underwriting.xlsx", name=name or None, stage="screening"))
     return JSONResponse(d)

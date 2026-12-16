@@ -1,0 +1,88 @@
+# Scanned PDFs (OCR)
+
+A scanned rent roll, T-12 or A/R aging is a picture of a report: no text in it, just pixels. Own Your Underwriting reads
+those with OCR (optical character recognition) on your own computer. Nothing is uploaded anywhere: the page image goes
+to the OCR program through a pipe and the words come back the same way. Nothing is written to disk.
+
+## What you need
+
+- The free OCR program **Tesseract** (Apache-2.0).
+  - Windows app (the installer): nothing to do. Tesseract comes inside the app (`tesseract` folder in the install
+    folder, English only, its license notices in `tesseract\doc` and `TESSERACT-NOTICE.txt`).
+  - Windows with Python: install it from the UB Mannheim build (github.com/UB-Mannheim/tesseract/wiki), keeping the
+    default folder (`C:\Program Files\Tesseract-OCR`). The app finds it there.
+  - Mac: `brew install tesseract`
+  - Linux: `sudo apt install tesseract-ocr`
+  - Somewhere else: set `OYU_TESSERACT` to the full path of the program.
+- `pypdfium2`, which turns each PDF page into an image. It's installed with Own Your Underwriting.
+
+Without Tesseract, a scanned PDF is refused with a message that says so, the same as before. The in-browser "try it"
+page can't run OCR; the installed app and the command line can.
+
+Nothing else changes: upload the scan where you'd upload the Excel or PDF export (`oyu rent-roll.pdf t12.pdf`, or the
+web page). A PDF with some scanned pages and some text pages works too; only the scanned pages go through OCR.
+
+## How it reads a scan
+
+1. Each page is rendered at 300 dpi in gray.
+2. It's cleaned up: scanner specks removed (a small median filter), the page straightened (the tilt that makes the text
+   rows straightest), and ruled lines painted out (a header underline touching the first row garbles it).
+3. Tesseract reads every word with its position and how sure it is (0-100), using local (Sauvola) thresholding, which
+   copes with gray, uneven scans.
+4. Any number Tesseract was unsure of, or that isn't shaped like a printed number (`$,597.93`, `13.073.06`), is read
+   again with Tesseract told to expect only digits and number marks.
+5. The words go through the same layout as a text PDF (oyu/pdf.py): lines, columns from the gutters between them, page
+   titles and footers dropped (on a scan, "the same" title is matched loosely, since OCR reads it a bit differently on
+   each page). A faint one- or two-character mark that sits between columns is taken for a speck and left out.
+6. Each amount is checked against the rest of its column. On a blurry scan a comma and a period look alike, so
+   `22.100.00` turns up in a column printed `1,234.56`. The column's own format then says what the punctuation must be
+   (two decimals: the last two digits are cents; none: every separator is a thousands comma). The digits are kept
+   exactly as read; only the punctuation is redone, and the cell is counted as low confidence. A value that doesn't fit
+   its column at all is left as text, so it's flagged as unreadable instead of used.
+
+## Never a silent wrong number
+
+OCR misreads digits. Here's what stops a misread from getting into your numbers quietly:
+
+- **Totals tie to the cent.** On a scan a $1 gap is a misread digit, not rounding, so every tie-out uses a half-cent
+  tolerance instead of $1: each T-12 line's months against its Total column, total income, total expenses and NOI,
+  the rent roll's market rent and rent totals.
+- **Per-unit charge totals.** A rent roll with one row per lease charge prints a "Total" line under each unit. The
+  charges must add up to it (this check runs on every rent roll now, text or scan), so a misread rent is an error on
+  that unit.
+- **Unreadable is unreadable.** A value OCR couldn't read cleanly stays text; the parsers count it as unreadable and
+  raise an error on that line or unit.
+- **Status words.** A status one or two letters off a known word ("Occupred") is read as that word, and every one is
+  listed in a warning so you can check it (and fix it on the review screen).
+- **A warning on every scan** says which pages were OCR'd, how many values were low confidence (with the first cell),
+  how many couldn't be read, and, plainly, that values no printed total covers (dates, unit numbers, square feet,
+  deposits) can't be checked that way.
+
+What isn't covered: a misread lease date, square footage or unit number can't be caught by a total. Those carry the
+warning above. If a scan is rough, ask for the Excel or text-PDF export; it's always better.
+
+## How well it reads
+
+Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans:
+
+| File | Scan | Result |
+| --- | --- | --- |
+| Larkspur Flats rent roll (48 units) | office scan, 200 dpi | every metric exact, no errors |
+| Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
+| Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
+| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | about half the lines exact; every miss is an error on that line |
+| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | most units right; every misread rent is an error on that unit, market rent misreads fail the total |
+
+The office scans come from `scripts/make_scan_samples.py` (tests/fixtures/scan/); the rough ones from
+`scripts/make_deal_package.py`. A real scan at 300 dpi should read at least as well as the office scans.
+
+## Speed
+
+About 4 seconds a page for a dense page on a laptop-class CPU (a 3-page T-12 in ~12 seconds, a 21-page rent roll in
+under a minute). Text PDFs and Excel files are unaffected.
+
+## Optional: AI
+
+The AI readers (`--om-ai`, `--docs-ai`) already accept scanned offering memos and bills, with warnings only (a scan has
+no text to check a quote against). An AI reader for scanned rent rolls and T-12s isn't built; if it comes, it'll be
+opt-in, use your own API key, and say where the file goes, like the others.

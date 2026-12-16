@@ -6,10 +6,17 @@
 Works on Windows (the real target) and on Linux/macOS (used to check the packaging in CI). The Windows
 installer (installer.iss, Inno Setup) wraps the folder this makes. One folder, not one file: a one-file
 exe unpacks itself to a temp folder on every start, which is slower and trips antivirus more often.
+
+On Windows it then copies Tesseract (the free OCR program that reads scanned PDFs, Apache-2.0) into
+dist/OwnYourUnderwriting/tesseract/, so scans work right after install with nothing else to set up. It takes
+Tesseract from OYU_TESSERACT_DIR, or from C:\\Program Files\\Tesseract-OCR (where `choco install tesseract`
+puts the UB Mannheim build). Set OYU_REQUIRE_TESSERACT=1 to fail the build when it isn't there (CI does).
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -17,7 +24,7 @@ import PyInstaller.__main__
 
 # The app imports these only when a feature is used (IC memo, deck, the optional AI reader), so PyInstaller would
 # quietly leave out any that aren't installed here and the feature would fail on the user's computer. Stop instead.
-NEEDED = {"docx": "python-docx", "pptx": "python-pptx", "pdfminer": "pdfminer.six", "anthropic": "anthropic (pip install \".[ai]\")"}
+NEEDED = {"docx": "python-docx", "pptx": "python-pptx", "pdfminer": "pdfminer.six", "pypdfium2": "pypdfium2", "anthropic": "anthropic (pip install \".[ai]\")"}
 for mod, pkg in NEEDED.items():
     try:
         __import__(mod)
@@ -44,6 +51,9 @@ args = [
     "--collect-data", "pdfminer",
     "--collect-data", "docx",
     "--collect-data", "pptx",
+    # pypdfium2 (renders scanned pages for OCR) ships the PDFium library as a binary next to its Python code.
+    "--collect-all", "pypdfium2",
+    "--collect-all", "pypdfium2_raw",
     "--hidden-import", "python_multipart",
     "--hidden-import", "multipart",
     # Not used by the desktop app; keeps the hosted version's billing and database code out of the bundle.
@@ -75,3 +85,36 @@ if sys.platform == "win32":
 )""")
 
 PyInstaller.__main__.run(args)
+
+
+def bundle_tesseract(app_dir: Path) -> None:
+    """Copy tesseract.exe, the libraries it loads, English language data and the license notices next to the app.
+    Only English: the reports we read are English, and every extra language is ~15 MB."""
+    src = Path(os.environ.get("OYU_TESSERACT_DIR") or Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tesseract-OCR")
+    if not (src / "tesseract.exe").exists():
+        msg = f"Tesseract not found in {src}: the app will build, but reading scanned PDFs needs Tesseract installed separately."
+        if os.environ.get("OYU_REQUIRE_TESSERACT"):
+            raise SystemExit(msg)
+        print("WARNING:", msg)
+        return
+    dst = app_dir / "tesseract"
+    if dst.exists():
+        shutil.rmtree(dst)
+    (dst / "tessdata").mkdir(parents=True)
+    shutil.copy2(src / "tesseract.exe", dst)
+    for dll in src.glob("*.dll"):
+        shutil.copy2(dll, dst)
+    for name in ("eng.traineddata", "osd.traineddata"):
+        if (src / "tessdata" / name).exists():
+            shutil.copy2(src / "tessdata" / name, dst / "tessdata")
+    if not (dst / "tessdata" / "eng.traineddata").exists():
+        raise SystemExit(f"{src} has no tessdata/eng.traineddata (English language data)")
+    if (src / "doc").exists():
+        shutil.copytree(src / "doc", dst / "doc")  # Tesseract's own license, authors and its libraries' notices
+    shutil.copy2(HERE / "TESSERACT-NOTICE.txt", dst)
+    size = sum(p.stat().st_size for p in dst.rglob("*") if p.is_file()) / 1e6
+    print(f"bundled Tesseract from {src} into {dst} ({size:.0f} MB)")
+
+
+if sys.platform == "win32":
+    bundle_tesseract(ROOT / "dist" / "OwnYourUnderwriting")

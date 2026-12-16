@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+import difflib
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -292,7 +293,9 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
         if any(isinstance(c.value, str) and RECAP_CELL.search(c.text) for c in row):
             continue  # "Unit Count: 2 | Market Rent: $3,000" is a recap, not a header
         candidates = [(1, row)]
-        if r + 1 < len(grid):
+        # A title line like "As Of = 11/30/2026" sits right above the header in printed reports; it is never half of a header.
+        titled = any(isinstance(c.value, str) and (_AS_OF.search(c.value) or _TITLE_DATE.search(c.value)) for c in row)
+        if r + 1 < len(grid) and not titled:
             combined = _combine_header_rows(row, grid[r + 1], carry_labels=not getattr(grid, "from_pdf", False))
             if combined is not None:
                 candidates.append((2, combined))
@@ -305,6 +308,32 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
     if best and len(best[2]) >= 3:
         return best
     return None
+
+
+# Status words a scan may misspell by a letter or two ('Occupred', 'Vacamt'); see _status_near.
+_STATUS_VOCAB = ("occupied", "vacant", "notice", "unrented", "rented", "leased", "model", "down", "employee", "admin", "office",
+                 "eviction", "current", "available", "ready", "make", "not", "non", "revenue", "pre")
+
+
+def _status_near(raw: str) -> tuple[str, str | None]:
+    """For a status read off a scan: each word swapped for the one status word it's a near-spelling of, if that makes
+    the status readable. Returns (status, the respelled text) or ("unknown", None). The caller flags every one."""
+    words = _norm(raw).split(" ")
+    fixed = []
+    for w in words:
+        if w in _STATUS_VOCAB or len(w) < 4:
+            fixed.append(w)
+            continue
+        close = difflib.get_close_matches(w, _STATUS_VOCAB, n=2, cutoff=0.75)
+        if len(close) == 1 or (len(close) == 2 and difflib.SequenceMatcher(None, w, close[0]).ratio() > difflib.SequenceMatcher(None, w, close[1]).ratio()):
+            fixed.append(close[0])
+        else:
+            fixed.append(w)
+    text = " ".join(fixed)
+    if text == " ".join(words):
+        return "unknown", None
+    status = _status(text)
+    return (status, text) if status != "unknown" else ("unknown", None)
 
 
 def _status(raw: str) -> str:
@@ -414,8 +443,10 @@ def _printed_totals_above(rows: list[list[Cell]]) -> dict[str, list[tuple[float,
     return found
 
 
-def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit], occ: list[Unit], vac: list[Unit], flags: list[Flag]) -> None:
-    """Compare the parser's own sums with every total the file prints. Counts must match exactly; money within $1."""
+def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit], occ: list[Unit], vac: list[Unit], flags: list[Flag],
+             money_tol: float = 1.0) -> None:
+    """Compare the parser's own sums with every total the file prints. Counts must match exactly; money within $1
+    (to the cent for a scanned PDF, where a $1 gap is a misread digit)."""
     ours = {
         "units": (len(units), "unit count"),
         "occupied": (len(occ), "occupied units"),
@@ -429,7 +460,7 @@ def _tie_out(printed: dict[str, list[tuple[float, str, str]]], units: list[Unit]
             continue  # nothing in the unit rows to compare with
         value, label = ours[f]
         money = f in ("market_rent", "rent")
-        tol = 1.0 if money else 0.0
+        tol = money_tol if money else 0.0
         fmt = (lambda v: f"{v:,.2f}") if money else (lambda v: f"{v:,.0f}")
         first_v, first_ref, _ = entries[0]
         for v, ref, where in entries[1:]:
@@ -470,6 +501,9 @@ def pick_sheet(grids: Iterable[Grid]) -> Grid:
     return with_header or first or []
 
 
+# Report titles that mean the file is an A/R aging or delinquency report, not a rent roll.
+NOT_A_RENT_ROLL = re.compile(r"\baged\s+receivables?\b|\breceivables?\s+aging\b|\ba\s*/\s*r\s+aging\b|\baging\s+(report|detail|summary)\b|"
+                             r"\bdelinquen(cy|t)\s+(report|detail|summary)\b", re.I)
 _AS_OF = re.compile(r"\bas\s+of\b(?:\s+date)?\s*[:=]?\s*(.*)$", re.I)
 # A title like "Rent Roll - November 30, 2026" or "Rent Roll for 11/30/2026".
 _TITLE_DATE = re.compile(r"rent\s*roll\b.*?(\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{2}-\d{2}|[A-Za-z]{3,9}\.? \d{1,2},? \d{4})\s*$", re.I)
@@ -929,6 +963,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             "floorplan, sq ft, market rent, rent, status, lease dates."
         )
     h_idx, h_rows, cols, header_row = found
+    title = next((c for row in grid[:h_idx] for c in row if isinstance(c.value, str) and NOT_A_RENT_ROLL.search(c.value)), None)
+    if title is not None and "market_rent" not in cols:
+        flags.append(Flag("error", "rent_roll", f"This looks like a receivables / delinquency report ('{title.text}'), not a rent roll: it lists who owes "
+                          "money, not every unit. Its unit count, occupancy and rents would be wrong. Upload the rent roll here; the aging report "
+                          "is for checking balances.", title.ref))
     printed_as_of = find_as_of(grid, h_idx)
     if as_of is not None:
         as_of_source = "the date you entered"
@@ -956,6 +995,9 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     units: list[Unit] = []
     serial_dates: dict[str, list[Cell]] = {}  # lease date columns holding Excel date numbers
     unreadable_dates: list[Cell] = []
+    scanned = getattr(grid, "scanned", False)  # read off a scan with OCR: statuses may be misspelled
+    ocr_statuses: list[tuple[str, str, str, str]] = []  # (unit, as read, respelled, ref)
+    charge_totals: dict[str, Cell] = {}  # unit -> its printed "Total" charge line (a rent roll with lease charges)
     seen: dict[str, str] = {}
     printed = _printed_totals_above(grid[:h_idx])  # field -> [(value, cell ref, where)]
     conc_signs: set[bool] = set()  # signs seen in the concession column (True = positive)
@@ -989,6 +1031,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             and not _norm(unit_cell.text).startswith(("total", "grand total", "property total", "report total"))
         )
         if any(t.startswith(TOTAL_WORDS) or _norm(t) in PROPERTY_TOTAL_LABELS for t in texts) or subtotal:
+            code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
+            if (multi_charge and units and not in_future and not after_future_row and (unit_cell is None or unit_cell.is_empty)
+                    and code_cell is not None and _norm(code_cell.text) == "total" and amt_cell is not None and not amt_cell.is_empty):
+                charge_totals[units[-1].unit] = amt_cell  # the unit's own "Total" charge line, tied out below
+                continue
             # Only a total row holds property totals; an average or summary row does not.
             if not subtotal and any(_norm(t) in PROPERTY_TOTAL_LABELS for t in texts):
                 for f in ("market_rent", "rent"):
@@ -1062,6 +1109,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             flags.append(Flag("info", "rent_roll", f"Unit {uid}: status set to {status.replace('_', '-')} on the review screen (the file says '{raw_status or 'nothing'}').", st_cell.ref if st_cell else unit_cell.ref))
         elif st_cell is not None:
             status = _status(raw_status)
+            if status == "unknown" and scanned:
+                status, near = _status_near(raw_status)
+                if near:
+                    ocr_statuses.append((uid, raw_status, near, st_cell.ref))
             if status == "unknown":
                 flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
         else:
@@ -1138,6 +1189,22 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     if skipped_future:
         flags.append(Flag("info", "rent_roll", f"{skipped_future} future resident / applicant row(s) not counted as units."))
     if multi_charge:
+        tol = getattr(grid, "tie_tolerance", 1.0)
+        off = []
+        for u in units:
+            tc = charge_totals.get(u.unit)
+            if tc is None:
+                continue
+            got = sum(a for _, a, _ in u.charges)
+            if tc.number is None:
+                off.append((u.unit, f"its charges total '{tc.text}' couldn't be read", tc.ref))
+            elif abs(tc.number - got) > tol:
+                off.append((u.unit, f"its charges add up to {got:,.2f} but its Total line says {tc.number:,.2f}", tc.ref))
+        for uid, why, ref in off[:20]:
+            flags.append(Flag("error", "rent_roll", f"Unit {uid}: {why}. A charge (rent included) may be misread or missing; check this unit.", ref))
+        if len(off) > 20:
+            flags.append(Flag("error", "rent_roll", f"{len(off) - 20} more unit(s) whose charges don't add up to their Total line: "
+                              f"{', '.join('Unit ' + u + ':' for u, _, _ in off[20:])[:-1].replace(':', '')}. Check each one.", off[20][2]))
         hap_units = []
         for u in units:
             sub_charges = [(c, ref) for c, _, ref in u.charges if _norm(c) in SUBSIDY_CHARGE_CODES]
@@ -1216,7 +1283,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         m.append(Metric("Market rent, all units (annual GPR)", total_mkt * 12, "Monthly market rent x 12"))
         m.append(Metric("Average market rent", total_mkt / len(mk), "Monthly market rent / units with a market rent"))
 
-    _tie_out(printed, units, occ, vac, flags)
+    _tie_out(printed, units, occ, vac, flags, getattr(grid, "tie_tolerance", 1.0))
 
     paid = [u for u in occ if u.rent]
     if paid:
@@ -1277,6 +1344,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     for field, cells in serial_dates.items():
         c = cells[0]
         flags.append(Flag("info", "rent_roll", f"{len(cells)} '{FIELD_NAMES[field]}' value(s) are Excel date numbers, read as dates (e.g. {c.text} = {excel_serial_date(c.value).isoformat()}).", c.ref))
+    if ocr_statuses:
+        uid, raw, near, ref = ocr_statuses[0]
+        flags.append(Flag("warning", "rent_roll", f"{len(ocr_statuses)} unit status(es) on the scan aren't spelled like any status, but are one or two letters "
+                          f"off one (first: unit {uid} '{raw}', read as '{near}'). They're counted that way; check them against the scan, and fix any "
+                          "on the review screen.", ref))
     if unreadable_dates:
         c = unreadable_dates[0]
         flags.append(Flag("warning", "rent_roll", f"{len(unreadable_dates)} lease end value(s) couldn't be read as dates (e.g. '{c.text}'); those leases are left out of the expiration schedule.", c.ref))

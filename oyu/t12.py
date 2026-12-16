@@ -287,6 +287,8 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                              "(12 for a true T-12); fewer months say too little about a year to annualize. Export more months if the property has them.")
         raise ValueError("Couldn't find the month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
     h_idx, month_cols, total_col, skipped_cols = found
+    # Totals tie within $1 (exports round), or to the cent for a scan, where a $1 gap is a misread digit (oyu/ocr.py).
+    tie_tol = getattr(grid, "tie_tolerance", 1.0)
     header = grid[h_idx]
     if skipped_cols:
         flags.append(Flag("info", "t12", f"Actual and budget/variance columns side by side: read the {len(month_cols)} actual month columns and left out {len(skipped_cols)} budget/variance column(s) (e.g. '{header[skipped_cols[0]].text}').", header[skipped_cols[0]].ref))
@@ -385,7 +387,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         computed = sum(months)
         file_total = row[total_col].number if total_col is not None and total_col < len(row) else None
         total_ref = row[total_col].ref if total_col is not None and total_col < len(row) else ""
-        if file_total is not None and abs(file_total - computed) > 1.0:
+        if file_total is not None and abs(file_total - computed) > tie_tol:
             flags.append(Flag("error", "t12", f"'{label}': {n_mo} months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
 
         line_section = section
@@ -510,7 +512,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     for key, label, computed in (("income", "Total income", income_t12), ("expense", "Total operating expenses", expense_t12), ("noi", "NOI", noi_t12)):
         if key in file_tot:
             ft, ref = file_tot[key]
-            if abs(ft - computed) > 1.0:
+            if abs(ft - computed) > tie_tol:
                 flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f} (difference {computed - ft:,.2f}).", ref))
             else:
                 flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}).", ref))
