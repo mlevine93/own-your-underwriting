@@ -89,17 +89,20 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
 <form id="f" action="/process" method="post" enctype="multipart/form-data">
+<h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
 <label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
+{om_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
-{om_field}{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
+</div></details>
+{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
 <p id="error-banner" class="error-banner hidden" role="alert"></p>
-<h2>Summary</h2><div class="kpis" id="kpis"></div>
+<h2 id="summary-title">Summary</h2><div class="kpis" id="kpis"></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
 <h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
 <div id="t12-block">
@@ -114,9 +117,18 @@ and a Sources tab that traces every number to its cell.</p>
 <label class="check"><input type="checkbox" id="show-all-units"> Show all units</label>
 <div class="table-scroll"><table id="units"></table></div>
 </div>
-<div class="actions"><button id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button>{save_deal}</div>{save_deal_status}
+<div class="actions"><button class="secondary" id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button>{save_deal}</div>{save_deal_status}
+<div class="next"><b>What to do next</b><ol>
+<li>Download the workbook and open it in Excel. Start on the Flags tab: it lists everything above, each with its cell.</li>
+<li>Type your price, loan, rate and amortization in the yellow cells on Quick Underwrite, and your growth, exit cap and hold on Pro Forma. Blank inputs stay blank: nothing is assumed for you.{om_tip}</li>
+<li>Save it in Excel.{next_after}</li>
+</ol></div>
 <h2>Fill your own model</h2>
-<p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. See <a href="https://github.com/mlevine93/own-your-underwriting/blob/main/docs/TEMPLATES.md">how to write the map</a>.</p>
+<p class="muted">Pick your underwriting template and we write these numbers into a copy of it. Only the cells in your map change; formulas, charts and every other cell stay as they are. Your template is read in memory and never stored. </p>
+<details class="more"><summary>How to write the cell map</summary><p class="muted">A .csv with three columns, one line per cell to fill:
+<code>sheet,cell,key</code>, for example <code>Inputs,C12,t12_noi</code>. The keys are the first column of the Model Link tab in the
+workbook (units, t12_noi, physical_occupancy and so on). Or skip the map: name each input cell in your template
+<code>oyu_</code> plus the key (Formulas, Define Name), and the tool finds them.</p></details>
 <div class="stack">
 <label>Your template <small>.xlsx or .xlsm</small><input type="file" id="tpl" accept=".xlsx,.xlsm"></label>
 <label>Cell map <small>.csv with sheet,cell,key. Not needed if your template names its input cells oyu_&lt;key&gt;</small><input type="file" id="tplmap" accept=".csv"></label>
@@ -131,9 +143,12 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
 function form(extra) { const d = new FormData(f); if (extra) extra(d);
   const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
+function hasPdf() { return [...f.querySelectorAll('input[type=file]')].some(i => i.files[0] && /\\.pdf$/i.test(i.files[0].name)); }
 async function call(url, extra) {
-  statusEl.textContent = 'Working...';
-  const r = await fetch(url, {method: 'POST', body: form(extra)});
+  const t0 = Date.now(), slow = hasPdf() ? '{pdf_wait}' : '';
+  const tick = () => { const s = Math.round((Date.now() - t0) / 1000); statusEl.textContent = 'Reading your files' + (s >= 2 ? ` (${s}s)` : '') + '...' + slow; };
+  tick(); const timer = setInterval(tick, 1000);
+  let r; try { r = await fetch(url, {method: 'POST', body: form(extra)}); } finally { clearInterval(timer); }
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
   const t = r.headers.get('X-OYU-Run'); if (t) runTicket = t;
   const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
@@ -142,8 +157,9 @@ async function call(url, extra) {
 // The review on screen always belongs to the files in the form: a new file or a failed review clears it.
 function clearResults() { lastData = null; out.classList.add('hidden'); }
 f.addEventListener('change', e => { if (e.target.type === 'file') clearResults(); });
-function render(d) {
+function render(d, scroll) {
   lastData = d; out.classList.remove('hidden');
+  document.getElementById('summary-title').textContent = d.property ? 'Summary: ' + d.property : 'Summary';
   const errs = d.flags.filter(x => x.severity === 'error').length, eb = document.getElementById('error-banner');
   eb.textContent = errs ? `${errs} error(s): something in these files doesn't tie out (see Flags). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.` : '';
   eb.classList.toggle('hidden', !errs);
@@ -160,13 +176,14 @@ function render(d) {
   document.getElementById('t12-block').classList.toggle('hidden', !d.lines.length);
   document.getElementById('units-block').classList.toggle('hidden', !(d.units || []).length);
   drawLines(); drawUnits();
+  if (scroll) document.getElementById('summary-title').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
 const STATUSES = [['occupied', 'Occupied'], ['vacant', 'Vacant'], ['non_revenue', 'Non-revenue (model, down, staff)']];
 function drawUnits() {
   const d = lastData, all = document.getElementById('show-all-units').checked, t = document.getElementById('units'); t.replaceChildren();
   const h = el('tr'); ['Unit', 'Status in file', 'Read as', 'Market', 'In-place', 'Lease end', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
   const rows = (d.units || []).filter(u => all || u.needs_review || unitOverrides[u.unit] !== undefined);
-  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every unit read with confidence. Tick "Show all units" to change any of them.')); t.append(tr); }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', 'Every unit read with confidence. Tick "Show all units" to change any of them.'); td.colSpan = 7; tr.append(td); t.append(tr); }
   rows.forEach(u => {
     const tr = el('tr', null, u.needs_review ? 'review' : '');
     const sel = document.createElement('select');
@@ -180,9 +197,9 @@ function drawUnits() {
 }
 function drawLines() {
   const d = lastData, all = document.getElementById('show-all').checked, t = document.getElementById('lines'); t.replaceChildren();
-  const h = el('tr'); ['Line item', 'Section', d.period || 'T-12', 'Category', 'Why', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
+  const h = el('tr'); ['Line item', 'Section', d.period || 'T-12', 'Category', 'Mapped by', 'Row'].forEach(x => h.append(el('th', x))); t.append(h);
   const rows = d.lines.filter(l => all || l.needs_review || overrides[l.label] !== undefined);
-  if (!rows.length) { const tr = el('tr'); tr.append(el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.')); t.append(tr); }
+  if (!rows.length) { const tr = el('tr'); const td = el('td', 'Every line mapped with confidence. Tick "Show all lines" to change any of them.'); td.colSpan = 6; tr.append(td); t.append(tr); }
   rows.forEach(l => {
     const tr = el('tr', null, l.needs_review ? 'review' : '');
     const sel = document.createElement('select');
@@ -193,17 +210,19 @@ function drawLines() {
     sel.value = overrides[l.label] ?? l.category ?? '';
     sel.onchange = () => { if (sel.value) overrides[l.label] = sel.value; else delete overrides[l.label]; };
     const c4 = el('td'); c4.append(sel);
-    tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, el('td', l.reason), el('td', l.row_ref)); t.append(tr);
+    const why = el('td', l.reason); if (l.flag) why.append(el('span', 'Flagged: ' + l.flag, 'flag-why'));
+    tr.append(el('td', l.label), el('td', l.section), el('td', money(l.total), 'num'), c4, why, el('td', l.row_ref)); t.append(tr);
   });
 }
 async function download(url, name, extra) {
   const r = await call(url, extra); const b = await r.blob(); const a = document.createElement('a');
-  a.href = URL.createObjectURL(b); a.download = name; a.click(); URL.revokeObjectURL(a.href); return r;
+  const cd = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
+  a.href = URL.createObjectURL(b); a.download = name === 'underwriting.xlsx' && cd ? cd[1] : name; a.click(); URL.revokeObjectURL(a.href); return r;
 }
 f.addEventListener('submit', async e => {
   if (e.submitter && e.submitter.id !== 'review-btn') { e.preventDefault(); overrides = {}; unitOverrides = {}; await download('/process', 'underwriting.xlsx'); return; }
   e.preventDefault(); overrides = {}; unitOverrides = {};
-  try { render(await (await call('/api/review')).json()); } catch (err) { clearResults(); }
+  try { render(await (await call('/api/review')).json(), true); } catch (err) { clearResults(); }
 });
 document.getElementById('show-all').onchange = drawLines;
 document.getElementById('show-all-units').onchange = drawUnits;
@@ -248,10 +267,11 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 </body></html>"""
 
 
-OM_FIELD = """<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
+OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optional</small></h3>
+<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
+<label>A/R aging <small>optional .xlsx, .csv or PDF (scans too) of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
 <label>Tax bill <small>optional text PDF; the tax total and millage go on a Quotes and Bills tab next to the input they belong in, with a Matches? check (rules only, never types into your inputs)</small><input type="file" name="tax_bill" accept=".pdf"></label>
 <label>Insurance quote <small>optional text PDF; the premium goes on the same Quotes and Bills tab</small><input type="file" name="insurance_quote" accept=".pdf"></label>
-<label>A/R aging <small>optional .xlsx, .csv or PDF (scans too) of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
@@ -293,6 +313,7 @@ DEALS_NOTE = " Saved deals are on: only the workbooks you choose to save are kep
 
 
 # Self-host: scanned pages are read with OCR on this computer (oyu/ocr.py). The hosted page keeps "text PDF".
+SCAN_WAIT = " PDFs take longer: a scanned report is read page by page on this computer and can take a minute or more."
 SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes longer)"
 
 
@@ -308,7 +329,21 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
         topbar = DEALS_OFFER_TOPBAR
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
-            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF"))
+            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
+            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals)))
+
+
+OM_TIP = " If you added the OM and it prints an asking price, that price is on the Broker vs Actual tab."
+
+
+def _next_after(report: bool, deals: bool) -> str:
+    """The last "What to do next" step: where a saved workbook goes on this page."""
+    if not report:
+        return ""
+    out = ' Then pick it below under "Make an IC memo and deck" for a Word memo or a PowerPoint deck.'
+    if deals:
+        out += ' To keep it in your pipeline, save the filled-in copy on <a href="/deals">Your deals</a> (Save a deal).'
+    return out
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -395,8 +430,17 @@ async def process_upload(
     return Response(
         content=to_workbook(report),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": 'attachment; filename="underwriting.xlsx"'},
+        headers={"Content-Disposition": f'attachment; filename="{workbook_name(report)}"'},
     )
+
+
+def workbook_name(report: Report) -> str:
+    """'<Property> underwriting.xlsx' when the files print a property name, else 'underwriting.xlsx'. Only plain
+    characters, so the header stays valid; the name itself comes from the files, never made up."""
+    from .review import _property_name
+
+    name = re.sub(r"[^A-Za-z0-9 .,&()'-]", "", _property_name(report) or "").strip(" .")[:80].strip()
+    return f"{name} underwriting.xlsx" if name else "underwriting.xlsx"
 
 
 @app.post("/api/scrub")
@@ -780,7 +824,7 @@ function draw() {
     b.append(el('span', s.name), el('b', String(data.rollup.by_stage[s.key] || 0))); b.onclick = () => { filter = s.key; draw(); }; st.append(b); });
   const ru = data.rollup, money = v => '$' + Math.round(v).toLocaleString('en-US');
   document.getElementById('rollup').textContent = ru.active ? `Active (Screening to Under contract): ${ru.active} deal(s), ${Math.round(ru.units).toLocaleString('en-US')} units` +
-    (ru.units_blank ? ` (+${ru.units_blank} with no unit count)` : '') + `, ${money(ru.price)} in price` + (ru.price_blank ? ` (${ru.price_blank} with no price yet)` : '') +
+    (ru.units_blank ? ` (+${ru.units_blank} with no unit count)` : '') + (ru.price_blank >= ru.active ? ', no price typed yet' : `, ${money(ru.price)} in price` + (ru.price_blank ? ` (${ru.price_blank} with no price yet)` : '')) +
     '. Sums of each deal\\'s saved Units and Price lines.' : '';
   const t = document.getElementById('deals'); t.replaceChildren();
   const first = data.deals.find(d => d.latest) || null;
