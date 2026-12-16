@@ -248,10 +248,11 @@ def test_rough_rent_roll_scan_renumbers_and_fixes_only_to_the_owners_numbers(rou
     assert "Unit 6305 comes before Unit 66" in errors and "before Unit 301" in errors
     # every charge the scan clean-up changed is the owner's amount for that charge
     fixes = next(f for f in rr.result.flags if "charge(s) were misread and corrected" in f.message)
-    assert fixes.message.startswith("On this scan, 7 charge(s)")
+    # 4 fixed. Where the charge and the Total line could each be one character off (65.06 / 1,547.00), it stays an error.
+    assert fixes.message.startswith("On this scan, 4 charge(s)")
     for u in rr.units:
         w = want.get(u.unit)
-        if w and u.unit in ("1206", "2107", "4201", "5104", "7104", "7106", "7208"):
+        if w and u.unit in ("1206", "5104", "7104", "7208"):
             assert sorted(a for _c, a, _r in u.charges) == sorted(a for _c, a, _r in w.charges), u.unit
     # every market rent that differs from the owner's file is named in the floorplan warning
     odd = next(f.message for f in rr.result.flags if "same floorplan" in f.message)
@@ -259,3 +260,81 @@ def test_rough_rent_roll_scan_renumbers_and_fixes_only_to_the_owners_numbers(rou
         w = want.get(u.unit)
         if w and u.market_rent is not None and u.market_rent != w.market_rent:
             assert f"Unit {u.unit} " in odd or f" {u.unit}," in odd or f" {u.unit}." in odd, u.unit
+
+
+# ---------- A/R aging ----------
+
+AR_HEAD = ["Unit", "Resident", "Name", "Status", "Charge Code", "Total Unpaid", "0-30", "31-60", "61-90", "Over 90", "Prepaid", "Net Bal"]
+
+
+def _ar(units: list[tuple[str, str, list[list]]], scanned: bool = True) -> PdfGrid:
+    """units: (unit on the resident line, unit on its Total line, charge rows [code, total, b0, b1, b2, b3, prepaid, net]).
+    The Total lines and the section / grand totals are the true sums (`_AR_TRUE` charge rows), so misreads show as gaps."""
+    rows: list[list] = [AR_HEAD, ["Current Residents"] + [None] * 11]
+    sec = [0.0] * 7
+    for (line_unit, total_unit, charges), true in zip(units, _AR_TRUE):
+        rows.append([line_unit, "t0001", "Doe, Pat", "Current"] + [None] * 8)
+        rows += [[None] * 4 + ch for ch in charges]
+        tot = [round(sum(ch[k] for ch in true), 2) for k in range(1, 8)]
+        rows.append([None] * 4 + [f"Total {total_unit}", *tot])
+        sec = [round(a + b, 2) for a, b in zip(sec, tot)]
+    rows.append([None] * 4 + ["Total Current", *sec])
+    rows.append([None] * 4 + ["Grand Total", *sec])
+    g = PdfGrid([[Cell(v, f"a.pdf p1!{chr(65 + j)}{i + 1}") for j, v in enumerate(r)] for i, r in enumerate(rows)])
+    g.scanned = scanned
+    g.tie_tolerance = 0.005 if scanned else 1.0
+    return g
+
+
+_AR_TRUE = [
+    [["rent", 1200.0, 1200.0, 0.0, 0.0, 0.0, 0.0, 1200.0], ["rubs", 78.0, 78.0, 0.0, 0.0, 0.0, 0.0, 78.0]],
+    [["rent", 2400.0, 1200.0, 1200.0, 0.0, 0.0, 0.0, 2400.0], ["latefee", 75.0, 0.0, 75.0, 0.0, 0.0, 0.0, 75.0]],
+    [["rent", 1350.0, 0.0, 0.0, 0.0, 1350.0, 0.0, 1350.0], ["damages", 512.5, 0.0, 0.0, 0.0, 512.5, 0.0, 512.5]],
+]
+
+
+def _ar_units(**changes) -> list:
+    units = [("5101", "5101", [list(c) for c in _AR_TRUE[0]]), ("5102", "5102", [list(c) for c in _AR_TRUE[1]]),
+             ("5103", "5103", [list(c) for c in _AR_TRUE[2]])]
+    for k, v in changes.items():
+        units[int(k[1:])] = v
+    return units
+
+
+def test_ar_scan_misread_bucket_is_fixed_from_the_row_and_the_unit_total():
+    from oyu.ar import read_aging
+
+    bad = [list(c) for c in _AR_TRUE[2]]
+    bad[1][5] = 812.5  # damages over-90 512.50 read with an 8 for the 5
+    ag = read_aging(_ar(_ar_units(u2=("5103", "5103", bad))), "a.pdf")
+    assert ag.residents[2].buckets == [0.0, 0.0, 0.0, 1862.5]
+    assert any("read as '812.5' is 512.50" in f.message and f.severity == "warning" for f in ag.flags)
+    assert not [f for f in ag.flags if f.severity == "error"]
+    typed = read_aging(_ar(_ar_units(u2=("5103", "5103", bad)), scanned=False), "a.pdf")  # a typed file is never changed
+    assert not [f for f in typed.flags if "misread on the scan" in f.message]
+
+
+def test_ar_scan_unit_number_read_two_ways():
+    from oyu.ar import read_aging
+
+    ag = read_aging(_ar(_ar_units(u1=("102", "5102", [list(c) for c in _AR_TRUE[1]]),
+                                  u2=("5103", "5108", [list(c) for c in _AR_TRUE[2]]))), "a.pdf")
+    assert [r.unit for r in ag.residents] == ["5101", "5102", "5103"]  # 102 -> 5102 (shaped like the others); 5103 kept
+    msgs = " ".join(f.message for f in ag.flags)
+    assert "Unit 5102 ('102' / '5102')" in msgs and "'5103' / '5108'" in msgs
+    assert not [f for f in ag.flags if f.severity == "error"]  # both total lines are this unit's, so every total ties
+
+
+@needs_ocr
+def test_rough_ar_scan_ties_to_the_owners_totals():
+    from oyu.ar import read_ar
+
+    want = WE["ar_aging"]
+    ag = read_ar((WREN / "wrenfield-commons-ar-aging-scanned.pdf").read_bytes(), "wrenfield-commons-ar-aging-scanned.pdf")
+    assert [round(sum(r.buckets[k] for r in ag.residents), 2) for k in range(4)] == want["buckets_all"]
+    assert round(sum(r.prepay for r in ag.residents), 2) == want["prepaid_all"]
+    assert round(sum(r.net for r in ag.current), 2) == want["current_net_balance"]
+    assert round(sum(r.net for r in ag.past), 2) == want["former_total"]
+    assert (len(ag.current), len(ag.past)) == (want["residents_current_with_balance"], want["residents_former"])
+    assert any(f.message.startswith("'Grand Total' ties") for f in ag.flags)
+    assert any("'7206' / '7306'" in f.message for f in ag.flags)  # the one unit number it can't settle is named
