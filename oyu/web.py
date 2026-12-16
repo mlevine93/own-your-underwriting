@@ -89,8 +89,8 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
 <form id="f" action="/process" method="post" enctype="multipart/form-data">
-<label>Rent roll <small>.xlsx, .csv or text PDF</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
-<label>T-12 <small>.xlsx, .csv or text PDF, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
+<label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
+<label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
@@ -251,7 +251,7 @@ document.getElementById('download-map').onclick = () => download('/api/mapping',
 OM_FIELD = """<label>Offering memo <small>optional text PDF of the OM or broker package; its facts and financial summary go on a Broker vs Actual tab next to your files (rules only, never changes your numbers)</small><input type="file" name="om" accept=".pdf"></label>
 <label>Tax bill <small>optional text PDF; the tax total and millage go on a Quotes and Bills tab next to the input they belong in, with a Matches? check (rules only, never types into your inputs)</small><input type="file" name="tax_bill" accept=".pdf"></label>
 <label>Insurance quote <small>optional text PDF; the premium goes on the same Quotes and Bills tab</small><input type="file" name="insurance_quote" accept=".pdf"></label>
-<label>A/R aging <small>optional .xlsx, .csv or text PDF of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
+<label>A/R aging <small>optional .xlsx, .csv or PDF (scans too) of the aged receivables / delinquency report; an AR Aging tab splits current and past residents and checks each current balance against the rent roll (rules only, never changes your numbers)</small><input type="file" name="ar" accept=".xlsx,.xlsm,.xls,.csv,.pdf"></label>
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
@@ -292,7 +292,11 @@ DEALS_OFFER_TOPBAR = '<div class="topbar"><span></span><span><a href="/deals">Sa
 DEALS_NOTE = " Saved deals are on: only the workbooks you choose to save are kept, in a folder on this computer."
 
 
-def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False,
+# Self-host: scanned pages are read with OCR on this computer (oyu/ocr.py). The hosted page keeps "text PDF".
+SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes longer)"
+
+
+def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
                 deals_offer: bool = False) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
@@ -304,7 +308,7 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
         topbar = DEALS_OFFER_TOPBAR
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
-            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else ""))
+            .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF"))
 
 
 @app.get("/", response_class=HTMLResponse)

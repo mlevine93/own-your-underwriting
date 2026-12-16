@@ -398,6 +398,12 @@ def _unreadable(cell: Cell) -> bool:
     return isinstance(cell.value, str) and bool(re.search(r"\d", cell.value))
 
 
+def _is_mtm_code(code: str) -> bool:
+    """A charge code that says month-to-month: 'mtm', 'mtmfee', 'MTM Premium', 'Month to Month Fee'."""
+    n = _norm(code)
+    return bool(re.match(r"^mtm", n.replace(" ", "")) or "month to month" in n or n.startswith("mo to mo"))
+
+
 def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
     unit.charges.append((code_cell.text, amt_cell.number, amt_cell.ref))
 
@@ -1018,7 +1024,10 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                 t = _norm(uc.text)
                 if not (t.startswith(TOTAL_WORDS) or t.endswith(("total", "subtotal"))):
                     seen_in[uc.text].add(bc.text)
-        per_building = any(len(bs) > 1 for bs in seen_in.values())
+        repeats = sum(len(bs) > 1 for bs in seen_in.values())
+        # Real per-building numbering repeats many unit numbers. On a scan, one smudged Bldg cell ("o7" next to "7")
+        # makes a single repeat; that must not rename every unit (it broke the A/R match), so a scan needs two.
+        per_building = repeats >= (2 if scanned else 1)
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -1206,7 +1215,16 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             flags.append(Flag("error", "rent_roll", f"{len(off) - 20} more unit(s) whose charges don't add up to their Total line: "
                               f"{', '.join('Unit ' + u + ':' for u, _, _ in off[20:])[:-1].replace(':', '')}. Check each one.", off[20][2]))
         hap_units = []
+        respelled: list[tuple[str, str, str]] = []  # (unit, code as read, ref): scan misreads of "rent"
         for u in units:
+            if scanned and u.charges and not any(_norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES for c, _, _ in u.charges):
+                # OCR reads "rent" as "rem", "ren" or "tent". Only the unit's first charge, only its biggest one, and only
+                # a near-spelling of "rent": then it's rent, and every one is listed. Anything else stays unread.
+                c0, a0, r0 = u.charges[0]
+                if (a0 or 0) > 0 and a0 == max(a or 0 for _, a, _ in u.charges) and len(_norm(c0)) <= 6 and \
+                        difflib.SequenceMatcher(None, _norm(c0), "rent").ratio() >= 0.5:
+                    u.charges[0] = ("rent", a0, r0)
+                    respelled.append((u.unit, c0, r0))
             sub_charges = [(c, ref) for c, _, ref in u.charges if _norm(c) in SUBSIDY_CHARGE_CODES]
             if sub_charges:
                 hap_units.append(u.unit)
@@ -1222,7 +1240,11 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if "market_rent" in cols and u.market_rent is None:
                 flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: market rent missing.", u.row_ref))
             if u.status == "occupied" and not u.rent:
-                flags.append(Flag("warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
+                flags.append(Flag("error" if scanned else "warning", "rent_roll", f"Unit {u.unit}: occupied but no rent charge found (codes seen: {', '.join(c for c, _, _ in u.charges) or 'none'}).", u.row_ref))
+        if respelled:
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(respelled)} unit(s) had a first charge code that reads like 'rent' misspelled, "
+                              f"counted as rent: {', '.join(f'Unit {u} ({c!r})' for u, c, _ in respelled[:12])}"
+                              f"{f' and {len(respelled) - 12} more' if len(respelled) > 12 else ''}. Check them against the report.", respelled[0][2]))
         if hap_units:
             flags.append(Flag("info", "rent_roll", f"Housing-program charges (HAP / subsidy codes) counted as rent, added to the resident's rent charge, on {len(hap_units)} unit(s): {', '.join(hap_units)}."))
         conc_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if is_concession_code(c)})
@@ -1248,6 +1270,32 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         raise ValueError("Found the header row but no unit rows under it.")
     if prefixed:
         flags.append(Flag("info", "rent_roll", f"Units are numbered per building ({columns['building']} column), so each unit is named building-unit, e.g. '{next(u.unit for u in units if u.unit in prefixed)}'.", header_row[cols['building']].ref))
+
+    # A lease past its end date that is billed a month-to-month fee ("mtmfee", "MTM Premium") is month-to-month by the
+    # file's own charges, not an unbilled holdover. Only a charge code that says MTM counts; nothing is inferred from rent.
+    mtm_fee: list[tuple[Unit, str]] = []
+    for u in units:
+        if u.month_to_month or u.status != "occupied" or u.lease_end is None or u.lease_end >= as_of:
+            continue
+        hit = next((ref for code, amt, ref in u.charges if (amt or 0) > 0 and _is_mtm_code(code)), None)
+        if hit:
+            u.month_to_month = True
+            mtm_fee.append((u, hit))
+    if mtm_fee:
+        codes = sorted({c for u, _ in mtm_fee for c, a, _r in u.charges if (a or 0) > 0 and _is_mtm_code(c)})
+        flags.append(Flag("info", "rent_roll", f"{len(mtm_fee)} lease(s) past their end date are billed a month-to-month fee ({', '.join(codes)}), "
+                          "so they count as month-to-month, not holdover.", mtm_fee[0][1]))
+
+    if scanned and len(units) >= 20:
+        # A scanned rent roll sorted by unit number: a number that breaks the order was probably misread, and that
+        # row's numbers may sit under the wrong unit. Name both units; nothing is renamed.
+        nums = [int(d) if (d := re.sub(r"\D", "", u.unit)) else None for u in units]
+        pairs = [(a, b) for a, b in zip(nums, nums[1:]) if a is not None and b is not None]
+        if pairs and sum(a < b for a, b in pairs) >= 0.9 * len(pairs):
+            for prev, cur, n0, n1 in zip(units, units[1:], nums, nums[1:]):
+                if n0 is not None and n1 is not None and n1 <= n0:
+                    flags.append(Flag("error", "rent_roll", f"Unit {prev.unit} comes before Unit {cur.unit} on this scan, out of the report's order. "
+                                      "One of the unit numbers may be misread, so its row may sit under the wrong unit: check both.", cur.row_ref))
 
     first_ref, last_ref = units[0].row_ref, units[-1].row_ref
     span = f"{len(units)} unit rows, {first_ref} to {last_ref}"

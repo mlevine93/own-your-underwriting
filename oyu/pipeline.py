@@ -52,12 +52,13 @@ def process(
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
-    if om:
-        _add_om(report, om, om_ai, ai_client)
-    for d in docs or []:
-        _add_doc(report, *d, ai=docs_ai, ai_client=ai_client)
-    if ar:
-        _add_ar(report, ar)
+    with using(th):  # the OM / quote / A/R checks read thresholds too (e.g. om_tax_reassess_share)
+        if om:
+            _add_om(report, om, om_ai, ai_client)
+        for d in docs or []:
+            _add_doc(report, *d, ai=docs_ai, ai_client=ai_client)
+        if ar:
+            _add_ar(report, ar)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -122,7 +123,13 @@ def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_clien
     occ = next((m.value for m in rr.result.metrics if m.name == "Physical occupancy"), None) if rr else None
     report.om = memo
     order = {"error": 0, "warning": 1, "info": 2}
-    report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ),
+    t12_lines = {}
+    if tt and not tt.partial:
+        for cat in ("taxes", "insurance"):
+            t12_lines[cat] = sum(it.total for it in tt.items if it.category == cat) or None
+        t12_lines["income"] = next((m.value for m in tt.result.metrics if m.name == "Total income (T-12)"), None)
+        t12_lines["expense"] = next((m.value for m in tt.result.metrics if m.name == "Total operating expenses (T-12)"), None)
+    report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ, t12_lines),
                           key=lambda f: order.get(f.severity, 3))
     report.inputs.append(("Offering memo", om[1], hashlib.sha256(om[0]).hexdigest(), len(om[0])))
 

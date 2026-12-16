@@ -104,10 +104,11 @@ def main(argv: list[str] | None = None) -> int:
         a.out = out
     else:
         a.out.write_bytes(to_workbook(report))
-    for section, m in report.metrics:
+    ar_rows = [("A/R aging", m) for m in report.ar.metrics] if getattr(report, "ar", None) is not None else []
+    for section, m in report.metrics + ar_rows:
         if m.value is None:
             continue
-        v = f"{m.value:.1%}" if ("%" in m.name or "occupancy" in m.name.lower() or "ratio" in m.name.lower() or " vs " in m.name) else f"{m.value:,.0f}"
+        v = f"{m.value:.1%}" if ("%" in m.name or "occupancy" in m.name.lower() or "ratio" in m.name.lower() or " vs " in m.name) else (f"{m.value:,.2f}" if "per sq ft" in m.name.lower() else f"{m.value:,.0f}")
         print(f"{section:12} {m.name:48} {v:>14}")
     print()
     for f in report.flags:

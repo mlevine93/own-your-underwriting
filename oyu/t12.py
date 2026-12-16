@@ -11,6 +11,7 @@ Rules:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -472,6 +473,25 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         if abs(t3_line - pace) > max(swing * abs(pace), floor):
             whole = f"the 12 months total {pace:,.0f}" if n_mo == 12 else f"the {n_mo} months annualize to {pace:,.0f}"
             flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but {whole}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
+
+    # A flat line (taxes, a contract) that's the same every month but one or two: a true-up, credit or one-off the
+    # 12-month total carries. Facts only (which month, how far off); the number itself is never changed.
+    odd_share = th["t12_odd_month_share"]
+    if odd_share is not None and n_mo >= 6:
+        for it in items:
+            if not it.category or CATEGORY_GROUP[it.category] not in ("income", "expense") or not it.total:
+                continue
+            vals = [round(v or 0.0, 2) for v in it.months]
+            usual, count = Counter(vals).most_common(1)[0]
+            odd = [i for i, v in enumerate(vals) if v != usual]
+            if usual == 0 or count < n_mo - 2 or not odd:
+                continue
+            big = [i for i in odd if abs(vals[i] - usual) > max(odd_share * abs(usual), th["t12_t3_swing_floor_dollars"])]
+            if not big:
+                continue
+            what = "; ".join(f"{month_labels[i]} is {vals[i]:,.0f} ({vals[i] - usual:+,.0f})" for i in big)
+            flags.append(Flag("warning", "t12", f"'{it.label}' is {usual:,.0f} in {count} of {n_mo} months, but {what}. "
+                              "A true-up, credit or one-off? Normalize it before underwriting this line.", it.row_ref))
 
     _loss_checks(items, n_mo, P, th, flags)
 

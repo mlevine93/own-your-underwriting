@@ -32,6 +32,8 @@ Thresholds only decide when a flag shows. They never change a number in the work
 | `t12_t3_swing_share` | 50% | default | Warn when a line's last 3 months x 4 differs from its 12-month pace by more than this share (and the floor below). |
 | `t12_t3_swing_floor_dollars` | $1,000 | default | ...and by more than this many dollars (or the share of income below, whichever is larger). |
 | `t12_t3_swing_floor_income_share` | 1% | default | ...and by more than this share of total income (or the dollar floor above, whichever is larger). |
+| `t12_odd_month_share` | 20% | default | Warn when a line is the same amount every month but one or two, and an odd month differs from that amount by more than this share (and the dollar floor above). |
+| `om_tax_reassess_share` | 10% | default | Warn when an OM that prices a sale projects Year 1 taxes less than this share above the T-12's taxes. |
 | `rr_rent_high_multiple` | 2x | default | Warn when an occupied unit's in-place rent is more than this multiple of its market rent. |
 | `rr_rent_low_multiple` | 0.5x | default | Warn when an occupied unit's in-place rent is less than this multiple of its market rent. |
 | `rr_concession_rent_share` | 50% | default | Warn when a unit's monthly concession is more than this share of its rent. |

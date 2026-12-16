@@ -254,7 +254,20 @@ def compare_rent_roll(ag: Aging, rr) -> list[Flag]:
     if rr is None:
         return out
     units = {u.unit: u for u in rr.units}
-    key = {re.sub(r"\D", "", k).lstrip("0"): k for k in units}
+    # Loose matches by digits ("Apt 0101" = "101"), and a rent roll numbered per building ("4-4303") against an A/R
+    # aging that prints just "4303". Each is used only when exactly one rent roll unit fits: never a guess between
+    # buildings ("A-101" and "B-101").
+    loose: dict[str, set[str]] = {}
+    for k in units:
+        loose.setdefault(re.sub(r"\D", "", k).lstrip("0"), set()).add(k)
+    tails: dict[str, set[str]] = {}
+    for k in units:
+        if "-" in k:
+            tails.setdefault(re.sub(r"\D", "", k.split("-", 1)[1]).lstrip("0"), set()).add(k)
+    key = {d: next(iter(ks)) for d, ks in loose.items() if d and len(ks) == 1}
+    for t, ks in tails.items():
+        if t and len(ks) == 1 and t not in loose:
+            key[t] = next(iter(ks))
     have_bal = [u for u in rr.units if u.balance is not None]
     if not have_bal:
         out.append(Flag("info", "ar", "The rent roll has no balance column, so the A/R aging can't be checked against it unit by unit."))
