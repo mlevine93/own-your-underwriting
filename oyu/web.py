@@ -107,6 +107,7 @@ and a Sources tab that traces every number to its cell.</p>
 <div id="out" class="hidden">
 <p id="error-banner" class="error-banner hidden" role="alert"></p>
 <h2 id="summary-title">Summary</h2><div class="kpis" id="kpis"></div>
+<div id="analytics-block" class="hidden"><h2>Rent roll analytics</h2><p class="muted">Leasing, rollover, concessions and balances owed, from the Rent Roll Analytics tab in the workbook (by floorplan and month there). Hover a figure to see how it's worked out. Anything your files don't show is left out.</p><div class="kpis" id="analytics"></div></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
 <h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
 <div id="t12-block">
@@ -180,6 +181,9 @@ function render(d, scroll) {
   eb.classList.toggle('hidden', !errs);
   const k = document.getElementById('kpis'); k.replaceChildren();
   d.summary.forEach(s => { const b = el('div', null, 'kpi'); b.append(el('span', s.name, 'muted'), el('b', s.text)); k.append(b); });
+  const an = document.getElementById('analytics'); an.replaceChildren();
+  (d.analytics || []).forEach(s => { const b = el('div', null, 'kpi'); b.title = s.name + ': ' + s.how; b.append(el('span', s.short, 'muted'), el('b', s.text)); an.append(b); });
+  document.getElementById('analytics-block').classList.toggle('hidden', !(d.analytics || []).length);
   const ft = document.getElementById('flags'); ft.replaceChildren();
   const fh = el('tr'); ['Severity', 'File', 'What to check', 'Cell'].forEach(h => fh.append(el('th', h))); ft.append(fh);
   d.flags.forEach(x => { const tr = el('tr'); tr.append(el('td', x.severity, 'sev-' + x.severity), el('td', x.file), el('td', x.message), el('td', x.ref)); ft.append(tr); });

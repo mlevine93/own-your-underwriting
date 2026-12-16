@@ -66,6 +66,16 @@ KEY = {
     "ar_top": f"Top {TOP_N} current residents, share of A/R owed",
 }
 
+# Short names for the analytics key figures (the tab's labels are long); same keys as KEY; used by the memo, deck and review screen.
+SHORT = {
+    "leased": "Leased %", "ltl": "Loss-to-lease (monthly)", "ltl_pct": "Loss-to-lease %",
+    "new_vs": "New leases vs in-place (90 days)", "ren_vs": "Renewals vs in-place (90 days)", "all_vs": "Recent leases vs in-place (90 days)",
+    "trade_new": "Trade-out, new leases", "trade_ren": "Trade-out, renewals", "trade_all": "Trade-out, recent leases",
+    "mtm": "Rent MTM or past lease end", "near": "Rent rolling in 90 days", "short": "Rent on leases under 12 months",
+    "burn": "Concessions burning off (12 mo)", "burn_pct": "Share of concessions burning off", "owed": "Balances owed",
+    "top_owed": "Top 10 share of balances owed", "ar_60": "A/R over 60 days (current)", "ar_top": "Top 10 share of A/R owed",
+}
+
 
 @dataclass
 class Mask:
@@ -787,3 +797,39 @@ def analytics_tab(book: Book, ctx: Ctx) -> None:
     if rr is None or not rr.units or not ctx.rr:
         return
     _Tab(book, ctx).build()
+
+
+def key_figures(report) -> list[dict]:
+    """The key figures as the review screen shows them: [{name, value, text, how}], only the ones the files support.
+    Built on a scratch workbook (Summary, Rent Roll (clean), AR Aging and this tab only), so the numbers are the same
+    ones the downloaded workbook stores, with nothing written anywhere."""
+    rr = report.rent_roll
+    if rr is None or not rr.units:
+        return []
+    from .workbook import _rent_roll_tab, _summary_tab
+
+    book = Book()
+    ctx = Ctx(report)
+    _summary_tab(book, ctx, book.sheet("Summary", grid=False))
+    _rent_roll_tab(book, ctx)
+    if getattr(report, "ar", None) is not None:
+        from .ar_tab import ar_tab
+
+        ar_tab(book, ctx)
+    tab = _Tab(book, ctx)
+    tab.build()
+    out = []
+    for k, label in KEY.items():
+        if k not in tab.key:
+            continue
+        _, v, fmt, how = tab.key[k]
+        if not isinstance(v, (int, float)):
+            continue
+        if fmt == MONEY:
+            text = f"${v:,.0f}"
+        elif fmt == PCT_DIFF:
+            text = f"{v:+.1%}"
+        else:
+            text = f"{v:.1%}"
+        out.append({"key": k, "name": label, "short": SHORT[k], "value": v, "text": text, "how": how})
+    return out

@@ -567,15 +567,6 @@ def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Pro
 
 
 AN = "Rent Roll Analytics"
-# Short names for the analytics key figures (the tab's labels are long); same order as analytics_tab.KEY.
-AN_SHORT = {
-    "leased": "Leased %", "ltl": "Loss-to-lease (monthly)", "ltl_pct": "Loss-to-lease %",
-    "new_vs": "New leases vs in-place (90 days)", "ren_vs": "Renewals vs in-place (90 days)", "all_vs": "Recent leases vs in-place (90 days)",
-    "trade_new": "Trade-out, new leases", "trade_ren": "Trade-out, renewals", "trade_all": "Trade-out, recent leases",
-    "mtm": "Rent MTM or past lease end", "near": "Rent rolling in 90 days", "short": "Rent on leases under 12 months",
-    "burn": "Concessions burning off (12 mo)", "burn_pct": "Share of concessions burning off", "owed": "Balances owed",
-    "top_owed": "Top 10 share of balances owed", "ar_60": "A/R over 60 days (current)", "ar_top": "Top 10 share of A/R owed",
-}
 PORT_AN_ROWS = ["Leased %", "Recent leases vs their market rent", "Trade-out vs prior lease, recent leases",
                 "Rent month-to-month or past lease end (%", "Rent rolling in the next 90 days, incl. month-to-month (%",
                 "% of in-place rent expiring in the next 12 months", "Concessions burning off in the next 12 months (%",
@@ -584,7 +575,7 @@ PORT_AN_ROWS = ["Leased %", "Recent leases vs their market rent", "Trade-out vs 
 
 def analytics_figs(m: Model, short: bool = False) -> list[Fig]:
     """The key figures on the Rent Roll Analytics tab that have a value (a blank = the files don't show it)."""
-    from .analytics_tab import KEY
+    from .analytics_tab import KEY, SHORT as AN_SHORT
 
     out = []
     for k, label in KEY.items():

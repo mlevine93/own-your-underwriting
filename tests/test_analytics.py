@@ -72,6 +72,13 @@ def wrenfield():
                    ar=_file(W / "wrenfield-commons-ar-aging.xlsx"))
 
 
+HOLLIS = SAMPLES / "hollis-park"
+
+
+def hollis():
+    return process(rent_roll=_file(HOLLIS / "hollis-park-rent-roll.xlsx"))
+
+
 def larkspur():
     return process(rent_roll=_file(SAMPLES / "larkspur-flats-rent-roll.xlsx"), t12=_file(SAMPLES / "larkspur-flats-t12.xlsx"), as_of=AS_OF)
 
@@ -267,9 +274,9 @@ def test_larkspur_shows_what_it_has_and_says_what_it_doesnt():
 
 
 @needs_lo
-@pytest.mark.parametrize("which", ["small", "wrenfield", "larkspur"])
+@pytest.mark.parametrize("which", ["small", "wrenfield", "larkspur", "hollis"])
 def test_every_analytics_formula_recalculates_to_the_same_number(which):
-    rep = {"small": small, "wrenfield": wrenfield, "larkspur": larkspur}[which]()
+    rep = {"small": small, "wrenfield": wrenfield, "larkspur": larkspur, "hollis": hollis}[which]()
     book = build(rep)
     wb = recalculated(book.save(with_cache=False))
     wrong = []
@@ -392,3 +399,64 @@ def test_portfolio_memo_has_the_analytics_by_property(calder):
     md = to_markdown(build_memo(Model(build_portfolio(calder).save(), "calder.xlsx")))
     sec = md[md.index("## Rent roll analytics"):]
     assert "Quillon Ridge" in sec and "Rent Roll Analytics!E" in sec
+
+
+# ---------- Hollis Park: a rent roll that prints the prior rent, so trade-outs are real ----------
+
+def test_hollis_park_trade_outs_match_the_generator():
+    """samples/hollis-park/expected.json is worked out by scripts/make_tradeout_sample.py from its own data."""
+    from oyu.rentroll import trade_name
+
+    exp = __import__("json").loads((HOLLIS / "expected.json").read_text())
+    rep = hollis()
+    m = {x.name: x.value for _, x in rep.metrics}
+    rr = exp["rent_roll"]
+    assert (m["Total units"], m["Occupied units"], m["Vacant units"]) == (rr["total_units"], rr["occupied"], rr["vacant"])
+    assert m["In-place rent, occupied units (monthly)"] == pytest.approx(rr["inplace_rent_occupied"])
+    assert m["Loss-to-lease (monthly)"] == pytest.approx(rr["loss_to_lease_monthly"])
+    assert m["Units on notice, not re-leased"] == rr["on_notice_not_released"]
+    assert m["Vacant units, pre-leased"] == rr["vacant_pre_leased"]
+    assert (m["Month-to-month leases"], m["Leases past their end date (holdover)"]) == (rr["month_to_month"], rr["holdover"])
+    assert m["Balances owed (total)"] == pytest.approx(rr["balance_owed"])
+    for kind in ("New", "Renewal"):
+        e = exp["trade_outs"][kind]
+        assert m[trade_name(kind, "count")] == e["count"]
+        assert m[trade_name(kind, "avg")] == pytest.approx(e["avg_rent"])
+        assert m[trade_name(kind, "dollars")] == pytest.approx(e["avg_change"])
+        assert m[trade_name(kind, "pct")] == pytest.approx(e["pct"])
+    t = Tab(rep)
+    assert t.key("trade_new") == pytest.approx(exp["trade_outs"]["New"]["pct"])
+    assert t.key("trade_ren") == pytest.approx(exp["trade_outs"]["Renewal"]["pct"])
+    assert t.key("burn") is not None and t.key("leased") is not None
+    c = t.cols("Floorplan", "Occupancy and leasing by floorplan")
+    assert t.v(f"{c['Units']}{t.row('Total', 'Occupancy and leasing by floorplan')}") == rr["total_units"]
+
+
+# ---------- review screen ----------
+
+def test_review_screen_shows_the_same_key_figures_as_the_workbook():
+    from oyu.review import review_payload
+
+    rep = hollis()
+    got = {x["key"]: x for x in review_payload(rep)["analytics"]}
+    t = Tab(rep)
+    for k in ("trade_new", "trade_ren", "near", "burn", "top_owed"):
+        assert got[k]["value"] == pytest.approx(t.key(k)), k
+    exp = __import__("json").loads((HOLLIS / "expected.json").read_text())
+    assert got["trade_new"]["text"] == f"{exp['trade_outs']['New']['pct']:+.1%}"
+    assert "ar_60" not in got  # no A/R aging: not shown, not zero
+    assert "leased" not in got  # already in the summary above it
+    assert all(x["how"] and x["short"] for x in got.values())
+
+
+def test_review_screen_leaves_analytics_empty_without_a_rent_roll():
+    from oyu.review import review_payload
+
+    assert review_payload(process(t12=_file(SAMPLES / "larkspur-flats-t12.xlsx")))["analytics"] == []
+
+
+def test_web_page_has_the_analytics_block():
+    from oyu.web import render_page
+
+    page = render_page()
+    assert 'id="analytics-block"' in page and "d.analytics" in page
