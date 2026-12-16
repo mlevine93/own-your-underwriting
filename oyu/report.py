@@ -154,6 +154,11 @@ class Model:
         f = self.find("Summary", "Total units", label_col=2, value_col=3)
         return f.ref != "" and f.value is None
 
+    @property
+    def is_portfolio(self) -> bool:
+        """A portfolio workbook (oyu/portfolio_book.py): several properties, a Portfolio tab, no Quick Underwrite."""
+        return PORT in self.wb.sheetnames
+
     # -- lookups
 
     def _rows(self, sheet: str):
@@ -260,6 +265,7 @@ class Facts:
 
 
 DS = "Deal Summary"
+PORT = "Portfolio"
 QU = "Quick Underwrite"
 PF = "Pro Forma"
 SU = "Summary"
@@ -349,6 +355,17 @@ def _label(m: Model, start: str) -> str:
 
 
 def assumption_figs(m: Model) -> list[Fig]:
+    if m.is_portfolio:
+        o = lambda label, **k: m.find(PORT, label, **k)  # noqa: E731
+        p = lambda label, **k: m.find(PF, label, **k)  # noqa: E731
+        return [
+            o("Portfolio purchase price", dollars=True), o("Portfolio loan amount", dollars=True),
+            o("Split the price and loan by", as_label="Price and loan split by (blank = NOI)"),
+            p("Interest rate"), p("Amortization (years)"), p("Interest-only years"),
+            p("Replacement reserves", dollars=True, as_label="Replacement reserves ($ per unit per year)"),
+            p("Income growth per year"), p("Expense growth per year"), p("Exit cap rate"), p("Selling costs"),
+            p("Closing costs at purchase", dollars=True),
+        ]
     q = lambda label, **k: m.find(QU, label, **k)
     p = lambda label, **k: m.find(PF, label, **k)
     return [
@@ -511,15 +528,51 @@ def broker_tables(m: Model) -> list[Table]:
     return out
 
 
+PORT_ROWS = ["Units", "Physical occupancy", "Average in-place rent (occupied)", "NOI (", "Share of portfolio NOI",
+             "Allocated price", "Price per unit", "Going-in cap rate", "Allocated loan", "Loan-to-value", "Debt yield"]
+
+
+PORT_OPS_ROWS = ["Total income (", "Total operating expenses (", "NOI (", "NOI per unit", "Expense ratio"]
+
+
+def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Properties in the portfolio") -> Table | None:
+    """One column per property and a Portfolio column, from the Portfolio tab (each cell with its own ref)."""
+    ws = m._rows(PORT)
+    h = m.header_row(PORT, "Metric")
+    if ws is None or h is None:
+        return None
+    last = next((c for c in range(2, ws.max_column + 1) if ws.cell(row=h, column=c).value == "Portfolio"), None)
+    name_r = m._row_of(ws, "Property", 1, h + 1)
+    if last is None or name_r is None:
+        return None
+    cols = list(range(2, last + 1))
+    header = [""] + [str(ws.cell(row=name_r, column=c).value or ws.cell(row=h, column=c).value) for c in cols[:-1]] + ["Portfolio"]
+    rows = []
+    for lab in labels or PORT_ROWS:
+        r = m._row_of(ws, lab, 1, h + 1)
+        if r is None:
+            continue
+        rows.append([Fig("", str(ws.cell(row=r, column=1).value), "")] +
+                    [Fig(header[i + 1], ws.cell(row=r, column=c).value, f"{PORT}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format,
+                         dollars=any(w in lab.lower() for w in ("price", "loan", "rent", "income", "expenses")) or lab.startswith("NOI"))
+                     for i, c in enumerate(cols)])
+    return Table(title, header, rows) if rows else None
+
+
 def review_items(m: Model) -> list[tuple[str, str, str]]:
-    """Errors and warnings from the Flags tab: (severity, message, cell)."""
+    """Errors and warnings from the Flags tab: (severity, message, cell). A portfolio's Flags tab also names the property."""
     ws = m._rows("Flags")
     out = []
     if ws is None:
         return out
+    by_property = ws.cell(row=1, column=2).value == "Property"
     for r in range(2, ws.max_row + 1):
         sev = ws.cell(row=r, column=1).value
-        if sev in ("error", "warning"):
+        if sev not in ("error", "warning"):
+            continue
+        if by_property:
+            out.append((sev, f"{ws.cell(row=r, column=2).value}: {ws.cell(row=r, column=4).value or ''}", str(ws.cell(row=r, column=5).value or "")))
+        else:
             out.append((sev, str(ws.cell(row=r, column=3).value or ""), str(ws.cell(row=r, column=4).value or "")))
     return out
 
@@ -530,10 +583,14 @@ def build_memo(m: Model) -> Memo:
     as_of, period = m.text(SU, "B6"), m.text(SU, "B7")
     lines = [f"Rent roll as of: {as_of or DASH}", f"Operating statement: {period or DASH}",
              f"Model: {m.name}", f"Flags: {d['flags'].text}"]
-    memo = Memo(prop, "Investment committee memo", lines)
+    port = m.is_portfolio
+    n_props = m.find(DS, "Properties").value if port else None
+    memo = Memo(prop, f"Investment committee memo: a portfolio of {n_props} properties" if port and n_props else "Investment committee memo", lines)
     used: list[Fig] = []
 
     def facts(figs: list[Fig]) -> Facts:
+        if port:  # a portfolio workbook has no unit mix, T-3 or debt sizing rows: leave them out rather than print dashes
+            figs = [f for f in figs if f.ref]
         used.extend(figs)
         return Facts(figs)
 
@@ -545,6 +602,13 @@ def build_memo(m: Model) -> Memo:
     memo.sections.append(("Investment thesis", [
         Placeholder("Deal team: why this deal, why now, and what has to be true. This tool doesn't write the thesis."),
     ]))
+    pt = portfolio_table(m) if port else None
+    if pt:
+        memo.sections.append(("Properties in the portfolio", [
+            Para("Each property as its own files show it, and the price and loan split across them (Portfolio tab). "
+                 "Each property's full model is in its own workbook."),
+            pt,
+        ]))
     rr = rent_roll_figs(m)
     sec = [facts(rr)]
     um = unit_mix_table(m)
@@ -552,7 +616,7 @@ def build_memo(m: Model) -> Memo:
         sec.append(um)
     memo.sections.append(("Property and rent roll", sec))
     sec = [facts(t12_figs(m))]
-    ot = operating_table(m)
+    ot = operating_table(m) or (portfolio_table(m, PORT_OPS_ROWS, "Operations by property") if port else None)
     if ot:
         sec.append(ot)
     memo.sections.append(("In-place operations", sec))
@@ -604,7 +668,7 @@ def build_memo(m: Model) -> Memo:
                        or ["None. Every check on the Flags tab passed or is info only."]))
     sec.append(Placeholder("Deal team: other risks and how each is handled."))
     memo.sections.append(("Risks and items to review", sec))
-    memo.figs = used + [c for t in (um, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
+    memo.figs = used + [c for t in (pt, um, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
     return memo
 
 

@@ -3,13 +3,14 @@
 Every property, person, company and number below is invented. No real deal data is in this repo (CLAUDE.md rule 5).
 Each set is built by a script, and its right answers (`expected.json`) come from the script's own data, never from our parser.
 
-There is no multi-property (portfolio) set. Each set is one property, and the product reads one property at a time.
+One portfolio set (Calder Valley, three properties) is below; every other set is one property. Portfolio deals: [PORTFOLIO.md](PORTFOLIO.md).
 
 ## The sets
 
 | Set | Units | What's in it | Built by | Grade | Use it for |
 |---|---|---|---|---|---|
 | Office scans (`tests/fixtures/scan/`) | 48 / 216 | 200 dpi picture-only copies of the Larkspur rent roll and T-12 PDFs and the Wrenfield T-12, for the OCR reader; answers are the source files' expected.json | `scripts/make_scan_samples.py` | B: a normal office scan | OCR tests |
+| Calder Valley Portfolio (`samples/calder-valley-portfolio/`) | 272 (120 + 64 + 88) | Three fictional properties in three export shapes: one rent roll holding two properties under `Property:` headings with a Grand Total, a CSV with a Property column and status codes, an owner package with one T-12 per sheet plus a Consolidated sheet; `ANSWER_KEY.md`. Other shapes of the same data (all in one CSV, stacked T-12s, a Grand Total $100 off) in `tests/fixtures/portfolio/` | `scripts/make_portfolio_samples.py` | B: real export shapes, simpler line items than Wrenfield | Portfolio tests (`tests/test_portfolio.py`), portfolio demos |
 | Wrenfield Commons (`samples/wrenfield-commons/`) | 216 | Rent roll with lease charges (xlsx + pdf), owner's 12-month statement (xlsx + pdf), A/R aging (xlsx + pdf), 10-page broker OM (pdf), scanned copies of the rent roll, T-12 and A/R, `ANSWER_KEY.md` | `scripts/make_deal_package.py` | A: looks like a real marketed deal | Demos, videos, the site, anything an analyst will look at closely |
 | Larkspur Flats (`samples/`) | 48 | Rent roll (xlsx), T-12 (xlsx + csv); printed PDFs in `tests/fixtures/pdf/`; a 4-page OM in `tests/fixtures/om/`; tax bill, insurance and loan quotes in `tests/fixtures/intake/` | `scripts/make_samples.py` (+ `make_pdf_samples.py`, `make_om_samples.py`, `make_intake_samples.py`) | B: clean and quick to read, too tidy to pass for real (one row per unit, "Resident 002" names, round numbers) | The 60-second demo, the try-it page, most tests |
 | Birch Hollow (`tests/fixtures/pms/`) | 24 | One property written as 5 rent rolls + 5 T-12s, each shaped like a different property-management export | `scripts/make_pms_samples.py` | Test file: each isolates one export quirk | Parser tests, `scripts/coverage.py` |
