@@ -427,8 +427,8 @@ def _scan_charge_fix(u: Unit, tc: Cell, got: float, page_text: dict[str, str]) -
     be one character off from the page and make it tie, use that value (a fixed charge goes into u.charges)."""
     gap = tc.number - got
     hits = [(i, round(a + gap, 2)) for i, (_c, a, ref) in enumerate(u.charges)
-            if a is not None and scanfix.looks_like(page_text.get(ref, ""), round(a + gap, 2))]
-    if scanfix.looks_like(tc.text, round(got, 2)):
+            if a is not None and scanfix.looks_like(Cell(a, ref), round(a + gap, 2))]
+    if scanfix.looks_like(tc, round(got, 2)):
         hits.append((-1, round(got, 2)))
     if len(hits) != 1:
         return None

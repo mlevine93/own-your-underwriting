@@ -70,7 +70,7 @@ is pinned down twice. On a scan (never on a typed file or a text PDF) the reader
 - the totals leave exactly one value for that cell (the line and the column agree, or every other line or column in
   its section already ties), and two misreads that could trade places are left alone;
 - the new value is within one character of what's on the page, after look-alikes (§ or S for 5, O for 0, l or I for 1);
-  two for a cell OCR couldn't read as a number at all;
+  two for a cell OCR couldn't read as a number at all. A cell read as a number is compared as printed, with cents (512.5 was 512.50 on the page);
 - after the changes, each changed cell's line or column ties to the cent; otherwise the whole section goes back to
   what was read.
 
@@ -86,6 +86,11 @@ The rent roll gets the same treatment where it can be proven:
   1206 twice after 1204) is renumbered only when exactly one ascending numbering fits the units on either side, is
   not used elsewhere, and is one character from the page. Every renumbered unit is listed. Anything else keeps the
   out-of-order error.
+- **A/R aging.** Each charge row's buckets add up to its Total Unpaid (and that plus prepaid to its Net), each unit's
+  charge rows add up to its "Total <unit>" line, and those add up to the section total, so the same rules apply at
+  both levels. A unit number printed differently on the resident line and its total line ('102' / 'Total 5102') is
+  treated as one unit: the reading shaped like the other unit numbers is used, and if both are ('7206' / '7306') the
+  resident line's is kept and both are named in a warning.
 - **Market rent.** Market rent is set by floorplan, so a market rent that no other unit of its floorplan shows twice
   is listed in a warning ("a digit may be misread"). It's flagged, never changed.
 
@@ -102,7 +107,8 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
 | Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
 | Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | 56 of 82 lines exact after the clean-up (39 as read); 36 misreads fixed from the report's own totals, none wrongly; NOI within 1% (82% off as read); every miss left is an error on that line |
-| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 7 charges fixed from their unit's Total line, none wrongly; in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
+| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 4 charges fixed from their unit's Total line, none wrongly (where the charge or the Total could each be the misread one, it stays an error); in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
+| Wrenfield Commons A/R aging (48 residents) | rough scan, 110 dpi, blurred | every bucket, current, past and grand total matches the owner's file (net 7% low as read); 38 misreads fixed from the report's totals; one unit number ('7206' / '7306') named in a warning |
 
 The office scans come from `scripts/make_scan_samples.py` (tests/fixtures/scan/); the rough ones from
 `scripts/make_deal_package.py`. A real scan at 300 dpi should read at least as well as the office scans.

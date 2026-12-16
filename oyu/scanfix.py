@@ -66,13 +66,16 @@ def _edits(a: str, b: str) -> int:
     return prev[-1]
 
 
-def looks_like(text: str, v: float, edits: int = MAX_DIGIT_EDITS) -> bool:
+def looks_like(text: str | Cell, v: float, edits: int = MAX_DIGIT_EDITS) -> bool:
     """Could OCR have printed `text` for the value v? Digits within one edit (a digit misread, dropped or added), or
-    two when the value is pinned by both its line's total and its column's total."""
-    seen = page_digits(text)
-    if not seen:
-        return False
-    return any(_edits(seen, d) <= edits for d in value_digits(v))
+    two for a cell that couldn't be read as a number at all. A cell read as a number is compared as it prints, with
+    cents (512.5 was on the page as 512.50)."""
+    if isinstance(text, Cell):
+        seen = value_digits(text.number) if text.number is not None else [page_digits(text.text)]
+    else:
+        seen = [page_digits(text)]
+    seen = [s for s in seen if s]
+    return any(_edits(s, d) <= edits for s in seen for d in value_digits(v))
 
 
 def _distinctive(g: float) -> bool:
@@ -94,8 +97,7 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
     """Fix misread month / total cells of a scanned T-12 in place. Returns [(line label, fixes)] for the flags.
 
     Rows: a line with numbers is a detail line; a line whose label starts with a subtotal word ("TOTAL ...") closes the
-    block of detail lines above it (back to the last heading or subtotal). A block is used as a check only when its
-    TOTAL row ties on most months as read, so a TOTAL that isn't a plain sum of the lines above is never trusted."""
+    block of detail lines above it (back to the last heading or subtotal)."""
     if total_col is None:
         return []
     cols = list(month_cols) + [total_col]
@@ -104,18 +106,11 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
         row = grid[r]
         return row[label_col].text if label_col < len(row) else ""
 
-    def cell(r: int, c: int) -> Cell | None:
-        row = grid[r]
-        return row[c] if c < len(row) else None
-
-    cell.grid = grid  # _resolve tries readings in place
-
     def has_numbers(r: int) -> bool:
-        return any((x := cell(r, c)) is not None and not x.is_empty and re.search(r"\d", x.text) for c in cols)
+        row = grid[r]
+        return any(c < len(row) and not row[c].is_empty and re.search(r"\d", row[c].text) for c in cols)
 
-    # Blocks: detail rows closed by a subtotal row.
     blocks: list[tuple[list[int], int]] = []
-    detail_rows: list[int] = []
     current: list[int] = []
     for r in range(first_row, len(grid)):
         lab = label(r).strip()
@@ -128,10 +123,25 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
             if current:
                 blocks.append((current, r))
             current = []
-            detail_rows.append(r)  # a subtotal row is also a line whose months add up to its own total
             continue
         current.append(r)
-        detail_rows.append(r)
+    fixes = repair_blocks(grid, blocks, month_cols, total_col)
+    return [(label(r), fs) for r, fs in fixes.items()]
+
+
+def repair_blocks(grid: list[list[Cell]], blocks: list[tuple[list[int], int]], month_cols: list[int],
+                  total_col: int, min_ties: int = 3) -> dict[int, list[Fix]]:
+    """Fix misread cells of a scanned table in place, block by block. Each block is (detail rows, its TOTAL row): the
+    detail rows add up to the TOTAL row in every column, and in every row the value columns add up to total_col.
+    A block is used as a check only when its TOTAL row ties on at least min_ties columns as read, so a TOTAL that isn't
+    a plain sum of the rows above is never trusted. Returns {row: [fixes]}."""
+    cols = list(month_cols) + [total_col]
+
+    def cell(r: int, c: int) -> Cell | None:
+        row = grid[r]
+        return row[c] if c < len(row) else None
+
+    cell.grid = grid  # _resolve tries readings in place
 
     def row_gap(r: int) -> tuple[float | None, list[int]]:
         """Printed total less the sum of the months, and which cells are unreadable."""
@@ -149,7 +159,7 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
 
     def trusted(block: tuple[list[int], int]) -> bool:
         ties = sum(1 for c in cols if (g := col_gap(block, c)[0]) is not None and abs(g) < CENT)
-        return ties >= 3  # a structural sum ties on some months even with misreads; every change is re-proven below
+        return ties >= min(min_ties, len(cols) - 1)  # a structural sum ties on some months even with misreads; every change is re-proven below
 
     original: dict[tuple[int, int], tuple[Cell, str]] = {}
 
@@ -157,7 +167,7 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
         x = cell(r, c)
         cur = _num(x)
         v = round(v, 2)
-        if x is None or (cur is not None and abs(cur - v) < CENT) or not looks_like(x.text, v, edits):
+        if x is None or (cur is not None and abs(cur - v) < CENT) or not looks_like(x, v, edits):
             return False
         original.setdefault((r, c), (x, why))
         grid[r][c] = Cell(float(v), x.ref)
@@ -230,7 +240,7 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
     for (r, c), (was, why) in sorted(original.items()):
         now = grid[r][c]
         fixes.setdefault(r, []).append(Fix(now.ref, was.text, now.value, why))
-    return [(label(r), fs) for r, fs in fixes.items()]
+    return fixes
 
 
 def text_readings(text: str) -> list[float]:

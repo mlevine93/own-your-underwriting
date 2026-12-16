@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
+from . import scanfix
 from .model import Flag, Metric
 from .readers import Cell, Grid
 
@@ -128,6 +129,83 @@ def _numbers(row: list[Cell], cols: dict[str, list[int]]) -> tuple[list[float], 
     return [v or 0.0 for v in b], _num(row, cols, "prepay"), has
 
 
+def _same_unit(a: str, b: str) -> bool:
+    """Two readings of one unit number on a scan: the same digits after look-alikes ('$107' / '5107'), or one digit
+    apart ('102' / '5102', '7206' / '7306')."""
+    da, db = scanfix.page_digits(a), scanfix.page_digits(b)
+    return bool(da and db) and scanfix._edits(da, db) <= 1
+
+
+def _unit_widths(grid: Grid, h: int, cols: dict[str, list[int]]) -> dict[int, int]:
+    """How many units have unit numbers of each length (4 for 2104): the usual shape of a unit number here."""
+    from collections import Counter
+
+    return dict(Counter(len(u) for row in grid[h + 1:] if (u := _txt(row, cols, "unit").strip()).isdigit()))
+
+
+def _better_unit(line: str, total: str, widths: dict[int, int]) -> str:
+    """The resident line's unit number unless it isn't shaped like the other units and the total line's (after
+    look-alikes) is: '102' on the resident line and 'Total 5102' gives 5102; '$107' / '5107' stays 5107."""
+    d = scanfix.page_digits(total)
+    usual = max(widths, key=widths.get) if widths else None
+    if usual and not (line.isdigit() and len(line) == usual) and d and len(d) == usual:
+        return d
+    return line
+
+
+def _scan_repair(grid: Grid, h: int, cols: dict[str, list[int]]) -> tuple[Grid, list[tuple[str, list]]]:
+    """A scanned aging report repeats every number: each charge row's buckets add up to its Total Unpaid column (and
+    that plus prepaid is its Net), and each unit's charge rows add up to its "Total <unit>" line, which in turn add up
+    to the section total. Misread cells are fixed only where those totals prove one value one character from the page
+    (oyu/scanfix.py), on a copy of the grid. Returns (the copy, [(where, fixes)])."""
+    import copy
+
+    buckets = [i for k in ("b0", "b1", "b2", "b3") for i in cols.get(k, [])]
+    tot, pre, net = (cols.get(k, [None])[0] for k in ("total", "prepay", "net"))
+    if tot is None or len(buckets) < 4:
+        return grid, []
+    g = copy.copy(grid)
+    g[:] = [list(row) for row in grid]
+    label_at = {}
+    units: list[tuple[list[int], int]] = []
+    sections: list[tuple[list[int], int]] = []
+    charge_rows: list[int] = []
+    unit_totals: list[int] = []
+    for r in range(h + 1, len(g)):
+        row = g[r]
+        label = next((c.text for c in row if c.text and c.number is None and re.search(r"[A-Za-z]", c.text)), "")
+        nums = any(i < len(row) and not row[i].is_empty for i in buckets + [tot])
+        if label and TOTAL_ROW.match(label):
+            label_at[r] = label
+            if re.search(r"\d", label) or re.match(r"^\s*total\s+\S{3,6}\s*$", label, re.IGNORECASE) and not \
+                    re.match(r"^\s*total\s+(current|past|former|residents?|notice)\b", label, re.IGNORECASE):
+                if charge_rows:
+                    units.append((charge_rows, r))
+                unit_totals.append(r)
+            elif not re.match(r"^\s*grand", label, re.IGNORECASE):
+                if unit_totals:
+                    sections.append((unit_totals, r))
+                unit_totals = []
+            charge_rows = []
+            continue
+        if any(_txt(row, cols, k) for k in ("unit", "resident", "name")) and not nums:
+            charge_rows = []  # a resident line starts a unit
+            continue
+        if nums:
+            charge_rows.append(r)
+    found: dict[int, list] = {}
+    for _ in range(2):  # a fix in a unit can make its section tie, and the other way round
+        for blocks, vals, total in ((units, buckets, tot), (sections, buckets, tot)) + (((units, [tot, pre], net),) if pre is not None and net is not None else ()):
+            # The report labels each total line ("Total 2104", "Total Past"), so two tying columns are enough to trust it.
+            for r, fs in scanfix.repair_blocks(g, blocks, vals, total, min_ties=2).items():
+                found.setdefault(r, []).extend(fs)
+    where = []
+    for r, fs in sorted(found.items()):
+        unit_label = next((label_at[t] for t in sorted(label_at) if t >= r), "")
+        where.append((unit_label if r not in label_at else label_at[r], fs))
+    return g, where
+
+
 def read_aging(grid: Grid, name: str) -> Aging:
     from .rentroll import find_as_of
 
@@ -138,6 +216,17 @@ def read_aging(grid: Grid, name: str) -> Aging:
                          "columns and a unit or resident column.")
     h, cols = found
     ag.as_of = find_as_of(grid, h)
+    scanned = getattr(grid, "scanned", False)
+    if scanned:
+        grid, fixed = _scan_repair(grid, h, cols)
+        for where, fs in fixed:
+            parts = [f"{f.ref.rsplit(' ', 1)[-1]} read as '{f.read_as}' is {f.value:,.2f}" for f in fs[:4]]
+            ag.flags.append(Flag("warning", "ar", f"Near '{where}': misread on the scan and corrected from the report's own totals: "
+                                 f"{'; '.join(parts)}{f' and {len(fs) - 4} more' if len(fs) > 4 else ''}. Each is the only value that makes "
+                                 "the printed totals tie, one character from the page. Check the scan if it matters.", fs[0].ref))
+    renamed: list[tuple[str, str, str, str]] = []  # (unit used, resident line, total line, ref)
+    unsure: list[tuple[str, str, str]] = []  # (resident line, total line, ref): two readings, both plausible
+    widths = _unit_widths(grid, h, cols) if scanned else {}
     label_cols = sorted({i for k in ("unit", "resident", "name", "status", "code") for i in cols.get(k, [])} | {0})
     past_section = False
     cur: Resident | None = None
@@ -162,6 +251,15 @@ def read_aging(grid: Grid, name: str) -> Aging:
         if label and TOTAL_ROW.match(label):
             m = re.match(r"^\s*total\s+(\S+)\s*$", label, re.IGNORECASE)
             is_unit_total = cur is not None and m is not None and m.group(1) == cur.unit
+            if scanned and cur is not None and m is not None and not is_unit_total and _same_unit(m.group(1), cur.unit):
+                # The unit number is printed twice (resident line and total line); on a scan one may be misread.
+                is_unit_total = True
+                fixed_unit = _better_unit(cur.unit, m.group(1), widths)
+                if fixed_unit != cur.unit:
+                    renamed.append((fixed_unit, cur.unit, m.group(1), cur.ref))
+                    cur.unit = fixed_unit
+                elif scanfix.page_digits(m.group(1)) != cur.unit:
+                    unsure.append((cur.unit, m.group(1), ref))
             if is_unit_total:
                 if charges:
                     s = [round(sum(c[0][i] for c in charges), 2) for i in range(4)]
@@ -212,6 +310,14 @@ def read_aging(grid: Grid, name: str) -> Aging:
         if cur is not None and (has or pre is not None):
             charges.append((b, pre or 0.0, ref))
     close()
+    if renamed:
+        ag.flags.append(Flag("warning", "ar", f"On this scan, {len(renamed)} unit number(s) read differently on the resident line and the total line; "
+                             "the one shaped like the other units is used: " + "; ".join(f"Unit {u} ('{a}' / '{b}')" for u, a, b, _ in renamed) +
+                             ". Check them against the scan.", renamed[0][3]))
+    if unsure:
+        ag.flags.append(Flag("warning", "ar", "On this scan, the resident line and its total line show different unit numbers, so one is misread: " +
+                             "; ".join(f"'{a}' / '{b}'" for a, b, _ in unsure) + ". The resident line's number is used; check the scan "
+                             "(and the rent roll match for that unit).", unsure[0][2]))
     if not ag.residents:
         ag.flags.append(Flag("warning", "ar", f"Found the aging columns in {name} but no resident lines under them.", grid[h][0].ref if grid[h] else ""))
     _metrics(ag)
