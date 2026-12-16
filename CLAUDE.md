@@ -17,7 +17,7 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 
 - `DESIGN.md` the look ("Own Your" style: teal `#006778`, gold `#d7a22a`, black `#101820`): tokens, type, components, do/don't. Any UI change follows it; colors change there first, then in `site/styles.css`, `site/try/try.css` and `oyu/theme.py` (`APP_CSS`, shared by `web.py` and the hosted app)
 - `oyu/readers.py` Excel/CSV/PDF into a grid of `Cell(value, ref)`
-- `oyu/pdf.py` text-based PDF reader (pdfminer.six, positions only, no OCR/AI); `PdfGrid.notes` become flags in `pipeline.process()`
+- `oyu/pdf.py` PDF reader (pdfminer.six text + positions; no AI); `PdfGrid.notes` become flags in `pipeline.process()`. Pages with no text go to `oyu/ocr.py`: local Tesseract via a pipe (never disk), pypdfium2 render, deskew/speck/rule clean-up, digits-only re-read; words come back in points and use the same layout. On a scan `PdfGrid.scanned` is set and `tie_tolerance` is half a cent (T-12 rows/totals and rent roll totals read it); column format re-punctuates comma/period misreads (`_ocr_formats`), anything else odd stays text. Rent roll: per-unit charge "Total" line tie-out (all files), `_status_near` for misspelled statuses on scans (warned). Fixtures: `scripts/make_scan_samples.py` (tests/fixtures/scan/) + the rough Wrenfield scans; tested in `tests/test_ocr.py` (skipped without Tesseract; CI installs it). See docs/SCANNED.md
 - `oyu/rentroll.py` rent roll parsing, unit mix, loss-to-lease, expirations
 - `oyu/coa.py` chart of accounts, keyword rules, and `Mapping` / `load_mapping()` for user mapping CSVs (`type,match,category`)
 - `oyu/t12.py` T-12 parsing, sections, subtotals, tie-outs, T-3 annualized

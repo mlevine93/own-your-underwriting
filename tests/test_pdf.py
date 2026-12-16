@@ -135,7 +135,8 @@ def test_two_line_pdf_header_does_not_repeat_a_label():
 # ---------- what the reader refuses or flags ----------
 
 def test_scanned_pdf_is_refused_not_guessed():
-    with pytest.raises(PdfError, match="no text"):
+    """Shapes and no words: refused, with or without OCR (with it, OCR finds no words to read)."""
+    with pytest.raises(PdfError, match="scan"):
         process(rent_roll=load("image-only.pdf"), as_of=AS_OF)
 
 

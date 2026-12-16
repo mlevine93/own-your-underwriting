@@ -128,7 +128,11 @@ def test_not_an_aging_report_is_refused_plainly():
         read_ar(*wren("rent-roll.xlsx"))
 
 
-def test_scanned_aging_is_refused():
+def test_scanned_aging_is_refused_without_ocr(monkeypatch):
+    """No OCR on the computer: a scan is refused. With it, tests/test_ocr.py reads the scan."""
+    from oyu import ocr
+
+    monkeypatch.setattr(ocr, "missing", lambda: "Tesseract isn't installed")
     data = (WREN / "wrenfield-commons-ar-aging-scanned.pdf").read_bytes()
     with pytest.raises(PdfError):
         read_ar(data, "scan.pdf")

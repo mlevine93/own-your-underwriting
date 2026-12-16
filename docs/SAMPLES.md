@@ -9,6 +9,7 @@ There is no multi-property (portfolio) set. Each set is one property, and the pr
 
 | Set | Units | What's in it | Built by | Grade | Use it for |
 |---|---|---|---|---|---|
+| Office scans (`tests/fixtures/scan/`) | 48 / 216 | 200 dpi picture-only copies of the Larkspur rent roll and T-12 PDFs and the Wrenfield T-12, for the OCR reader; answers are the source files' expected.json | `scripts/make_scan_samples.py` | B: a normal office scan | OCR tests |
 | Wrenfield Commons (`samples/wrenfield-commons/`) | 216 | Rent roll with lease charges (xlsx + pdf), owner's 12-month statement (xlsx + pdf), A/R aging (xlsx + pdf), 10-page broker OM (pdf), scanned copies of the rent roll, T-12 and A/R, `ANSWER_KEY.md` | `scripts/make_deal_package.py` | A: looks like a real marketed deal | Demos, videos, the site, anything an analyst will look at closely |
 | Larkspur Flats (`samples/`) | 48 | Rent roll (xlsx), T-12 (xlsx + csv); printed PDFs in `tests/fixtures/pdf/`; a 4-page OM in `tests/fixtures/om/`; tax bill, insurance and loan quotes in `tests/fixtures/intake/` | `scripts/make_samples.py` (+ `make_pdf_samples.py`, `make_om_samples.py`, `make_intake_samples.py`) | B: clean and quick to read, too tidy to pass for real (one row per unit, "Resident 002" names, round numbers) | The 60-second demo, the try-it page, most tests |
 | Birch Hollow (`tests/fixtures/pms/`) | 24 | One property written as 5 rent rolls + 5 T-12s, each shaped like a different property-management export | `scripts/make_pms_samples.py` | Test file: each isolates one export quirk | Parser tests, `scripts/coverage.py` |
@@ -36,8 +37,9 @@ What our tool reads today (all covered by `tests/test_wrenfield.py`): the Excel 
 facts and both broker columns read; the insurance claim is flagged and left unmapped; the NOI and occupancy gaps are flagged.
 The A/R aging reads too (Excel and PDF, `--ar` / the self-host "A/R aging" field): all 48 residents, every unit and section
 total tied, and all 37 current balances match the rent roll (`tests/test_ar.py`). Uploading it in the rent roll slot is an error.
-Not read yet: the scanned copies (refused, no OCR),
-and the bedroom mix (this rent roll's unit types don't say bedrooms; the OM does).
+The scanned copies read with OCR when Tesseract is installed (`tests/test_ocr.py`): they're rough on purpose
+(110 dpi, blurred), so OCR misreads plenty, and every misread T-12 line or rent is flagged. Not read yet:
+the bedroom mix (this rent roll's unit types don't say bedrooms; the OM does).
 
 ## Copies and old outputs in the project folder
 
