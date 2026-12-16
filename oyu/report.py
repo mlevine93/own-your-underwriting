@@ -192,20 +192,26 @@ class Model:
                 return r
         return None
 
-    def header_row(self, sheet: str, first: str, col: int = 1) -> int | None:
+    def header_row(self, sheet: str, first: str, col: int = 1, after: str | None = None) -> int | None:
+        """The first row whose cell in `col` is exactly `first` (below the row starting `after`, when given)."""
         ws = self._rows(sheet)
         if ws is None:
             return None
-        for r in range(1, ws.max_row + 1):
+        start = 1
+        if after:
+            start = self._row_of(ws, after, 1)
+            if start is None:
+                return None
+        for r in range(start, ws.max_row + 1):
             if ws.cell(row=r, column=col).value == first:
                 return r
         return None
 
     def block(self, sheet: str, header_first: str, title: str, header_col: int = 1, stop_at: str | None = None,
-              cols: list[int] | None = None, dollars_cols: set[int] = frozenset(), note: str = "") -> Table | None:
+              cols: list[int] | None = None, dollars_cols: set[int] = frozenset(), note: str = "", after: str | None = None) -> Table | None:
         """A table that starts at a header row and runs until a blank label (or a label starting with `stop_at`)."""
         ws = self._rows(sheet)
-        h = self.header_row(sheet, header_first, header_col)
+        h = self.header_row(sheet, header_first, header_col, after)
         if ws is None or h is None:
             return None
         if cols is None:
@@ -535,10 +541,10 @@ PORT_ROWS = ["Units", "Physical occupancy", "Average in-place rent (occupied)", 
 PORT_OPS_ROWS = ["Total income (", "Total operating expenses (", "NOI (", "NOI per unit", "Expense ratio"]
 
 
-def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Properties in the portfolio") -> Table | None:
+def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Properties in the portfolio", sheet: str = PORT) -> Table | None:
     """One column per property and a Portfolio column, from the Portfolio tab (each cell with its own ref)."""
-    ws = m._rows(PORT)
-    h = m.header_row(PORT, "Metric")
+    ws = m._rows(sheet)
+    h = m.header_row(sheet, "Metric")
     if ws is None or h is None:
         return None
     last = next((c for c in range(2, ws.max_column + 1) if ws.cell(row=h, column=c).value == "Portfolio"), None)
@@ -553,10 +559,62 @@ def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Pro
         if r is None:
             continue
         rows.append([Fig("", str(ws.cell(row=r, column=1).value), "")] +
-                    [Fig(header[i + 1], ws.cell(row=r, column=c).value, f"{PORT}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format,
-                         dollars=any(w in lab.lower() for w in ("price", "loan", "rent", "income", "expenses")) or lab.startswith("NOI"))
+                    [Fig(header[i + 1], ws.cell(row=r, column=c).value, f"{sheet}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format,
+                         dollars=(any(w in lab.lower() for w in ("price", "loan", "rent", "income", "expenses", "concessions", "balances"))
+                                  and "%" not in lab and "share" not in lab.lower()) or lab.startswith("NOI"))
                      for i, c in enumerate(cols)])
     return Table(title, header, rows) if rows else None
+
+
+AN = "Rent Roll Analytics"
+# Short names for the analytics key figures (the tab's labels are long); same order as analytics_tab.KEY.
+AN_SHORT = {
+    "leased": "Leased %", "ltl": "Loss-to-lease (monthly)", "ltl_pct": "Loss-to-lease %",
+    "new_vs": "New leases vs in-place (90 days)", "ren_vs": "Renewals vs in-place (90 days)", "all_vs": "Recent leases vs in-place (90 days)",
+    "trade_new": "Trade-out, new leases", "trade_ren": "Trade-out, renewals", "trade_all": "Trade-out, recent leases",
+    "mtm": "Rent MTM or past lease end", "near": "Rent rolling in 90 days", "short": "Rent on leases under 12 months",
+    "burn": "Concessions burning off (12 mo)", "burn_pct": "Share of concessions burning off", "owed": "Balances owed",
+    "top_owed": "Top 10 share of balances owed", "ar_60": "A/R over 60 days (current)", "ar_top": "Top 10 share of A/R owed",
+}
+PORT_AN_ROWS = ["Leased %", "Recent leases vs their market rent", "Trade-out vs prior lease, recent leases",
+                "Rent month-to-month or past lease end (%", "Rent rolling in the next 90 days, incl. month-to-month (%",
+                "% of in-place rent expiring in the next 12 months", "Concessions burning off in the next 12 months (%",
+                "Top 5 balances, share of all owed"]
+
+
+def analytics_figs(m: Model, short: bool = False) -> list[Fig]:
+    """The key figures on the Rent Roll Analytics tab that have a value (a blank = the files don't show it)."""
+    from .analytics_tab import KEY
+
+    out = []
+    for k, label in KEY.items():
+        f = m.find(AN, label, as_label=AN_SHORT[k] if short else label, dollars=k in ("ltl", "burn", "owed"))
+        if f.ref and f.value not in (None, ""):
+            out.append(f)
+    return out
+
+
+def ltl_plan_table(m: Model) -> Table | None:
+    """Loss-to-lease by floorplan from the Rent Roll Analytics tab."""
+    t = m.block(AN, "Floorplan", "Loss-to-lease by floorplan", after="Loss-to-lease by floorplan", stop_at="Negative",
+                dollars_cols={3, 4, 5, 7})
+    if t is None or not t.rows:
+        return None
+    keep = [i for i, h in enumerate(t.header) if h in ("Floorplan", "Units", "Loss-to-lease (monthly)", "Loss-to-lease %",
+                                                        "Share of total loss-to-lease")]
+    rows = [[r[i] for i in keep] for r in t.rows]
+    for r in rows:  # the total row's share column holds the tie-out check, not a number
+        if isinstance(r[-1].value, str):
+            r[-1] = Fig(r[-1].label, None, "")
+    return Table(t.title, [t.header[i] for i in keep], rows)
+
+
+def analytics_section(m: Model) -> tuple[list[Fig], list[Table]]:
+    if m.is_portfolio:
+        t = portfolio_table(m, PORT_AN_ROWS, "Rent roll analytics by property", sheet=AN)
+        return [], [t] if t else []
+    lt = ltl_plan_table(m)
+    return analytics_figs(m), [lt] if lt else []
 
 
 def review_items(m: Model) -> list[tuple[str, str, str]]:
@@ -615,6 +673,15 @@ def build_memo(m: Model) -> Memo:
     if um:
         sec.append(um)
     memo.sections.append(("Property and rent roll", sec))
+    an_figs, an_tables = analytics_section(m)
+    if an_figs or an_tables:
+        memo.sections.append(("Rent roll analytics", [
+            Para("Leasing, rollover, concessions and delinquency from the Rent Roll Analytics tab. Recent leases are compared with "
+                 "in-place rents of the same floorplan; a trade-out against the prior lease shows only where the rent roll prints a prior rent. "
+                 "Anything the files don't show is left out, never estimated."),
+            *([facts(an_figs)] if an_figs else []),
+            *an_tables,
+        ]))
     sec = [facts(t12_figs(m))]
     ot = operating_table(m) or (portfolio_table(m, PORT_OPS_ROWS, "Operations by property") if port else None)
     if ot:
@@ -668,7 +735,7 @@ def build_memo(m: Model) -> Memo:
                        or ["None. Every check on the Flags tab passed or is info only."]))
     sec.append(Placeholder("Deal team: other risks and how each is handled."))
     memo.sections.append(("Risks and items to review", sec))
-    memo.figs = used + [c for t in (pt, um, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
+    memo.figs = used + [c for t in (pt, um, *an_tables, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
     return memo
 
 

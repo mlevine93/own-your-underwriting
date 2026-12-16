@@ -210,8 +210,8 @@ def test_deck_slides_numbers_and_no_shadows():
     data = to_pptx(Model(larkspur_book(), "larkspur.xlsx"))
     prs = Presentation(io.BytesIO(data))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert len(prs.slides) == 9
-    for i, title in ((1, "Deal at a glance"), (4, "5-year pro forma"), (8, "Where every number comes from")):
+    assert len(prs.slides) == 10  # incl. "Rent roll analytics" after the rent roll slide
+    for i, title in ((1, "Deal at a glance"), (3, "Rent roll analytics"), (5, "5-year pro forma"), (9, "Where every number comes from")):
         assert title in texts[i]
     all_text = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     noi = round(T12["total_income"] - T12["total_expenses"])
@@ -269,7 +269,7 @@ def test_hold_period_trims_the_pro_forma_and_shows_in_memo_and_deck():
     assert "Year 8" not in md
     prs = Presentation(io.BytesIO(to_pptx(m)))
     titles = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert "7-year pro forma" in titles[4]
+    assert "7-year pro forma" in titles[5]
 
 
 @needs_lo
@@ -302,7 +302,7 @@ def test_waterfall_and_exit_cap_slide():
     assert "| LP IRR |" in md and "| GP promote earned |" in md
     prs = Presentation(io.BytesIO(to_pptx(m)))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert len(prs.slides) == 10 and "Sensitivity" in texts[6]
+    assert len(prs.slides) == 11 and "Sensitivity" in texts[7]
     cells = " ".join(c.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_table
                      for row in sh.table.rows for c in row.cells)
     assert "LP IRR" in cells and "GP IRR" in cells
@@ -344,4 +344,4 @@ def test_two_way_grid_and_value_add_rows():
     assert "Renovation premium" not in md  # both value-add rows blank in this workbook
     prs = Presentation(io.BytesIO(to_pptx(m)))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert "Sensitivity" in texts[6] and "Equity multiple by price and exit cap" in texts[6]
+    assert "Sensitivity" in texts[7] and "Equity multiple by price and exit cap" in texts[7]

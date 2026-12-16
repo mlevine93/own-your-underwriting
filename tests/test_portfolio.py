@@ -208,7 +208,7 @@ def test_portfolio_column_adds_the_properties_up(pf):
     assert ws.cell(row=row["NOI (T-12)"], column=pc).value == pytest.approx(tot["noi"], abs=0.01)
     for k, name in enumerate(NAMES):
         assert ws.cell(row=row["NOI (T-12)"], column=2 + k).value == pytest.approx(EXP["properties"][name]["t12"]["noi"], abs=0.01)
-    assert wb.sheetnames == ["Summary", "Deal Summary", "Portfolio", "Pro Forma", "P1 Rent Roll", "P1 T-12", "P2 Rent Roll", "P2 T-12",
+    assert wb.sheetnames == ["Summary", "Deal Summary", "Portfolio", "Pro Forma", "Rent Roll Analytics", "P1 Rent Roll", "P1 T-12", "P2 Rent Roll", "P2 T-12",
                              "P3 Rent Roll", "P3 T-12", "Flags", "Sources"]
     assert wb["Summary"]["B5"].value == "Calder Valley Portfolio"
     assert wb["P1 Rent Roll"]["H6"].value == "Rent Roll!A7"  # each unit keeps its source row
