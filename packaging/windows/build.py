@@ -109,6 +109,10 @@ def bundle_tesseract(app_dir: Path) -> None:
             shutil.copy2(src / "tessdata" / name, dst / "tessdata")
     if not (dst / "tessdata" / "eng.traineddata").exists():
         raise SystemExit(f"{src} has no tessdata/eng.traineddata (English language data)")
+    # oyu/ocr.py asks for "tsv" output, a config file in tessdata/configs: without it Tesseract prints nothing.
+    if not (src / "tessdata" / "configs" / "tsv").exists():
+        raise SystemExit(f"{src} has no tessdata/configs/tsv (needed for word positions)")
+    shutil.copytree(src / "tessdata" / "configs", dst / "tessdata" / "configs")
     if (src / "doc").exists():
         shutil.copytree(src / "doc", dst / "doc")  # Tesseract's own license, authors and its libraries' notices
     shutil.copy2(HERE / "TESSERACT-NOTICE.txt", dst)
