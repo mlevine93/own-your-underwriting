@@ -61,6 +61,34 @@ OCR misreads digits. Here's what stops a misread from getting into your numbers 
   how many couldn't be read, and, plainly, that values no printed total covers (dates, unit numbers, square feet,
   deposits) can't be checked that way.
 
+## Fixing misreads the report itself proves (oyu/scanfix.py)
+
+A printed report repeats its numbers: each T-12 line's months add up to its Total column, and each section's lines add
+up to its TOTAL row, month by month. When OCR misreads a digit, both checks miss by the same amount, so the right value
+is pinned down twice. On a scan (never on a typed file or a text PDF) the reader changes a value only when:
+
+- the totals leave exactly one value for that cell (the line and the column agree, or every other line or column in
+  its section already ties), and two misreads that could trade places are left alone;
+- the new value is within one character of what's on the page, after look-alikes (§ or S for 5, O for 0, l or I for 1);
+  two for a cell OCR couldn't read as a number at all;
+- after the changes, each changed cell's line or column ties to the cent; otherwise the whole section goes back to
+  what was read.
+
+Every change is a warning on that line (cell, text as read, value used), and a summary says how many. Anything the
+totals can't prove stays as read and stays an error.
+
+The rent roll gets the same treatment where it can be proven:
+
+- **Charges.** A unit whose charges miss its Total line: if exactly one cell (a charge or the Total) can be one
+  character off and make it tie, that value is used ('3' read for vtrash 30). If two could, nothing changes and the
+  unit stays an error.
+- **Unit numbers.** On a rent roll sorted by unit number, a unit that breaks the order ('102' between 5101 and 5103, or
+  1206 twice after 1204) is renumbered only when exactly one ascending numbering fits the units on either side, is
+  not used elsewhere, and is one character from the page. Every renumbered unit is listed. Anything else keeps the
+  out-of-order error.
+- **Market rent.** Market rent is set by floorplan, so a market rent that no other unit of its floorplan shows twice
+  is listed in a warning ("a digit may be misread"). It's flagged, never changed.
+
 What isn't covered: a misread lease date, square footage or unit number can't be caught by a total. Those carry the
 warning above. If a scan is rough, ask for the Excel or text-PDF export; it's always better.
 
@@ -73,8 +101,8 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Larkspur Flats rent roll (48 units) | office scan, 200 dpi | every metric exact, no errors |
 | Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
 | Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
-| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | about half the lines exact; every miss is an error on that line |
-| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | most units right; every misread rent is an error on that unit, market rent misreads fail the total |
+| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | 56 of 82 lines exact after the clean-up (39 as read); 36 misreads fixed from the report's own totals, none wrongly; NOI within 1% (82% off as read); every miss left is an error on that line |
+| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 7 charges fixed from their unit's Total line, none wrongly; in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
 
 The office scans come from `scripts/make_scan_samples.py` (tests/fixtures/scan/); the rough ones from
 `scripts/make_deal_package.py`. A real scan at 300 dpi should read at least as well as the office scans.

@@ -10,6 +10,7 @@ Rules:
 
 from __future__ import annotations
 
+import copy
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from datetime import date
 from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, DEFAULT_MAPPING, Mapping, normalize_label
 from .header import find_property_name
 from .model import Flag, Metric, Result
+from . import scanfix
 from .readers import Cell, Grid
 from .thresholds import current
 
@@ -319,6 +321,17 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                           f"Totals are labeled {period}; the yearly figures are {period} x 12/{n_mo} ('{annual}'). Seasonal lines (utilities, snow, "
                           "turnover, taxes and insurance paid in lumps) can make that wrong. Get the full 12 months before relying on it.", header[month_cols[0]].ref))
     label_col, account_col = _label_col(grid, h_idx + 1, month_cols[0])
+    if getattr(grid, "scanned", False) and total_col is not None:
+        # A scan: fix misread cells only where the report's own totals prove the value (oyu/scanfix.py), on a copy.
+        grid = copy.copy(grid)
+        grid[:] = [list(row) for row in grid]
+        fixed = scanfix.repair_t12(grid, h_idx + 1, month_cols, total_col, label_col, SUBTOTAL_START)
+        for label, fixes in fixed:
+            flags.append(Flag("warning", "t12", scanfix.describe(label, fixes), fixes[0].ref))
+        if fixed:
+            n = sum(len(f) for _, f in fixed)
+            flags.append(Flag("info", "t12", f"Scan clean-up: {n} misread number(s) on {len(fixed)} line(s) were corrected from the report's own "
+                              "totals (each listed). Anything the totals can't prove was left as read and stays flagged."))
 
     items: list[LineItem] = []
     section: str | None = None

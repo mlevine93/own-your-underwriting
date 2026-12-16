@@ -10,10 +10,11 @@ from collections.abc import Iterable
 
 import difflib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from . import scanfix
 from .header import find_property_name
 from .model import Flag, Metric, Result
 from .readers import Cell, Grid, excel_serial_date, parse_date
@@ -406,6 +407,37 @@ def _is_mtm_code(code: str) -> bool:
 
 def _add_charge(unit: Unit, code_cell: Cell, amt_cell: Cell) -> None:
     unit.charges.append((code_cell.text, amt_cell.number, amt_cell.ref))
+
+
+def _scan_plan_key(plan: str) -> str:
+    """A floorplan name as OCR may print it, folded so misreads group together: 'Ci Classic', 'Cl Classx' and
+    'C1 Classic' are one plan, and so are '81 Reno', '61 Reno' and 'B1 Reno' (B, 8 and 6 look alike on a scan).
+    Words are cut to 3 letters ('Classi¢' = 'Classic'). Only used to group units for a warning."""
+    words = re.findall(r"[^\W_]+", plan.upper())
+    if not words:
+        return ""
+    first = words[0].translate(str.maketrans({"I": "1", "L": "1", "|": "1", "!": "1", "6": "8", "B": "8", "O": "0", "S": "5", "Z": "2"}))
+    if re.fullmatch(r"[A-Z0-9]11+", first):
+        first = first[:2]  # 'Bil' / 'Ail' = B1 / A1
+    return " ".join([first] + [w[:3] for w in words[1:]])
+
+
+def _scan_charge_fix(u: Unit, tc: Cell, got: float, page_text: dict[str, str]) -> tuple[str, str, str, float, str] | None:
+    """A scanned unit whose charges miss its printed Total line: if exactly one cell (a charge or the Total itself) can
+    be one character off from the page and make it tie, use that value (a fixed charge goes into u.charges)."""
+    gap = tc.number - got
+    hits = [(i, round(a + gap, 2)) for i, (_c, a, ref) in enumerate(u.charges)
+            if a is not None and scanfix.looks_like(page_text.get(ref, ""), round(a + gap, 2))]
+    if scanfix.looks_like(tc.text, round(got, 2)):
+        hits.append((-1, round(got, 2)))
+    if len(hits) != 1:
+        return None
+    i, v = hits[0]
+    if i < 0:
+        return (u.unit, "Total line", tc.text, v, tc.ref)
+    code, _a, ref = u.charges[i]
+    u.charges[i] = (code, v, ref)
+    return (u.unit, code, page_text.get(ref, ""), v, ref)
 
 
 def _row_rent_charge(row: list[Cell], cols: dict[str, int]) -> bool:
@@ -1028,6 +1060,26 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         # Real per-building numbering repeats many unit numbers. On a scan, one smudged Bldg cell ("o7" next to "7")
         # makes a single repeat; that must not rename every unit (it broke the A/R match), so a scan needs two.
         per_building = repeats >= (2 if scanned else 1)
+    # A scan sorted by unit number: unit numbers misread out of order ('102' between 5101 and 5103) are renumbered
+    # only where exactly one ascending numbering fits the digits on the page (oyu/scanfix.py); each one is listed.
+    renumbered: dict[str, tuple[str, str]] = {}
+    if scanned and not per_building:
+        seq = []
+        for row in grid[h_idx + h_rows :]:
+            texts = [c.text.lower() for c in row if isinstance(c.value, str)]
+            if texts and _norm(texts[0]).startswith("summary"):
+                break
+            uc = _get(row, cols, "unit")
+            if uc is None or uc.is_empty or any(_norm(t).startswith(TOTAL_WORDS) for t in texts):
+                continue
+            if scanfix._UNIT_TEXT.fullmatch(uc.text.strip()) and scanfix.page_digits(uc.text):
+                seq.append((uc.ref, uc.text))
+        renumbered = scanfix.renumber_units(seq)
+        if renumbered:
+            shown = [f"'{was}' read as Unit {new}" for new, was in list(renumbered.values())[:8]]
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(renumbered)} unit number(s) were misread out of the report's order and renumbered "
+                              f"from the units around them: {', '.join(shown)}{' and more' if len(renumbered) > 8 else ''}. Each is the only number that "
+                              "fits the order and is one character from the page. Check them against the scan.", next(iter(renumbered))))
     for row in grid[h_idx + h_rows :]:
         unit_cell = _get(row, cols, "unit")
         texts = [c.text.lower() for c in row if isinstance(c.value, str)]
@@ -1063,7 +1115,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if multi_charge and units and not in_future and not after_future_row and code_cell is not None and not code_cell.is_empty and amt_cell is not None and amt_cell.number is not None:
                 _add_charge(units[-1], code_cell, amt_cell)
             continue
-        uid = unit_cell.text
+        uid = renumbered[unit_cell.ref][0] if unit_cell.ref in renumbered else unit_cell.text
         bldg_cell = _get(row, cols, "building")
         if per_building and bldg_cell is not None and not bldg_cell.is_empty:
             b = bldg_cell.text
@@ -1200,6 +1252,8 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     if multi_charge:
         tol = getattr(grid, "tie_tolerance", 1.0)
         off = []
+        charge_fixes: list[tuple[str, str, str, float, str]] = []  # (unit, code, as read, value, ref)
+        page_text = {c.ref: c.text for row in grid for c in row} if scanned else {}
         for u in units:
             tc = charge_totals.get(u.unit)
             if tc is None:
@@ -1208,7 +1262,16 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if tc.number is None:
                 off.append((u.unit, f"its charges total '{tc.text}' couldn't be read", tc.ref))
             elif abs(tc.number - got) > tol:
+                fix = _scan_charge_fix(u, tc, got, page_text) if scanned else None
+                if fix:
+                    charge_fixes.append(fix)
+                    continue
                 off.append((u.unit, f"its charges add up to {got:,.2f} but its Total line says {tc.number:,.2f}", tc.ref))
+        if charge_fixes:
+            shown = "; ".join(f"Unit {uid} {code} read as '{was}' is {v:,.2f}" for uid, code, was, v, _ in charge_fixes[:6])
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(charge_fixes)} charge(s) were misread and corrected from the unit's own Total "
+                              f"line: {shown}{' and more' if len(charge_fixes) > 6 else ''}. Each is the only charge one character from the page that "
+                              "makes its unit's Total tie; where two could, nothing was changed and the unit stays an error.", charge_fixes[0][4]))
         for uid, why, ref in off[:20]:
             flags.append(Flag("error", "rent_roll", f"Unit {uid}: {why}. A charge (rent included) may be misread or missing; check this unit.", ref))
         if len(off) > 20:
@@ -1296,6 +1359,28 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                 if n0 is not None and n1 is not None and n1 <= n0:
                     flags.append(Flag("error", "rent_roll", f"Unit {prev.unit} comes before Unit {cur.unit} on this scan, out of the report's order. "
                                       "One of the unit numbers may be misread, so its row may sit under the wrong unit: check both.", cur.row_ref))
+
+    if scanned:
+        # Market rent is set per floorplan, so on a scan a market rent no other unit of its floorplan shows twice is
+        # probably a misread digit (1,525 read as 3,525). Flagged, never changed: the page is the only source.
+        by_plan: dict[str, list[Unit]] = defaultdict(list)
+        for u in units:
+            if u.floorplan and u.market_rent:
+                by_plan[_scan_plan_key(u.floorplan)].append(u)
+        odd_mkt = []
+        for plan, us in by_plan.items():
+            if len(us) < 4:
+                continue
+            counts = Counter(u.market_rent for u in us)
+            for u in us:
+                others = {v for v, n in counts.items() if n - (v == u.market_rent) >= 2}
+                if others and u.market_rent not in others:
+                    odd_mkt.append((u, u.floorplan, sorted(others)))
+        if odd_mkt:
+            shown = "; ".join(f"Unit {u.unit} {u.market_rent:,.0f} ({plan}: others show {' / '.join(f'{v:,.0f}' for v in vs[:3])})" for u, plan, vs in odd_mkt[:6])
+            flags.append(Flag("warning", "rent_roll", f"On this scan, {len(odd_mkt)} market rent(s) match no other unit of the same floorplan, so a digit "
+                              f"may be misread: {shown}{'; also Units ' + ', '.join(u.unit for u, _, _ in odd_mkt[6:]) if len(odd_mkt) > 6 else ''}. Check them against the scan; they're counted as read.",
+                              odd_mkt[0][0].refs.get("market_rent") or odd_mkt[0][0].row_ref))
 
     first_ref, last_ref = units[0].row_ref, units[-1].row_ref
     span = f"{len(units)} unit rows, {first_ref} to {last_ref}"
