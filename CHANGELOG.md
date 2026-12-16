@@ -4,6 +4,9 @@
 
 The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and never tagged; what they added is folded in here.
 
+### Use it from Claude or ChatGPT
+- `oyu-mcp` (optional extra `.[mcp]`): an MCP server so Claude Code, Cowork, Claude Desktop or ChatGPT can run the tool. Tools: underwrite a deal from file paths (rent roll, T-12, plus optional OM, A/R aging, tax bill, insurance and loan quotes), review flags, remap T-12 lines and unit statuses, save the mapping, and write the IC memo and deck. Every number comes back as our code computed it, with the cells it came from; error flags come first. A workbook is never overwritten. ChatGPT mode (`--http`) takes attached files in memory and reads only folders you allow. A Claude plugin with an `underwrite-deal` skill is in `plugin/own-your-underwriting/`. See docs/CONNECTOR.md.
+
 ### Read messy exports
 - Rent rolls and T-12s from Excel or CSV, in common property-management export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, future-resident sections, compound statuses like Notice-Unrented, 13 or 24 month columns, losses printed as positives under "Less:", and T-12s with no section headers.
 - Anything it can't read with confidence goes on the Flags tab instead of being guessed.
