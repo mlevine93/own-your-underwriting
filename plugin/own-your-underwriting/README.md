@@ -35,6 +35,10 @@ pip install "own-your-underwriting @ git+https://github.com/mlevine93/own-your-u
 - Claude sees what the commands print (numbers, flags and the file paths), like any other command it runs for you.
 - Only if you ask for them: `--om-ai` and `--docs-ai` send the PDF to Anthropic's API with your own key, and the `--market-*` options send an address or county code to U.S. government data services (Census, BLS, HUD, FRED). The skill tells Claude to say so before using them.
 
+## Privacy
+
+Your files stay on your computer and we keep nothing. Full policy: [PRIVACY.md](https://github.com/mlevine93/own-your-underwriting/blob/main/plugin/own-your-underwriting/PRIVACY.md).
+
 ## Source and license
 
 Open source under AGPL-3.0: https://github.com/mlevine93/own-your-underwriting. See LICENSE.
