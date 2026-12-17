@@ -33,16 +33,21 @@ The AI options (`--om-ai`, `--docs-ai`) aren't exposed here. The assistant you'r
 
 ## Claude Code and Cowork: the plugin
 
-The plugin is in `plugin/own-your-underwriting/` (the server plus an `underwrite-deal` skill that tells Claude the order: errors first, quote numbers as returned, ask before remapping). This repo is also a plugin marketplace:
+There are two plugins:
+
+- `plugin/own-your-underwriting/`: the one listed in Claude's plugin directory. One `underwrite-deal` skill that has Claude run the `oyu` and `oyu-report` commands (installing the package first, with the user's OK). No MCP server or hooks, because the directory accepts plugins that start a program on the user's computer only from Verified organizations.
+- `plugin/own-your-underwriting-mcp/`: the server plus an `underwrite-deal` skill that tells Claude the order: errors first, quote numbers as returned, ask before remapping. Install it from this repo.
+
+This repo is also a plugin marketplace with both:
 
 ```bash
 claude plugin marketplace add /path/to/own-your-underwriting
-claude plugin install own-your-underwriting@own-your-underwriting
+claude plugin install own-your-underwriting-mcp@own-your-underwriting
 ```
 
-Or try it for one session: `claude --plugin-dir plugin/own-your-underwriting`.
+Or try it for one session: `claude --plugin-dir plugin/own-your-underwriting-mcp`.
 
-The plugin starts `oyu-mcp`, so install the package first (above).
+The MCP plugin starts `oyu-mcp`, so install the package first (above).
 
 Without the plugin, add just the server: `claude mcp add own-your-underwriting -- oyu-mcp`.
 
