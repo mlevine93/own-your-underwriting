@@ -32,6 +32,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 
+from .header import split_code
 from . import __version__
 from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS, OTHER_TYPE_NAMES, other_income_type
 from .thresholds import fmt_value
@@ -231,10 +232,11 @@ def _property(rep: Report) -> tuple[str | None, str]:
     """(name, where it came from). Rent roll first, then the T-12; None when neither prints one."""
     rr_name = rep.rent_roll.property_name if rep.rent_roll else None
     t_name = rep.t12.property_name if rep.t12 else None
-    if rr_name:
-        return rr_name[0], f"Read from the rent roll, cell {rr_name[1]}"
-    if t_name:
-        return t_name[0], f"Read from the T-12, cell {t_name[1]}"
+    for got, file in ((rr_name, "rent roll"), (t_name, "T-12")):
+        if got:
+            shown, code = split_code(got[0])
+            where = f"Read from the {file}, cell {got[1]}"
+            return shown, where + (f" (printed as '{got[0]}'; the property code '{code}' is left off)" if code else "")
     return None, "Not printed in the files. Type the property name here."
 
 

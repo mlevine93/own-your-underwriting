@@ -316,11 +316,13 @@ def to_pptx(m: Model) -> bytes:
             ch.has_legend = False
             ch.has_title = False
             plot = ch.plots[0]
-            plot.gap_width = 120
+            plot.gap_width = 60
             plot.has_data_labels = True
             dl = plot.data_labels
             dl.number_format, dl.number_format_is_linked = '#,##0', False
-            dl.font.size, dl.font.name, dl.font.color.rgb = Pt(9), FONT, rgb(INK)
+            dl.font.size, dl.font.name, dl.font.color.rgb = Pt(9 if n <= 6 else 8), FONT, rgb(INK)
+            # One line per label: without wrap="none", LibreOffice breaks "2,143,836" to the bar's width ("2,143,83/6").
+            dl._element.get_or_add_txPr().find(qn("a:bodyPr")).set("wrap", "none")
             ser = plot.series[0]
             ser.format.fill.solid()
             ser.format.fill.fore_color.rgb = rgb(TEAL)
