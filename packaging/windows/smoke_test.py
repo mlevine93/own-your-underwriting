@@ -140,7 +140,8 @@ def everything_else(exe: str) -> None:
             cmp = get_json(f"{url}/api/deals/compare?ids={ids[0]}&ids={ids[1]}")
             assert cmp, cmp
             kept = sorted(p.suffix for p in folder.rglob("*") if p.is_file())
-            assert set(kept) <= {".json", ".xlsx"}, f"saved deals kept more than workbooks: {kept}"
+            # .jsonl = the deal's history log and .lock = its write lock (both added with Teams, #99); no source files.
+            assert set(kept) <= {".json", ".jsonl", ".lock", ".xlsx"}, f"saved deals kept more than workbooks: {kept}"
         finally:
             stop(proc)
         # Next start remembers the folder (settings file), then the page turns it off again.
