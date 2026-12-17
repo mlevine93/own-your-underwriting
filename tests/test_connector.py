@@ -65,6 +65,10 @@ def test_tools_and_rules_are_listed():
     by = {t.name: t for t in tools}
     assert by["review_flags"].annotations.read_only_hint is True
     assert by["underwrite_deal"].annotations.read_only_hint is False  # writes a workbook
+    # The Claude directory needs a title and read-only / destructive hints on every tool.
+    for t in tools:
+        assert t.title, t.name
+        assert t.annotations.read_only_hint is not None and t.annotations.destructive_hint is not None, t.name
 
 
 def test_larkspur_numbers_come_back_with_their_cells(deal_dir):
