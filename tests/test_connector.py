@@ -278,5 +278,10 @@ def test_directory_plugin_is_skills_only_and_uses_real_cli_flags():
         cli.main(["--help"])
     for flag in set(re.findall(r"`?(--[a-z][a-z0-9-]*)", skill)) - {"--market-"}:
         assert flag in help_text.getvalue(), flag
+    # The directory's policy check refuses a skill that installs the code itself or an unpinned install.
+    assert "pip install" not in skill and "uvx" not in skill and "npx" not in skill
+    readme = (plugin / "README.md").read_text()
+    pins = re.findall(r'pip install "own-your-underwriting @ git\+https://github\.com/mlevine93/own-your-underwriting@([0-9a-f]+)"', readme)
+    assert pins and all(len(p) == 40 for p in pins)
     keys = re.search(r"The category keys are: (.*)\.", skill).group(1)
     assert {k.strip("` ") for k in keys.split(",")} <= set(coa.CATEGORY_NAMES)

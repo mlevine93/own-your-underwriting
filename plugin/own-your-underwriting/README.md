@@ -21,16 +21,18 @@ In Claude Code:
 /plugin install own-your-underwriting --marketplace mlevine93/own-your-underwriting
 ```
 
-The first time you use it, Claude checks for the `oyu` command and, with your OK, installs the open-source package (Python 3.11 or newer):
+Then install the tool once yourself (Python 3.11 or newer). This pins one exact commit of the open-source code, so you get the version that was reviewed and nothing newer:
 
 ```
-pip install "own-your-underwriting @ git+https://github.com/mlevine93/own-your-underwriting"
+pip install "own-your-underwriting @ git+https://github.com/mlevine93/own-your-underwriting@136d11852fa8492f68f45bb30c6e02dae65d5743"
 ```
+
+Check it worked with `oyu --help`. The plugin never installs anything itself. If the command is missing, Claude points you back here.
 
 ## What it runs and sends
 
 - The plugin is one skill, `underwrite-deal`. It has no hooks, no scripts and no MCP server. It tells Claude which commands to run.
-- The install above downloads the package and its dependencies from GitHub and PyPI.
+- The install above, which you run yourself, downloads that exact commit from GitHub and its dependencies from PyPI.
 - `oyu` and `oyu-report` run on your computer. They read the files you name and write the workbook, memo and deck next to them. Your files aren't uploaded to Own Your Underwriting.
 - Claude sees what the commands print (numbers, flags and the file paths), like any other command it runs for you.
 - Only if you ask for them: `--om-ai` and `--docs-ai` send the PDF to Anthropic's API with your own key, and the `--market-*` options send an address or county code to U.S. government data services (Census, BLS, HUD, FRED). The skill tells Claude to say so before using them.

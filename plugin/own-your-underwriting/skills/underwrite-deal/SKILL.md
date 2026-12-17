@@ -9,13 +9,9 @@ Own Your Underwriting is an open-source, rules-based tool that runs on the user'
 
 ## 1. Make sure the tool is installed
 
-Run `oyu --help`. If the command isn't found, tell the user it needs a one-time install of the open-source package (Python 3.11 or newer), and with their OK run:
+Run `oyu --help`. If the command isn't found, don't install anything yourself. Tell the user the tool needs a one-time install, and point them to the Install section of this plugin's README: https://github.com/mlevine93/own-your-underwriting/tree/main/plugin/own-your-underwriting#install. It pins an exact, reviewed release of the open-source package. Wait until they say it's installed, then run `oyu --help` again.
 
-```
-pip install "own-your-underwriting @ git+https://github.com/mlevine93/own-your-underwriting"
-```
-
-The source is at https://github.com/mlevine93/own-your-underwriting (AGPL-3.0). If the install fails, show the error and stop. Never try to do the underwriting yourself instead.
+If the command still isn't there, stop. Never try to do the underwriting yourself instead.
 
 ## 2. Find the files
 
