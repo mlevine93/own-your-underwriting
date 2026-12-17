@@ -114,6 +114,23 @@ def test_bls_latest_month_and_a_year_earlier():
     assert mk.get("bls.05.latest").note == "preliminary"  # the BLS footnote is kept
 
 
+def test_bls_blank_month_keeps_the_reason_bls_gives():
+    # Live BLS answers Oct 2025 with "-" and a footnote (the 2025 shutdown); the tab should say why it's blank.
+    bls = json.loads(RESP["bls"])
+    why = "Data unavailable due to the 2025 lapse in appropriations."
+    for p in bls["Results"]["series"][0]["data"]:
+        if (p["year"], p["period"]) == ("2025", "M10"):
+            p["value"], p["footnotes"] = "-", [{"code": "X", "text": why}]
+
+    class Blank(Fake):
+        def __call__(self, url, headers, body):
+            return json.dumps(bls) if "bls.gov" in url else super().__call__(url, headers, body)
+
+    mk, _ = fetch(fake=Blank())
+    assert val(mk, "bls.03.year_ago") is None
+    assert mk.get("bls.03.year_ago").note == why
+
+
 def test_permits_five_years_from_the_county_file():
     mk, _ = fetch()
     p = EXP["permits"]

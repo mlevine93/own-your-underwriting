@@ -351,10 +351,13 @@ def fetch_laus(http: Http, place: Place, key: str | None, today: date, mk: Marke
             v = _acs_num(str(p.get("value", "")).replace(",", ""))
             if v is not None and code == "03":
                 v /= 100
-            prelim = any((fn or {}).get("code") == "P" for fn in p.get("footnotes") or [])
+            fns = [fn for fn in p.get("footnotes") or [] if fn]
+            prelim = any(fn.get("code") == "P" for fn in fns)
+            # A blank month comes with BLS's reason (e.g. Oct 2025: "Data unavailable due to the 2025 lapse in appropriations.")
+            why = "; ".join(str(fn["text"]).strip() for fn in fns if fn.get("text")) if v is None else ""
             mk.facts.append(Fact(f"bls.{code}.{when}", "Jobs", label, v, "0.0%" if code == "03" else "#,##0", geo,
                                  f"{p['periodName']} {p['year']}", SRC_LAUS, f"{BLS} series {s['seriesID']}",
-                                 "preliminary" if prelim else ""))
+                                 why or ("preliminary" if prelim else "")))
 
 
 def fetch_permits(http: Http, place: Place, today: date, mk: Market) -> None:
