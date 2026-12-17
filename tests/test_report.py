@@ -132,7 +132,7 @@ def test_placeholders_and_no_market_data():
     md = to_markdown(build_memo(Model(larkspur_book(), "x.xlsx")))
     for head in ("## Recommendation", "## Investment thesis", "## Market and comps", "## Risks and items to review"):
         assert head in md
-    assert "This tool includes no market data and never estimates it." in md
+    assert "No market data was pulled for this model, and the tool never estimates it." in md
     # The sample's one warning (net rent vs rent roll) is listed for review.
     assert "Warning: Net rental income in Nov 2026" in md
 

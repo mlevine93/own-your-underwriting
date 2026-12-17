@@ -608,6 +608,28 @@ def analytics_section(m: Model) -> tuple[list[Fig], list[Table]]:
     return analytics_figs(m), [lt] if lt else []
 
 
+MK = "Market"
+MK_DOLLARS = ("income", "rent", "fmr2", "file_rent", "file_eff_rent")
+
+
+def market_figs(m: Model, short: bool = False) -> list[Fig]:
+    """Headline figures from the Market tab (only when market data was pulled or a market file was read). Each keeps
+    its cell; the tab has its geography, data year and source beside it. Blank rows are left out, never estimated."""
+    from .market_tab import KEY, SHORT as MK_SHORT
+
+    ws = m._rows(MK)
+    out = []
+    if ws is None:
+        return out
+    for k, label in KEY.items():
+        f = m.find(MK, label, dollars=k in MK_DOLLARS)
+        if not f.ref or not isinstance(f.value, (int, float)):
+            continue
+        shown = MK_SHORT[k] if short else str(ws.cell(row=int(f.ref.split("!B")[1]), column=1).value)
+        out.append(Fig(shown, f.value, f.ref, f.number_format, f.dollars))
+    return out
+
+
 def review_items(m: Model) -> list[tuple[str, str, str]]:
     """Errors and warnings from the Flags tab: (severity, message, cell). A portfolio's Flags tab also names the property."""
     ws = m._rows("Flags")
@@ -716,10 +738,20 @@ def build_memo(m: Model) -> Memo:
         sec.append(ec)
     sec += two_way_tables(m)
     memo.sections.append(("Returns", sec))
-    memo.sections.append(("Market and comps", [
-        Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "
-                    "This tool includes no market data and never estimates it."),
-    ]))
+    mk = market_figs(m)
+    if mk:
+        memo.sections.append(("Market (public data and your market file)", [
+            Para("From the Market tab: free public data for the property's county (Census, BLS, HUD, FRED) and, where given, the firm's own "
+                 "market export, as printed. Each figure's geography, data year and source sit beside it on the tab. Nothing here is a "
+                 "forecast, and none of it feeds the model."),
+            facts(mk),
+            Placeholder("Deal team: submarket view and rent/sale comps, each with its source and date."),
+        ]))
+    else:
+        memo.sections.append(("Market and comps", [
+            Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "
+                        "No market data was pulled for this model, and the tool never estimates it."),
+        ]))
     items = review_items(m)
     sec = [Para("Errors and warnings from the Flags tab. Clear each one before relying on the numbers.")]
     sec.append(Bullets([f"{sev.capitalize()}: {msg}" + (f" ({cell})" if cell else "") for sev, msg, cell in items]

@@ -18,6 +18,7 @@ from .report import (
     Table,
     _ref_span,
     analytics_figs,
+    market_figs,
     analytics_section,
     broker_tables,
     deal_figs,
@@ -218,7 +219,8 @@ def to_pptx(m: Model) -> bytes:
     text(s, Inches(0.9), Inches(4.5), Inches(11.5), Inches(1.2),
          [f"Rent roll as of {as_of or DASH}", f"Operating statement: {period or DASH}", f"Flags: {d['flags'].text}"], 14, color=INK2)
     text(s, Inches(0.9), Inches(6.7), Inches(11.5), Inches(0.4),
-         f"Built from {m.name}. No market data is included; every number traces to a cell in the model.", 10, color=INK2)
+         f"Built from {m.name}. " + ("Market figures are public data or your own market file, each with its source on the Market tab; "
+                                     if market_figs(m) else "No market data is included; ") + "every number traces to a cell in the model.", 10, color=INK2)
 
     # 2. Deal at a glance
     s = new_slide("Deal at a glance", "Price, return and debt headline numbers from the Deal Summary tab")
@@ -285,6 +287,20 @@ def to_pptx(m: Model) -> bytes:
     for i, f in enumerate(side):
         kpi(s, Inches(8.75), Inches(2.0) + i * Inches(1.2), Inches(4.08), Inches(1.05), f, highlight=(i == 0))
     footer(s, refs_of(*([ot] if ot else []), *side), "In-place operations")
+
+    # 4a. Market (only when market data was pulled or a market file was read)
+    mkf = market_figs(m, short=True)
+    if mkf:
+        s = new_slide("Market", "Public data for the county and your own market file; sources and years on the Market tab")
+        kpis(s, mkf[:4], Inches(2.0), cols=4, h=Inches(1.05))
+        if len(mkf) > 4:
+            kpis(s, mkf[4:8], Inches(3.35), cols=4, h=Inches(1.05))
+        if len(mkf) > 8:
+            kpis(s, mkf[8:12], Inches(4.7), cols=4, h=Inches(1.05))
+        text(s, Inches(0.5), Inches(6.1), Inches(12.3), Inches(0.6),
+             "Not a forecast and not comps: rent growth shown is what your market file prints. Public data: Census, BLS, HUD, FRED "
+             "(not endorsed by them).", 10, color=INK2, italic=True)
+        footer(s, refs_of(*mkf[:12]), "Market")
 
     # 4b. Broker vs actual (only when an offering memo was read)
     bt = broker_tables(m)
@@ -382,7 +398,7 @@ def to_pptx(m: Model) -> bytes:
     footer(s, ["Flags tab"], "Items to review")
 
     # 8. Deal team notes (template)
-    s = new_slide("Thesis, business plan and market", "For the deal team to write. This tool doesn't write the thesis or supply market data")
+    s = new_slide("Thesis, business plan and market", "For the deal team to write. This tool doesn't write the thesis or pick comps")
     for i, (head, hint) in enumerate((("Investment thesis", "Why this deal, why now, what has to be true"),
                                       ("Business plan", "Renovations, rent and expense changes, timing"),
                                       ("Market and comps", "Rent and sale comps, each with its source and date"))):
