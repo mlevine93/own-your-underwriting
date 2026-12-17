@@ -51,7 +51,10 @@ def test_wrenfield_workbook_shows_the_name_and_says_where_it_came_from():
 
 
 def test_deck_bar_labels_stay_on_one_line():
-    from tests.test_report import filled_book
+    try:
+        from test_report import filled_book
+    except ImportError:  # pragma: no cover
+        from tests.test_report import filled_book
     from oyu.deck import to_pptx
     from oyu.report import Model, recalculate
 
