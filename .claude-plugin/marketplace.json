@@ -1,6 +1,6 @@
 {
   "name": "own-your-underwriting",
-  "description": "Own Your Underwriting for Claude Code and Cowork (private build).",
+  "description": "Own Your Underwriting for Claude Code and Cowork. Open source, runs on your own computer.",
   "owner": { "name": "Own Your Underwriting" },
   "plugins": [
     {
