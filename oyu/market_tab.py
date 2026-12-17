@@ -12,6 +12,10 @@ import re
 
 from .market import NOTICES, Market
 from .workbook import (
+    BLACK,
+    COUNT,
+    MONEY,
+    PCT_DIFF,
     GREY,
     NAVY,
     PF_SHEET,
@@ -137,6 +141,9 @@ def market_tab(book: Book, ctx: Ctx) -> None:
             _computed_rows(sec, mk, row_of, val, computed, ctx)
         r += 1
 
+    if mk.facts and ctx.report.rent_roll and ctx.mix_total_row:
+        r = _rent_compare(book, ws, r, ctx, mk, row_of, val)
+
     file = getattr(mk, "file", None)
     file_cells: dict[str, tuple[str, float]] = {}
     if file is not None:
@@ -249,6 +256,81 @@ def _computed_rows(sec: str, mk: Market, row_of, val, computed, ctx: Ctx) -> Non
         computed("Your rate over the 10-year Treasury", f'IF(N({ref})=0,"",{ref}-{R("fred.DGS10")})', "", "0.000%",
                  "Your rate minus the latest 10-year Treasury above (a spread check, not a quote)")
 
+
+
+COMPARE_TITLE = "Your rent roll vs public rent figures (context, not comps)"
+COMPARE_HEAD = ["Bedrooms", "Occupied units", "Your avg in-place rent", "Public figure", "Public rent ($ per month)",
+                "Your rent minus public", "Your rent vs public"]
+COMPARE_NOTE = (
+    "Your rents are contract rents from the rent roll (Unit Mix tab). HUD Fair Market Rents and the Census median are gross rents "
+    "(rent plus utilities the tenant pays), so a rent roll that excludes utilities will usually look lower. HUD's figure is the 40th "
+    "percentile for recent movers across the whole FMR area; the Census median covers every rented home of every size, houses "
+    "included, over five years of surveys. Nothing here is adjusted or estimated: a blank says why.")
+FMR_OF = {"Studio": ("fmr.studio", "studio"), "1 bed": ("fmr.1", "1 bedroom"), "2 bed": ("fmr.2", "2 bedrooms"),
+          "3 bed": ("fmr.3", "3 bedrooms"), "4+ bed": ("fmr.4", "4 bedrooms")}
+
+
+def _rent_compare(book: Book, ws, r: int, ctx: Ctx, mk: Market, row_of: dict, val: dict) -> int:
+    """Average in-place rent (occupied units) from the Unit Mix tab next to HUD's Fair Market Rent for the same bedroom
+    count, and the all-units average next to the Census median gross rent. Live links and formulas; a public figure
+    that wasn't pulled, or a bedroom count the rent roll doesn't show, stays blank with the reason."""
+    if mk.place is None:  # no public data was asked for (a market file alone)
+        return r
+    mix = q("Unit Mix")
+    r = _section(ws, r, COMPARE_TITLE)
+    ws.cell(row=r, column=1, value=COMPARE_NOTE).font = _font(GREY, italic=True)
+    r += 1
+    _header_row(ws, r, COMPARE_HEAD, {1, 4})
+    r += 1
+
+    def line(label: str, units_ref: str, units, rent_ref: str, rent, public: str, key: str | None, why: str = "") -> None:
+        nonlocal r
+        book.value(ws, r, 1, label, color=BLACK)
+        book.formula(ws, r, 2, units_ref, units if units is not None else "", COUNT)
+        book.formula(ws, r, 3, f'IF({rent_ref}="","",{rent_ref})', rent if rent is not None else "", MONEY)
+        pv = val.get(key) if key else None
+        if key and key in row_of and pv is not None:
+            ws.cell(row=r, column=4, value=public)
+            book.formula(ws, r, 5, f"$B${row_of[key]}", pv, MONEY)
+        else:
+            ws.cell(row=r, column=4, value=why).font = _font(GREY, italic=True)
+            pv = None
+        ok = rent not in (None, "") and pv
+        book.formula(ws, r, 6, f'IF(OR(C{r}="",E{r}=""),"",C{r}-E{r})', rent - pv if ok else "", MONEY)
+        book.formula(ws, r, 7, f'IF(OR(C{r}="",N(E{r})=0),"",C{r}/E{r}-1)', rent / pv - 1 if ok else "", PCT_DIFF)
+        r += 1
+
+    fmr_missing = "HUD Fair Market Rent not pulled (see What's missing and why)"
+    rr = ctx.report.rent_roll
+    for label, (row, b) in ctx.bed_cells.items():
+        units, rent = (f"{mix}!$D${row}", b["Occupied"]), (f"{mix}!$H${row}", b["Avg in-place rent (occupied)"])
+        if label == "Not shown":
+            line(label, *units, *rent, "", None, "None: the rent roll doesn't show a bedroom count for these units")
+            continue
+        key, beds = FMR_OF[label]
+        f = mk.get(key)
+        public = f"HUD Fair Market Rent, {beds} ({f.vintage}, {f.geography})" if f else ""
+        if label == "4+ bed" and any(u.beds and u.beds > 4 for u in rr.units):
+            public += "; your group includes units with more than 4 bedrooms"
+        why = fmr_missing if f is None else f"HUD published no {beds} figure for this area"
+        line(label, *units, *rent, public, key, why)
+    t = ctx.mix_total_row
+    rrm = {m.name: m.value for m in rr.result.metrics}
+    total = (f"{mix}!$C${t}", rrm.get("Occupied units"), f"{mix}!$G${t}", rrm.get("Average in-place rent (occupied)"))
+    for scope, name in (("county", "county"), ("tract", "census tract")):
+        key = f"acs.{scope}.rent"
+        f = mk.get(key)
+        if f is None and scope == "tract":
+            continue
+        public = f"Census median gross rent, {name} ({f.geography}, {f.vintage})" if f else ""
+        why = ("Census median gross rent not pulled (see What's missing and why)" if f is None
+               else f"the ACS {f.vintage} shows no median gross rent for this {name}")
+        line("All units", *total, public, key, why)
+    if not ctx.bed_cells:
+        ws.cell(row=r, column=1, value="HUD rents by bedroom count aren't lined up: the rent roll doesn't show bedrooms "
+                "(no beds column, and the floorplan names don't say).").font = _font(GREY, italic=True)
+        r += 1
+    return r + 1
 
 
 def _file_block(book: Book, ws, r: int, file, cells: dict) -> int:

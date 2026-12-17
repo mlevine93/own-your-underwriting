@@ -172,7 +172,7 @@ and a Sources tab that traces every number to its cell.</p>
 <h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
 <label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
-{om_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
+{om_field}{market_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
@@ -237,7 +237,8 @@ function form(extra) { const d = new FormData(f); if (extra) extra(d);
   const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
 function hasPdf() { return [...f.querySelectorAll('input[type=file]')].some(i => i.files[0] && /\\.pdf$/i.test(i.files[0].name)); }
 async function call(url, extra) {
-  const t0 = Date.now(), slow = hasPdf() ? '{pdf_wait}' : '';
+  const mkt = url !== '/api/review' && f.elements.market_consent && f.elements.market_consent.checked && (f.elements.market_address.value.trim() || f.elements.market_county.value.trim());
+  const t0 = Date.now(), slow = (hasPdf() ? '{pdf_wait}' : '') + (mkt ? ' Fetching public market data (Census, BLS, HUD, FRED) can take up to a minute.' : '');
   const tick = () => { const s = Math.round((Date.now() - t0) / 1000); statusEl.textContent = 'Reading your files' + (s >= 2 ? ` (${s}s)` : '') + '...' + slow; };
   tick(); const timer = setInterval(tick, 1000);
   let r; try { r = await fetch(url, {method: 'POST', body: form(extra)}); } finally { clearInterval(timer); }
@@ -425,6 +426,31 @@ OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optio
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
+MARKET_FIELD = """<h3 class="group">3. Market data <small>optional; the only step that goes online</small></h3>
+<p class="muted">Free public data for the property's area (Census, BLS, HUD, FRED) and your own market export go on a Market tab, with
+your rents next to HUD's Fair Market Rents and the Census median rent. Nothing on it feeds the model, and nothing is a forecast.
+Fetched when you download the workbook, not on Review.</p>
+<label>Property address <small>street, city, state and ZIP; or leave blank and give the county code below</small><input type="text" name="market_address" autocomplete="off"></label>
+<label>Or the county code <small>5-digit FIPS (2-digit state + 3-digit county), e.g. 06075; only this code leaves this computer, no address</small><input type="text" name="market_county" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+<label class="check"><input type="checkbox" name="market_consent" value="1"> Fetch public data. The address goes to the U.S. Census geocoder to find the county and tract; then only those codes go to Census, BLS, HUD and FRED. Your rent roll, T-12 and other files never leave this computer.</label>
+<p class="muted">{market_keys}</p>
+<label>Your market export <small>optional .xlsx or .csv from your market-data subscription (period rows: asking rent, vacancy, deliveries...); read on this computer, shown as printed</small><input type="file" name="market_file" accept=".xlsx,.xlsm,.csv"></label>
+"""
+
+
+def market_keys_line() -> str:
+    """Which free keys this computer has (never the keys themselves), so a missing one isn't a surprise."""
+    from .market import KEY_ENV, keys_from_env
+
+    have = keys_from_env()
+    names = (("census", "Census key"), ("hud", "HUD token"), ("fred", "FRED key"))
+    parts = [f"{n} {'found' if k in have else 'not set'}" for k, n in names]
+    missing = [k for k, _ in names if k not in have]
+    tail = (" Without " + ", ".join(KEY_ENV[k] for k in missing) + " those figures are listed as missing, with how to get the free key "
+            "(see docs/MARKET.md); everything else still comes through.") if missing else ""
+    return "Keys on this computer: " + ", ".join(parts) + "." + tail
+
+
 REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
 <p class="muted">Download the workbook, fill in the yellow cells in Excel and save it. Then pick it here for a Word memo, a Markdown memo
 or a PowerPoint deck. Every number is read from your saved workbook and shown with its cell; blanks stay blank, and the thesis,
@@ -468,13 +494,14 @@ SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes long
 
 
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
-                deals_offer: bool = False, portfolio: bool | None = None) -> str:
+                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
     folder only) adds the "Your deals" link and the "Save to my deals" button; the hosted app never sets it."""
     report = scrub if report is None else report
     portfolio = scrub if portfolio is None else portfolio  # self-host only, like the scrub tool
+    market = report if market is None else market  # self-host only: an address leaving the server needs Mack's go on hosted
     if deals and not topbar:
         topbar = DEALS_TOPBAR
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
@@ -482,7 +509,8 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
             .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
             .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals))
-            .replace("{portfolio_link}", PORTFOLIO_LINK if portfolio else ""))
+            .replace("{portfolio_link}", PORTFOLIO_LINK if portfolio else "")
+            .replace("{market_field}", MARKET_FIELD.replace("{market_keys}", html.escape(market_keys_line())) if market else ""))
 
 
 PORTFOLIO_LINK = '<p class="muted">Buying several properties together? <a href="/portfolio">Underwrite a portfolio</a>: one rent roll and T-12 per property, or files that hold several.</p>\n'
@@ -531,13 +559,14 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
 
 def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
         om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None,
-        ar: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+        ar: tuple[bytes, str] | None = None, market=None, market_file: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar,
+                         market=market, market_file=market_file)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
@@ -547,7 +576,7 @@ DOC_FIELDS = (("tax_bill", "tax", "tax bill"), ("insurance_quote", "insurance", 
 
 
 async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om=None,
-                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None) -> tuple[Report, Mapping]:
+                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None, market: tuple | None = None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
@@ -563,7 +592,35 @@ async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om
         if not got[1].lower().endswith(".pdf"):
             raise HTTPException(422, f"The {label} has to be a text PDF.")
         docs.append((got[0], got[1], kind))
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar))
+    mk, mkf = await _market(*market) if market else (None, None)
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar),
+               market=mk, market_file=mkf)
+
+
+async def _market(address: str | None, county: str | None, consent: str | None, file: UploadFile | None):
+    """Self-host only. The market export is read here like any upload; public data is fetched only with an address or a
+    county code AND the box ticked, because that is the one step where something (the address or county code) leaves
+    this computer. A source that fails is listed on the Market tab with the reason; it never stops the workbook."""
+    mkf = await _read(file)
+    if mkf and not mkf[1].lower().endswith((".xlsx", ".xlsm", ".csv")):
+        raise HTTPException(422, "The market export has to be an .xlsx or .csv file.")
+    address, county = (address or "").strip(), (county or "").strip()
+    if address and county:
+        raise HTTPException(422, "Give the property address or the county code for market data, not both.")
+    if not (address or county):
+        return None, mkf
+    if county and not (len(county) == 5 and county.isdigit()):
+        raise HTTPException(422, "The county code is the 5-digit FIPS code (2-digit state + 3-digit county), e.g. 06075.")
+    if consent not in ("1", "on", "true"):
+        raise HTTPException(422, "To fetch market data, tick \"Fetch public data\" under Market data (the address or county code "
+                                 "leaves this computer). Or clear the address and county code.")
+    from .market import Http, default_cache_dir, fetch_market
+
+    try:
+        mk = await run_in_threadpool(fetch_market, address or None, county or None, http=Http(default_cache_dir()))
+    except ValueError as e:  # a county code that isn't 5 digits
+        raise HTTPException(422, str(e)) from e
+    return mk, mkf
 
 
 @app.post("/process")
@@ -579,9 +636,14 @@ async def process_upload(
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
     ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                                  (market_address, market_county, market_consent, market_file))
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -919,6 +981,10 @@ async def deals_save_from_files(
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
     ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
     name: str | None = Form(None),
 ) -> JSONResponse:
     """Save the workbook these files make (same as Download workbook) as a new Screening deal. The files themselves
@@ -926,7 +992,8 @@ async def deals_save_from_files(
     _changing(request)
     me = _allow(request, "edit")
     ws = _workspace()
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                              (market_address, market_county, market_consent, market_file))
     data = to_workbook(report)
     d = _deal_call(lambda: ws.save(data, "underwriting.xlsx", name=name or None, stage="screening", actor=me))
     return JSONResponse(d)

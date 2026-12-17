@@ -331,3 +331,177 @@ def test_memo_and_deck_show_market_figures():
     titles = [s.shapes.title.text if s.shapes.title else "" for s in prs.slides]
     texts = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     assert "Market" in texts and "412,000" in texts, titles
+
+
+# ---------- your rent roll vs public rents (Market tab + memo)
+# Expected rents come from the Larkspur sample file itself (occupied units, "Occupied" or "Occupied - NTV", with a lease
+# rent; bedrooms from the "1x1 / 2x2 / 3x2" unit types), and the public rents from expected.json.
+
+
+def larkspur_rents() -> dict[str, tuple[int, float]]:
+    ws = load_workbook(SAMPLES / "larkspur-flats-rent-roll.xlsx").active
+    by: dict[str, list[float]] = {}
+    for row in ws.iter_rows(min_row=5, values_only=True):
+        if row[0] and str(row[4] or "").startswith("Occupied") and row[6]:
+            by.setdefault(f"{str(row[1]).split(' - ')[1][0]} bed", []).append(row[6])
+            by.setdefault("All units", []).append(row[6])
+    return {k: (len(v), sum(v) / len(v)) for k, v in by.items()}
+
+
+def compare_rows(ws) -> list[tuple]:
+    from oyu.market_tab import COMPARE_HEAD, COMPARE_TITLE
+
+    top = next(r for r in range(1, ws.max_row + 1) if ws.cell(row=r, column=1).value == COMPARE_TITLE)
+    h = next(r for r in range(top, ws.max_row + 1) if ws.cell(row=r, column=1).value == COMPARE_HEAD[0])
+    out = []
+    for r in range(h + 1, ws.max_row + 1):
+        if ws.cell(row=r, column=1).value in (None, ""):
+            break
+        out.append(tuple(ws.cell(row=r, column=c).value for c in range(1, 8)))
+    return out
+
+
+def test_rent_roll_next_to_hud_fmr_and_census_median_rent():
+    _, data = build()
+    ws = load_workbook(io.BytesIO(data), data_only=True)[MK_SHEET]
+    want, fmr = larkspur_rents(), EXP["fmr"]
+    rows = compare_rows(ws)
+    by_bed = {r[0]: r for r in rows if r[0] != "All units"}
+    assert list(by_bed) == ["1 bed", "2 bed", "3 bed"]
+    for label, key in (("1 bed", "1"), ("2 bed", "2"), ("3 bed", "3")):
+        n, avg = want[label]
+        _, units, rent, public, pub, diff, pct = by_bed[label]
+        assert units == n and rent == pytest.approx(avg)
+        assert pub == fmr[key] and fmr["year"] in public and "HUD Fair Market Rent" in public
+        assert diff == pytest.approx(avg - fmr[key]) and pct == pytest.approx(avg / fmr[key] - 1)
+    alls = [r for r in rows if r[0] == "All units"]
+    n, avg = want["All units"]
+    assert avg == pytest.approx(EXP_RR["inplace_rent_occupied"] / EXP_RR["occupied"])
+    county = alls[0]
+    assert county[1] == n and county[2] == pytest.approx(avg) and county[4] == EXP["acs"]["rent"]
+    assert "Census median gross rent, county" in county[3] and EXP["acs"]["vintage"] in county[3]
+    assert county[6] == pytest.approx(avg / EXP["acs"]["rent"] - 1)
+    text = " ".join(str(c.value) for row in ws.iter_rows() for c in row if c.value)
+    assert "gross rents" in text and "contract rents" in text and "not comps" in text
+
+
+EXP_RR = json.loads((SAMPLES / "expected.json").read_text())["rent_roll"]
+
+
+def test_rent_compare_blank_with_the_reason_when_hud_is_missing():
+    mk, _ = fetch(keys={k: v for k, v in KEYS.items() if k != "hud"})
+    ws = load_workbook(io.BytesIO(to_workbook(larkspur(market=mk))), data_only=True)[MK_SHEET]
+    rows = compare_rows(ws)
+    for r in rows:
+        if r[0] != "All units":
+            assert r[4] is None and r[5] is None and r[6] is None  # nothing in place of the missing figure
+            assert "not pulled" in r[3]
+    county = next(r for r in rows if r[0] == "All units")
+    assert county[4] == EXP["acs"]["rent"]
+
+
+def test_no_rent_compare_with_only_a_market_file():
+    from oyu.market_tab import COMPARE_TITLE
+
+    rep = larkspur(market_file=((FIX / "riverbend-market-quarterly.csv").read_bytes(), "riverbend-market-quarterly.csv"))
+    ws = load_workbook(io.BytesIO(to_workbook(rep)), data_only=True)[MK_SHEET]
+    assert not any(ws.cell(row=r, column=1).value == COMPARE_TITLE for r in range(1, ws.max_row + 1))
+
+
+@needs_lo
+def test_rent_compare_recalculates():
+    _, data = build()
+    stored = compare_rows(load_workbook(io.BytesIO(data), data_only=True)[MK_SHEET])
+    calc = compare_rows(recalculated(data)[MK_SHEET])
+    assert len(stored) == len(calc)
+    for s, c in zip(stored, calc):
+        for a, b in zip(s, c):
+            assert b == pytest.approx(a) if isinstance(a, float) else b == a
+
+
+def test_memo_shows_the_rent_compare_and_says_where_market_figures_come_from():
+    from oyu.report import Model, build_memo, to_markdown
+
+    _, data = build()
+    md = to_markdown(build_memo(Model(data, "riverbend.xlsx")))
+    n, avg = larkspur_rents()["2 bed"]
+    assert "Your rents vs public rent figures" in md
+    assert f"{avg / EXP['fmr']['2'] - 1:+.1%}" in md and "gross rents" in md
+    assert "nothing here is market data" not in md and "each with its source on the Market tab" in md
+    plain = to_markdown(build_memo(Model(to_workbook(larkspur()), "plain.xlsx")))
+    assert "nothing here is market data" in plain and "Your rents vs public rent figures" not in plain
+
+
+# ---------- the self-host web page
+
+
+def web_files():
+    return {"rent_roll": ("rr.xlsx", (SAMPLES / "larkspur-flats-rent-roll.xlsx").read_bytes()),
+            "t12": ("t12.xlsx", (SAMPLES / "larkspur-flats-t12.xlsx").read_bytes())}
+
+
+def test_web_page_offers_market_data_and_says_what_leaves(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from oyu.web import app, render_page
+
+    for v in KEY_ENV.values():
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("OYU_CENSUS_KEY", "CENSUS-SECRET")
+    page = TestClient(app).get("/").text
+    for name in ("market_address", "market_county", "market_consent", "market_file"):
+        assert f'name="{name}"' in page
+    assert "The address goes to the U.S. Census geocoder" in page and "never leave this computer" in page
+    assert "Census key found" in page and "HUD token not set" in page and "OYU_HUD_TOKEN" in page
+    assert "CENSUS-SECRET" not in page  # the key itself is never shown
+    hosted = render_page(scrub=False, scans=False)  # how the hosted app draws its page
+    assert 'name="market_address"' not in hosted and 'name="market_file"' not in hosted
+
+
+def test_web_fetches_only_with_the_box_ticked(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import oyu.market as market
+    from oyu.web import app
+
+    asked = []
+
+    def fake_fetch(address=None, county=None, keys=None, http=None, today=None):
+        asked.append((address, county))
+        return fetch()[0]
+
+    monkeypatch.setattr(market, "fetch_market", fake_fetch)
+    c = TestClient(app)
+    r = c.post("/process", files=web_files(), data={"market_address": EXP["address"]})
+    assert r.status_code == 422 and "Fetch public data" in r.text and not asked
+    r = c.post("/process", files=web_files(), data={"market_address": EXP["address"], "market_county": "99001", "market_consent": "1"})
+    assert r.status_code == 422 and not asked
+    r = c.post("/process", files=web_files(), data={"market_county": "123", "market_consent": "1"})
+    assert r.status_code == 422 and "5-digit" in r.text
+    r = c.post("/process", files=web_files(), data={"market_address": EXP["address"], "market_consent": "1"})
+    assert r.status_code == 200 and asked[-1] == (EXP["address"], None)
+    ws = load_workbook(io.BytesIO(r.content), data_only=True)[MK_SHEET]
+    assert tab_values(ws)[KEY["pop"]] == EXP["acs"]["pop"]
+    assert [x[0] for x in compare_rows(ws)][:3] == ["1 bed", "2 bed", "3 bed"]
+    # Review never goes online, even with the box ticked.
+    n = len(asked)
+    r = c.post("/api/review", files=web_files(), data={"market_address": EXP["address"], "market_consent": "1"})
+    assert r.status_code == 200 and len(asked) == n
+
+
+def test_web_market_file_alone_goes_nowhere(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import oyu.market as market
+    from oyu.web import app
+
+    monkeypatch.setattr(market, "fetch_market", lambda *a, **k: pytest.fail("nothing should be fetched"))
+    files = web_files() | {"market_file": ("riverbend-market-quarterly.csv", (FIX / "riverbend-market-quarterly.csv").read_bytes())}
+    r = TestClient(app).post("/process", files=files)
+    assert r.status_code == 200
+    v = tab_values(load_workbook(io.BytesIO(r.content), data_only=True)[MK_SHEET])
+    q = EXP["quarterly"]
+    assert v[f"{KEY['file_rent']} ({q['latest_period']})"] == q["asking_rent"]
+    files["market_file"] = ("market.pdf", b"%PDF-1.4")
+    r = TestClient(app).post("/process", files=files)
+    assert r.status_code == 422 and "market export" in r.text

@@ -61,6 +61,26 @@ divided by 100 and the Flags tab says so.
 
 Sample files (made up): `tests/fixtures/market/riverbend-market-quarterly.csv`, `riverbend-north-annual.xlsx`.
 
+## Your rents next to public rents
+
+With public data pulled and a rent roll, the Market tab adds "Your rent roll vs public rent figures (context, not comps)":
+your average in-place rent (occupied units) by bedroom count next to HUD's Fair Market Rent for the same count, and your
+all-units average next to the Census median gross rent for the county (and tract). Each row shows the difference in
+dollars and percent, as live formulas linked to the Unit Mix tab and the public figures above it. The IC memo's Market
+section carries the same table.
+
+Read it as context. Your rents are contract rents; HUD and Census figures are gross rents (rent plus tenant-paid
+utilities). HUD's is the 40th percentile for recent movers across the whole FMR area; the Census median covers every
+rented home of every size over five years. Nothing is adjusted. A figure that wasn't pulled (say, no HUD token) or a
+bedroom count the rent roll doesn't show stays blank, with the reason in the row.
+
+## On the web page (self-host and the desktop app)
+
+Under "3. Market data": type the property address (or the 5-digit county code), tick "Fetch public data", and/or pick
+your market export. Public data is fetched only when you download the workbook (or save it as a deal), never on Review,
+and only with the box ticked. The page shows which keys this computer has (never the keys themselves). The hosted app
+doesn't offer this yet.
+
 ## Commands
 
 ```
@@ -79,6 +99,5 @@ The IC memo (`oyu-report`) gets a "Market" section and the deck a Market slide w
 
 ## Not yet
 
-- The web page and the hosted app don't offer market data yet (the hosted app needs Mack's go: an address leaving
-  the server is a privacy change).
+- The hosted app doesn't offer market data yet (it needs Mack's go: an address leaving the server is a privacy change).
 - Rent comps and sale comps: not from public data.

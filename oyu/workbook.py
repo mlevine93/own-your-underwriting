@@ -204,6 +204,7 @@ class Ctx:
         self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
         self.ob_expense_row = 0  # total operating expenses row on the Operating Build tab
         self.reno_cell = ""  # Unit Mix cell with the weighted renovation premium proven on the rent roll ("" = none)
+        self.mix_total_row = 0  # Unit Mix "Total / average" row (C = occupied units, G = avg in-place rent, occupied)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -512,6 +513,7 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     # Total / average row: same definitions as the Summary metrics
     rrm = {m.name: m.value for m in rr.result.metrics}
     ws.cell(row=r, column=1, value="Total / average").font = _font(bold=True)
+    ctx.mix_total_row = r
     book.formula(ws, r, 2, f"SUM(B{first}:B{last})", len(rr.units), COUNT, bold=True)
     book.formula(ws, r, 3, f"SUM(C{first}:C{last})", rrm["Occupied units"], COUNT, bold=True)
     book.formula(ws, r, 4, f'IFERROR(C{r}/B{r},"")', rrm["Physical occupancy"], PCT, bold=True)
