@@ -94,7 +94,8 @@ app.add_middleware(UploadLimit)
 # /health. Sign-in is a one-time link the team's owner makes (oyu/team.py); the browser then holds a session cookie.
 
 TEAM_COOKIE = "oyu_session"
-OPEN_PATHS = {"/signin", "/api/team/signin", "/health"}
+OPEN_PATHS = {"/signin", "/api/team/signin", "/api/team/local-signin", "/health",
+              "/auth/google/start", "/auth/google/callback", "/auth/microsoft/start", "/auth/microsoft/callback"}
 
 
 def _team():
@@ -877,7 +878,9 @@ def deals_page() -> str:
 @app.get("/api/deals")
 def deals_list(request: Request) -> JSONResponse:
     ws = _workspace()
-    return JSONResponse(_deal_call(lambda: _deals_json(ws, _me(request))))
+    out = _deal_call(lambda: _deals_json(ws, _me(request)))
+    out["can_make_team"] = out["team"] is None and _desktop_here(request)
+    return JSONResponse(out)
 
 
 @app.get("/api/deals.csv")
@@ -941,16 +944,31 @@ async def deals_update(request: Request, deal_id: str, stage: str | None = Form(
         if team is None:
             raise HTTPException(422, "A lead is someone on your team; this workspace has no team.")
         lead_name = _deal_call(lambda: team.member(lead))["name"]
-    return JSONResponse(_deal_call(lambda: ws.update(deal_id, stage=stage, name=name, notes=notes, lead=lead, actor=me, lead_name=lead_name)))
+    from .alerts import alert
+
+    before = _deal_call(lambda: ws.get(deal_id)).get("lead", "")
+    d = _deal_call(lambda: ws.update(deal_id, stage=stage, name=name, notes=notes, lead=lead, actor=me, lead_name=lead_name))
+    if lead and lead != before and lead != (me or {}).get("id"):
+        alert({"what": "lead", "who": (me or {}).get("name"), "deal_name": d["name"], "notify": [lead]}, _team().members())
+    return JSONResponse(d)
 
 
 @app.post("/api/deals/{deal_id}/comments")
 async def deals_comment(request: Request, deal_id: str, text: str = Form("")) -> JSONResponse:
     """Add a comment. Anyone on the team can comment, viewers too."""
+    from .alerts import alert
+
     _changing(request)
     me = _allow(request, "comment")
     ws = _workspace()
-    return JSONResponse(_deal_call(lambda: ws.comment(deal_id, text, actor=me)))
+    team = _team()
+    members = team.members() if team else []
+    d = _deal_call(lambda: ws.comment(deal_id, text, actor=me, members=members))
+    c = d["comments"][-1]
+    if c.get("mentions"):
+        alert({"what": "comment", "who": (me or {}).get("name"), "deal_name": d["name"], "text": c["text"],
+               "notify": [i for i in c["mentions"] if i != (me or {}).get("id")]}, members)
+    return JSONResponse(d)
 
 
 @app.post("/api/deals/{deal_id}/comments/{comment_id}/delete")
@@ -999,8 +1017,28 @@ def _team_or_404():
     return t
 
 
+def _base_url(request: Request) -> str:
+    """The address teammates open: OYU_PUBLIC_URL when set (a server behind HTTPS, or the desktop app sharing on the
+    office network), else the address this request came in on."""
+    from .sso import public_url
+
+    return public_url() or str(request.base_url).rstrip("/")
+
+
 def _link_url(request: Request, token: str) -> str:
-    return str(request.base_url).rstrip("/") + "/signin?t=" + token
+    return _base_url(request) + "/signin?t=" + token
+
+
+def _set_session(request: Request, r: Response, session: str) -> None:
+    from .team import SESSION_DAYS
+
+    r.set_cookie(TEAM_COOKIE, session, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                 secure=request.url.scheme == "https", path="/")
+
+
+def _desktop_here(request: Request) -> bool:
+    """The desktop app, and this request comes from the computer it runs on."""
+    return _desktop() and _local(request)
 
 
 def _team_call(fn):
@@ -1019,8 +1057,35 @@ def _page(body: str, title: str) -> str:
             .replace("{body}", body))
 
 
+SIGNIN_JS = """<script>
+async function post(url, body) {
+  const st = document.getElementById('si-status'); st.textContent = 'Signing in...';
+  const r = await fetch(url, {method: 'POST', body: body || new FormData(), headers: {'X-OYU-Deals': '1'}});
+  if (!r.ok) { const x = await r.text(); let m = x; try { m = JSON.parse(x).detail } catch (y) {} st.textContent = m; return; }
+  location.href = '/deals';
+}
+const lo = document.getElementById('local-owner'); if (lo) lo.onclick = () => post('/api/team/local-signin');
+</script>"""
+
+
+def _other_ways(request: Request) -> str:
+    """Google / Microsoft buttons when set up, and (desktop app, this computer) sign in as the owner."""
+    from .sso import PROVIDERS, enabled
+
+    out = ""
+    ways = enabled()
+    if ways:
+        out += '<div class="actions" style="margin:12px 0 0">' + "".join(
+            f'<a href="/auth/{p}/start"><button type="button" class="secondary">Sign in with {PROVIDERS[p]["name"]}</button></a>' for p in ways) + "</div>"
+        out += '<p class="muted">Use the work email your team\'s owner added you with.</p>'
+    if _desktop_here(request):
+        out += ('<p class="muted" style="margin-top:16px">On the computer running the app you can sign in as the team\'s owner without a link.</p>'
+                '<div class="actions" style="margin:0"><button type="button" class="secondary" id="local-owner">Sign in as the owner on this computer</button></div>')
+    return out + '<div id="si-status" class="muted"></div>' + SIGNIN_JS
+
+
 @app.get("/signin", response_class=HTMLResponse)
-def signin_page(t: str = "") -> str:
+def signin_page(request: Request, t: str = "", e: str = "") -> str:
     """Shows whose link this is and a Sign in button. Opening the link alone doesn't use it up, so a chat app
     previewing it can't spend it."""
     team = _team()
@@ -1028,8 +1093,9 @@ def signin_page(t: str = "") -> str:
         return _page('<h1>Sign in</h1><p class="lead">This app has no team, so there is nothing to sign in to. <a href="/">Underwrite files</a>.</p>', "Sign in")
     who = team.link_owner(t) if t else None
     if who is None:
-        return _page('<h1>Sign in</h1><p class="lead">' + ("This sign-in link has been used or is too old. " if t else "") +
-                     "Ask your team's owner for a sign-in link. Each link works once, on one browser.</p>", "Sign in")
+        note = f'<p class="sev-error">{html.escape(e[:200])}</p>' if e else ""
+        return _page('<h1>Sign in</h1>' + note + '<p class="lead">' + ("This sign-in link has been used or is too old. " if t else "") +
+                     "Ask your team's owner for a sign-in link. Each link works once, on one browser.</p>" + _other_ways(request), "Sign in")
     firm = team.info()["firm"]
     return _page(f"""<h1>Sign in{' to ' + html.escape(firm) if firm else ''}</h1>
 <p class="lead">This link is for <b>{html.escape(who['name'])}</b> ({html.escape(who['role_name'].lower())}). It works once: after you sign in,
@@ -1047,15 +1113,120 @@ document.getElementById('si').addEventListener('submit', async e => {{
 
 @app.post("/api/team/signin")
 def team_signin(request: Request, t: str = Form("")) -> JSONResponse:
-    from .team import SESSION_DAYS
-
     _changing(request)
     team = _team_or_404()
     me, session = _team_call(lambda: team.redeem(t))
     r = JSONResponse({"me": me})
-    r.set_cookie(TEAM_COOKIE, session, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
-                 secure=request.url.scheme == "https", path="/")
+    _set_session(request, r, session)
     return r
+
+
+@app.post("/api/team/local-signin")
+def team_local_signin(request: Request) -> JSONResponse:
+    """Desktop app only, from the computer it runs on: sign in as the (first) owner without a link. Whoever sits at
+    this computer can open the deals folder anyway; people on the network can't use this."""
+    _changing(request)
+    if not _desktop_here(request):
+        raise HTTPException(404, "Only on the computer running the desktop app.")
+    team = _team_or_404()
+    owner = next((m for m in team.members() if m["role"] == "owner"), None)
+    if owner is None:
+        raise HTTPException(422, "This team has no owner.")
+    me, session = _team_call(lambda: team.sign_in(owner["id"], "on the desktop app's computer"))
+    r = JSONResponse({"me": me})
+    _set_session(request, r, session)
+    return r
+
+
+@app.post("/api/team/create")
+def team_create(request: Request, owner: str = Form(""), firm: str = Form(""), email: str = Form("")) -> JSONResponse:
+    """Desktop app only, from its own computer, with saved deals on and no team yet: make the team with you as owner
+    and sign you in. No command line needed."""
+    from .team import Team
+
+    _changing(request)
+    if not _desktop_here(request):
+        raise HTTPException(404, "Make a team from the desktop app, or with oyu-team init on a server (docs/TEAMS.md).")
+    ws = _workspace()
+    if _team() is not None:
+        raise HTTPException(422, "This deals folder already has a team.")
+    team = Team(ws.root)
+    m, tok = _team_call(lambda: team.init(owner, firm, email))
+    me, session = _team_call(lambda: team.redeem(tok))
+    r = JSONResponse({"me": me})
+    _set_session(request, r, session)
+    return r
+
+
+@app.post("/api/team/share")
+def team_share(request: Request, on: str = Form("")) -> JSONResponse:
+    """Desktop app only, owner, from its own computer: share on the office network from the next start (or stop)."""
+    from .deals import update_settings
+
+    _changing(request)
+    _allow(request, "manage")
+    if not _desktop_here(request) or _team() is None:
+        raise HTTPException(404, "Only the desktop app, with a team, can share on the network.")
+    want = on in ("1", "true", "on", "yes")
+    update_settings(share=want)
+    return JSONResponse({"share_saved": want, **_share_state()})
+
+
+def _share_state() -> dict:
+    from .deals import read_settings
+
+    return {"desktop": _desktop(), "share_saved": bool(read_settings().get("share")) if _desktop() else False,
+            "sharing_now": os.environ.get("OYU_SHARING") == "1", "address": os.environ.get("OYU_SHARE_ADDRESS", "")}
+
+
+@app.get("/auth/{provider}/start")
+def sso_start(provider: str) -> Response:
+    from .sso import COOKIE, STATE_SECONDS, SSOError, start
+
+    team = _team()
+    if team is None:
+        return RedirectResponse("/signin", 303)
+    try:
+        url, cookie = start(provider, team.secret())
+    except SSOError as e:
+        return RedirectResponse("/signin?e=" + _q(str(e)), 303)
+    r = RedirectResponse(url, 303)
+    from .sso import public_url
+
+    r.set_cookie(COOKIE, cookie, max_age=STATE_SECONDS, httponly=True, samesite="lax",
+                 secure=public_url().startswith("https://"), path="/auth/")
+    return r
+
+
+@app.get("/auth/{provider}/callback")
+def sso_callback(request: Request, provider: str, state: str = "", code: str = "", error: str = "") -> Response:
+    from .sso import COOKIE, SSOError, finish
+
+    team = _team()
+    if team is None:
+        return RedirectResponse("/signin", 303)
+    try:
+        if error:
+            raise SSOError("Sign-in was cancelled." if error == "access_denied" else "The sign-in service said no. Try again.")
+        email = finish(provider, team.secret(), request.cookies.get(COOKIE), state, code)
+        m = team.by_email(email)
+        if m is None:
+            raise SSOError(f"{email} isn't on this team. Ask your team's owner to add you with that email.")
+        me, session = team.sign_in(m["id"], "with " + provider.title())
+    except SSOError as e:
+        r = RedirectResponse("/signin?e=" + _q(str(e)), 303)
+        r.delete_cookie(COOKIE, path="/auth/")
+        return r
+    r = RedirectResponse("/deals", 303)
+    r.delete_cookie(COOKIE, path="/auth/")
+    _set_session(request, r, session)
+    return r
+
+
+def _q(s: str) -> str:
+    from urllib.parse import quote
+
+    return quote(s[:200])
 
 
 @app.post("/api/team/signout")
@@ -1075,8 +1246,34 @@ def team_info(request: Request) -> JSONResponse:
     team = _team_or_404()
     me = _me(request)
     info = _team_call(team.info)
+    from .alerts import configured as email_on
+    from .sso import enabled
+
     return JSONResponse({**info, "me": me, "manage": can(me, "manage"), "roles": [{"key": k, "name": n} for k, n in ROLES],
-                         "activity": _workspace().activity(limit=50)})
+                         "activity": _workspace().activity(limit=50), "share": _share_state(), "local": _desktop_here(request),
+                         "sso": enabled(), "email_alerts": email_on()})
+
+
+@app.get("/api/inbox")
+def inbox_list(request: Request) -> JSONResponse:
+    """What's for you: comments that @mention you and deals you were made lead on. Needs a team."""
+    from .deals import inbox
+
+    team = _team_or_404()
+    me = _me(request)
+    if me is None:
+        raise HTTPException(401, "Sign in first.")
+    return JSONResponse(inbox(_workspace().root, me["id"], team.inbox_seen(me["id"])))
+
+
+@app.post("/api/inbox/seen")
+def inbox_seen(request: Request) -> JSONResponse:
+    _changing(request)
+    team = _team_or_404()
+    me = _me(request)
+    if me is None:
+        raise HTTPException(401, "Sign in first.")
+    return JSONResponse({"seen_at": team.mark_seen(me["id"])})
 
 
 @app.post("/api/team/invite")
@@ -1094,6 +1291,14 @@ def team_role(request: Request, member_id: str, role: str = Form("")) -> JSONRes
     me = _allow(request, "manage")
     team = _team_or_404()
     return JSONResponse(_team_call(lambda: team.set_role(me, member_id, role)))
+
+
+@app.post("/api/team/members/{member_id}/email")
+def team_email(request: Request, member_id: str, email: str = Form("")) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    return JSONResponse(_team_call(lambda: team.set_email(me, member_id, email)))
 
 
 @app.post("/api/team/members/{member_id}/link")
@@ -1147,14 +1352,18 @@ button:disabled{opacity:.55;cursor:not-allowed}
 Viewers see everything, download and compare, and comment. Everyone's changes show in the history with their name.</p>
 <div class="table-scroll"><table id="members"></table></div>
 <form class="card hidden" id="invite"><h2 style="margin:0">Add someone</h2>
-<p class="muted" style="margin:0">You get a sign-in link to send them yourself (email, Teams, Slack). It works once, for 7 days. This app sends no email.</p>
+<p class="muted" style="margin:0">You get a sign-in link to send them yourself (email, Teams, Slack). It works once, for 7 days. Links aren't emailed by the app.</p>
 <div class="grid2"><label>Name<input type="text" name="name" required maxlength="80"></label>
-<label>Email <small>optional, so you know who's who</small><input type="email" name="email" maxlength="80"></label></div>
+<label>Work email <small>optional; for alerts and Google / Microsoft sign-in</small><input type="email" name="email" maxlength="80"></label></div>
 <label>Role<select name="role" id="invite-role"></select></label>
 <div class="actions" style="margin:0"><button type="submit">Add and make a link</button></div>
 <div id="invite-status" class="muted"></div></form>
 <div id="link-out" class="card hidden"><b id="link-for"></b><div class="linkbox"><input type="text" id="link" readonly><button type="button" class="secondary" id="copy">Copy</button></div>
 <p class="muted" style="margin:0">Anyone who opens this link and presses Sign in becomes this person, so send it only to them.</p></div>
+<div id="share" class="card hidden"><h2 style="margin:0">Let your team connect</h2><p class="muted" style="margin:0" id="share-text"></p>
+<div class="actions" style="margin:0"><button type="button" id="share-btn"></button></div><div id="share-status" class="muted"></div></div>
+<div id="ways" class="card hidden"><h2 style="margin:0">How people sign in</h2><ul style="margin:0;padding-left:20px" id="ways-list"></ul>
+<p class="muted" style="margin:0">Google / Microsoft sign-in and email alerts are switched on by whoever runs the server; steps in docs/TEAMS.md.</p></div>
 <h2>History</h2><p class="muted">The latest 50 changes across the team: deals saved, moved, renamed, commented on and deleted, and people added or removed.</p>
 <ul class="feed" id="feed"></ul>
 <footer>Open source under AGPLv3, v{version}.</footer></main>
@@ -1180,7 +1389,11 @@ async function load() {
   const t = document.getElementById('members'); t.replaceChildren();
   const h = el('tr'); ['Name', 'Email', 'Role', 'Status', ...(d.manage ? [''] : [])].forEach(x => h.append(el('th', x))); t.append(h);
   d.members.forEach(m => {
-    const tr = el('tr'); tr.append(el('td', m.name + (d.me && m.id === d.me.id ? ' (you)' : '')), el('td', m.email || ''));
+    const tr = el('tr'), ec = el('td', m.email || ''); tr.append(el('td', m.name + (d.me && m.id === d.me.id ? ' (you)' : '')), ec);
+    if (d.manage) { const eb = el('button', m.email ? 'Edit' : 'Add email', 'link'); eb.type = 'button';
+      eb.onclick = async () => { const v = prompt(`Work email for ${m.name} (for alerts and Google / Microsoft sign-in). Leave blank to clear.`, m.email || ''); if (v === null) return;
+        try { await api(`/api/team/members/${m.id}/email`, (() => { const f = new FormData(); f.append('email', v); return f; })()); } catch (e) { alert(e.message); } load(); };
+      ec.append(document.createTextNode(' '), eb); }
     const rc = el('td');
     if (d.manage) { const s = document.createElement('select'); d.roles.forEach(r => { const o = el('option', r.name); o.value = r.key; s.append(o); }); s.value = m.role;
       s.onchange = async () => { try { await api(`/api/team/members/${m.id}`, (() => { const f = new FormData(); f.append('role', s.value); return f; })()); } catch (e) { alert(e.message); } load(); }; rc.append(s); }
@@ -1196,6 +1409,20 @@ async function load() {
   });
   const inv = document.getElementById('invite'); inv.classList.toggle('hidden', !d.manage);
   const rs = document.getElementById('invite-role'); if (!rs.options.length) { d.roles.forEach(r => { const o = el('option', r.name); o.value = r.key; rs.append(o); }); rs.value = 'viewer'; }
+  const sh = d.share || {}, sc = document.getElementById('share'); sc.classList.toggle('hidden', !(d.manage && d.local && sh.desktop));
+  if (d.manage && d.local && sh.desktop) {
+    const t = document.getElementById('share-text'), b = document.getElementById('share-btn');
+    if (sh.sharing_now) t.textContent = `Shared on your office network. Teammates open ${sh.address || 'the address of this computer'} (this computer must be on, with the app running). Sign-in links you make use that address.`;
+    else if (sh.share_saved) t.textContent = 'Set to share. Close the app and start it again to share it on your network. When Windows asks, allow it on private networks only.';
+    else t.textContent = 'Right now only this computer can open the app. Share it on your office network so teammates can sign in from their own computers. This computer stays the one that holds the deals, so it must be on while they work. Use it on a trusted office network, not public Wi-Fi.';
+    b.textContent = sh.share_saved ? 'Stop sharing on the network' : 'Share on my office network';
+    b.onclick = async () => { const f = new FormData(); f.append('on', sh.share_saved ? '' : '1');
+      try { const r = await api('/api/team/share', f); document.getElementById('share-status').textContent = r.share_saved ? 'Saved. Restart the app to start sharing.' : 'Saved. Restart the app to stop sharing.'; } catch (e) { alert(e.message); } load(); };
+  }
+  const wl = document.getElementById('ways-list'); wl.replaceChildren(el('li', 'One-time sign-in links (always on)'));
+  wl.append(el('li', d.sso.length ? `Sign in with ${d.sso.map(x => x === 'google' ? 'Google' : 'Microsoft').join(' or ')}: on (people need their work email on this page)` : 'Sign in with Google or Microsoft: off'));
+  wl.append(el('li', d.email_alerts ? 'Email alerts for @mentions and new leads: on (people need an email on this page)' : 'Email alerts: off (the For you list on the deals page still shows mentions)'));
+  document.getElementById('ways').classList.toggle('hidden', !d.manage);
   const f = document.getElementById('feed'); f.replaceChildren();
   if (!d.activity.length) f.append(el('li', 'Nothing yet.'));
   d.activity.forEach(a => { const li = el('li'); li.append(el('b', a.who || 'Someone (before the team)'), document.createTextNode(' ' + a.detail + (a.deal_name ? ` (${a.deal_name})` : '') + ' '), el('small', when(a.at))); f.append(li); });
@@ -1232,6 +1459,9 @@ button:disabled{opacity:.55;cursor:not-allowed} button:disabled:hover{background
 <p class="lead" id="lead">Every deal you saved, by stage. Numbers are read from each deal's saved workbook (Deal Summary, by row label) and keep
 their cell: hover a number to see it. A dash means that cell is blank in the workbook. Saved in <code>{folder}</code> on this computer.</p>
 <div class="stages" id="stages"></div>
+<div id="inbox" class="card hidden"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="margin:0">For you</h2>
+<button type="button" class="secondary" id="inbox-seen">Mark all read</button></div>
+<p class="muted" style="margin:0">Comments that mention you and deals you were made lead on. New ones are marked.</p><ul class="feed" id="inbox-list"></ul></div>
 <p class="muted" id="rollup"></p>
 <label class="hidden" id="mine-wrap" style="display:inline-flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="mine"> Only deals I lead</label>
 <div class="table-scroll"><table id="deals"></table></div>
@@ -1248,6 +1478,13 @@ under "New version of": the old version is kept and you can download it any time
 <label>New version of <small>optional</small><select name="deal_id" id="add-deal"><option value="">-- a new deal --</option></select></label></div>
 <label>Stage <small>a new deal starts at Screening unless you pick another; a new version keeps its stage unless you pick one</small><select name="stage" id="add-stage"><option value="">-- default --</option></select></label>
 <div class="actions" style="margin:0"><button type="submit">Save deal</button></div><div id="add-status" class="muted"></div></form>
+<form class="card hidden" id="make-team"><h2 style="margin:0">Share these deals with your team</h2>
+<p class="muted" style="margin:0">Make a team: you become its owner, then add people on the Team page. Each person signs in with a link you send them,
+and sees only what their role allows (owner, editor, viewer). You can then let them connect over your office network.</p>
+<div class="grid2"><label>Your name<input type="text" name="owner" required maxlength="80"></label>
+<label>Firm name <small>optional</small><input type="text" name="firm" maxlength="80"></label></div>
+<label>Your work email <small>optional; for alerts and Google / Microsoft sign-in</small><input type="email" name="email" maxlength="80"></label>
+<div class="actions" style="margin:0"><button type="submit">Make the team</button></div><div id="make-team-status" class="muted"></div></form>
 <div id="feed-wrap" class="hidden"><h2>Recent activity</h2><p class="muted">The latest 20 changes. Everything is on the <a href="/team">Team</a> page.</p><ul class="feed" id="feed"></ul></div>
 <footer>Saved deals hold only the workbooks you chose to save, in the folder above, never your rent roll, T-12 or OM files.
 Delete is real: the deal and every saved version are removed from the folder.<span id="off-wrap" class="hidden"> <button type="button" class="link" id="turn-off">Turn saved deals off</button> (your deals stay in the folder).</span> Open source under AGPLv3, v{version}.</footer></main>
@@ -1285,7 +1522,7 @@ function feedItems(list, withDeal) {
 function header() {
   const w = document.getElementById('who'); if (!data.me) return;
   w.replaceChildren(el('span', `${data.me.name} (${data.me.role_name.toLowerCase()})`, 'muted'), document.createTextNode(' \u00b7 '));
-  [['Team', '/team'], ['Underwrite files', '/']].forEach(([t, h]) => { const a = el('a', t); a.href = h; w.append(a, document.createTextNode(' \u00b7 ')); });
+  [['For you', '#inbox', 'team-link'], ['Team', '/team'], ['Underwrite files', '/']].forEach(([t, h, id]) => { const a = el('a', t); a.href = h; if (id) a.id = id; w.append(a, document.createTextNode(' \u00b7 ')); });
   const so = el('button', 'Sign out', 'link'); so.type = 'button'; so.onclick = async () => { await api('/api/team/signout', new FormData()); location.href = '/signin'; }; w.append(so);
   document.getElementById('title').textContent = (data.team.firm ? data.team.firm + ': ' : '') + 'team deals';
   const ld = document.getElementById('lead'); if (!ld.dataset.done) { ld.dataset.done = '1';
@@ -1340,7 +1577,7 @@ function draw() {
         if (can('manage') || (data.me && c.who_id === data.me.id)) { const x = el('button', 'Delete', 'link'); x.type = 'button';
           x.onclick = () => { if (confirm('Delete this comment?')) act(() => api(`/api/deals/${d.id}/comments/${c.id}/delete`, new FormData())); }; li.append(document.createTextNode(' '), x); }
         ul.append(li); });
-      const box = document.createElement('textarea'); box.rows = 2; box.style.width = '100%'; box.placeholder = 'Add a comment for the team'; box.maxLength = 2000;
+      const box = document.createElement('textarea'); box.rows = 2; box.style.width = '100%'; box.placeholder = 'Add a comment. Type @ and a name (like @' + ((data.team.members.find(m => !data.me || m.id !== data.me.id) || data.team.members[0]).name.split(' ')[0]) + ') to alert someone'; box.maxLength = 2000;
       const post = el('button', 'Comment', 'secondary'); post.type = 'button';
       post.onclick = () => { if (box.value.trim()) act(() => api(`/api/deals/${d.id}/comments`, form({text: box.value}))); };
       const pa = el('div', null, 'actions'); pa.append(post); left.append(ul, box, pa);
@@ -1366,6 +1603,8 @@ function draw() {
   document.getElementById('add').classList.toggle('hidden', !can('edit'));
   document.getElementById('mine-wrap').classList.toggle('hidden', !data.me);
   const fw = document.getElementById('feed-wrap'); fw.classList.toggle('hidden', !data.team);
+  document.getElementById('make-team').classList.toggle('hidden', !data.can_make_team);
+  if (data.me) loadInbox();
   if (data.team) document.getElementById('feed').replaceWith(Object.assign(feedItems(data.activity, true), {id: 'feed'}));
   const as = document.getElementById('add-stage'); if (as.options.length === 1) data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; as.append(o); });
 }
@@ -1375,6 +1614,22 @@ document.getElementById('add').addEventListener('submit', async e => {
   catch (err) { st.textContent = err.message; }
 });
 const openDeals = new Set();
+async function loadInbox() {
+  const box = document.getElementById('inbox'); let r;
+  try { r = await api('/api/inbox'); } catch (e) { return; }
+  box.classList.toggle('hidden', !r.items.length);
+  const ul = document.getElementById('inbox-list'); ul.replaceChildren();
+  r.items.slice(0, 10).forEach((a, i) => { const li = el('li'); if (i < r.unread) li.append(el('span', 'New ', 'mode'), document.createTextNode(' '));
+    li.append(el('b', whoName(a.who)), document.createTextNode(a.what === 'comment' ? ` mentioned you on ${a.deal_name}: ` : ` made you the lead on ${a.deal_name} `));
+    if (a.what === 'comment') li.append(el('q', a.text || ''), document.createTextNode(' '));
+    li.append(el('small', when(a.at))); ul.append(li); });
+  const t = document.getElementById('team-link'); if (t) t.textContent = r.unread ? `For you (${r.unread})` : 'For you';
+}
+document.getElementById('inbox-seen').onclick = async () => { await api('/api/inbox/seen', new FormData()); loadInbox(); };
+document.getElementById('make-team').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('make-team-status'); st.textContent = 'Making the team...';
+  try { await api('/api/team/create', new FormData(e.target)); location.href = '/team'; } catch (err) { st.textContent = err.message; }
+});
 async function loadHistory(d, box) {
   try { const r = await api(`/api/deals/${d.id}/activity`); box.replaceChildren(feedItems(r.activity, false)); }
   catch (e) { box.replaceChildren(el('p', e.message, 'muted')); }

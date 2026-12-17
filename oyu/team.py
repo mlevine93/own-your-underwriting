@@ -229,7 +229,7 @@ class Team:
             if self.exists():
                 raise TeamError(f"This workspace already has a team ({self.path}).")
             now = _now()
-            m = {"id": secrets.token_hex(4), "name": name, "email": _clean(email), "role": "owner", "added_at": _iso(now),
+            m = {"id": secrets.token_hex(4), "name": name, "email": _clean(email).lower(), "role": "owner", "added_at": _iso(now),
                  "added_by": None, "joined_at": None, "last_seen": None, "sessions": []}
             data = {"format": FORMAT, "firm": _clean(firm), "created_at": _iso(now), "members": [m], "links": []}
             token = self._link(data, m, None)
@@ -247,13 +247,16 @@ class Team:
             data = self._load()
             if len(data["members"]) >= MAX_MEMBERS:
                 raise TeamError(f"A team can have up to {MAX_MEMBERS} people.")
+            email = _clean(email).lower()
+            if email and any((m.get("email") or "").lower() == email for m in data["members"]):
+                raise TeamError(f"{email} is already on the team.")
             if any(m["name"].lower() == name.lower() for m in data["members"]):
                 raise TeamError(f"{name} is already on the team. Make them a new sign-in link instead.")
             ids = {m["id"] for m in data["members"]}
             mid = secrets.token_hex(4)
             while mid in ids:
                 mid = secrets.token_hex(4)
-            m = {"id": mid, "name": name, "email": _clean(email), "role": role, "added_at": _iso(_now()),
+            m = {"id": mid, "name": name, "email": email, "role": role, "added_at": _iso(_now()),
                  "added_by": (by or {}).get("id"), "joined_at": None, "last_seen": None, "sessions": []}
             data["members"].append(m)
             token = self._link(data, m, by)
@@ -282,16 +285,66 @@ class Team:
                 raise TeamError("This sign-in link has been used or is too old. Ask your team's owner for a new one.")
             data["links"].remove(link)
             m = self._find(data, link["member_id"])
-            first = not m.get("joined_at")
-            session = secrets.token_urlsafe(32)
-            m.setdefault("sessions", []).append({"hash": _hash(session), "created_at": _iso(now),
-                                                 "expires_at": _iso(now + timedelta(days=SESSION_DAYS))})
-            m["joined_at"] = m.get("joined_at") or _iso(now)
-            m["last_seen"] = _iso(now)
+            first, session = self._new_session(m)
             self._save(data)
         if first:
             self._log(public(m), "member_joined", "signed in for the first time")
         return public(m), session
+
+    @staticmethod
+    def _new_session(m: dict) -> tuple[bool, str]:
+        now = _now()
+        first = not m.get("joined_at")
+        session = secrets.token_urlsafe(32)
+        m.setdefault("sessions", []).append({"hash": _hash(session), "created_at": _iso(now),
+                                             "expires_at": _iso(now + timedelta(days=SESSION_DAYS))})
+        m["joined_at"] = m.get("joined_at") or _iso(now)
+        m["last_seen"] = _iso(now)
+        return first, session
+
+    def sign_in(self, member_id: str, how: str) -> tuple[dict, str]:
+        """A session for a member the caller has already checked (Google / Microsoft sign-in by email, or the owner at
+        the desktop app's own computer). `how` goes in the history the first time."""
+        with locked(self.root):
+            data = self._load()
+            m = self._find(data, member_id)
+            first, session = self._new_session(m)
+            self._save(data)
+        if first:
+            self._log(public(m), "member_joined", f"signed in for the first time ({how})")
+        return public(m), session
+
+    def by_email(self, email: str) -> dict | None:
+        """The one member with this email (case ignored), or None. Used by Google / Microsoft sign-in."""
+        e = (email or "").strip().lower()
+        if not e or "@" not in e:
+            return None
+        hits = [m for m in self.members() if (m["email"] or "").strip().lower() == e]
+        return hits[0] if len(hits) == 1 else None
+
+    def mark_seen(self, member_id: str) -> str:
+        """Everything in this person's inbox up to now counts as read. Returns the time."""
+        with locked(self.root):
+            data = self._load()
+            m = self._find(data, member_id)
+            m["inbox_seen_at"] = _iso(_now())
+            self._save(data)
+            return m["inbox_seen_at"]
+
+    def inbox_seen(self, member_id: str) -> str:
+        try:
+            return self._find(self._load(), member_id).get("inbox_seen_at") or ""
+        except TeamError:
+            return ""
+
+    def secret(self) -> bytes:
+        """A random key kept in team.json, for signing the short-lived Google / Microsoft sign-in cookie."""
+        with locked(self.root):
+            data = self._load()
+            if not data.get("key"):
+                data["key"] = secrets.token_hex(32)
+                self._save(data)
+            return bytes.fromhex(data["key"])
 
     def sign_out(self, token: str | None) -> None:
         if not token:
@@ -315,6 +368,23 @@ class Team:
             self._save(data)
         if old != role:
             self._log(by, "role_changed", f"changed {m['name']} from {ROLE_NAMES[old].lower()} to {ROLE_NAMES[role].lower()}")
+        return public(m)
+
+    def set_email(self, by: dict | None, member_id: str, email: str) -> dict:
+        """Owners set a person's work email (used for alerts and Google / Microsoft sign-in). Blank clears it."""
+        require(by, "manage")
+        email = _clean(email).lower()
+        if email and ("@" not in email or " " in email):
+            raise TeamError("That doesn't look like an email address.")
+        with locked(self.root):
+            data = self._load()
+            m = self._find(data, member_id)
+            if email and any(x is not m and (x.get("email") or "").lower() == email for x in data["members"]):
+                raise TeamError(f"{email} is already someone else's on this team.")
+            old, m["email"] = m.get("email", ""), email
+            self._save(data)
+        if old != email:
+            self._log(by, "email_changed", f"set {m['name']}'s email" if email else f"cleared {m['name']}'s email")
         return public(m)
 
     def remove(self, by: dict | None, member_id: str) -> None:
