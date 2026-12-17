@@ -117,20 +117,33 @@ def default_folder() -> Path:
     return (docs if docs.is_dir() else Path.home()) / "Own Your Underwriting Deals"
 
 
+def read_settings() -> dict:
+    try:
+        v = json.loads(settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def update_settings(**changes) -> dict:
+    """Change some desktop settings and keep the rest. Settings hold the folder path and on/off choices, nothing else."""
+    cur = read_settings()
+    cur.update(changes)
+    p = settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+    return cur
+
+
 def saved_workspace() -> Path | None:
     """The folder the desktop app was last told to use, or None (off, or no settings file)."""
-    try:
-        v = json.loads(settings_path().read_text(encoding="utf-8")).get("workspace")
-    except (OSError, ValueError, AttributeError):
-        return None
+    v = read_settings().get("workspace")
     return Path(v) if isinstance(v, str) and v else None
 
 
 def remember_workspace(folder: Path | None) -> None:
     """Write the on/off choice (the folder, or None for off). Never touches the deals themselves."""
-    p = settings_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"workspace": str(folder) if folder else None}, indent=2), encoding="utf-8")
+    update_settings(workspace=str(folder) if folder else None)
 
 
 def turn_on(folder: str | os.PathLike | None) -> Path:
@@ -184,15 +197,51 @@ def _who(actor: dict | None) -> dict:
     return {"who": actor.get("name"), "who_id": actor.get("id")}
 
 
-def log_activity(root: str | os.PathLike, actor: dict | None, what: str, detail: str, deal: dict | None = None) -> None:
-    """Add one line to the workspace history. Never holds numbers from the files, only what someone did."""
+def log_activity(root: str | os.PathLike, actor: dict | None, what: str, detail: str, deal: dict | None = None,
+                 notify: list[str] | None = None, text: str | None = None) -> dict:
+    """Add one line to the workspace history. Never holds numbers from the files, only what someone did.
+    notify = member ids this line is for (an @mention, being made lead): it shows in their inbox. text = the whole
+    comment, kept only on lines that notify someone, so the inbox can show it."""
     entry = {"at": _now(), **_who(actor), "what": what, "detail": detail[:500]}
     if deal:
         entry["deal_id"], entry["deal_name"] = deal["id"], deal["name"]
+    me = (actor or {}).get("id")
+    notify = [i for i in dict.fromkeys(notify or []) if i and i != me]
+    if notify:
+        entry["notify"] = notify
+        if text:
+            entry["text"] = text[:MAX_COMMENT]
     root = Path(root).expanduser()
     with locked(root):
         with open(root / ACTIVITY, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def find_mentions(text: str, members: list[dict]) -> list[str]:
+    """Member ids named with @ in a comment: "@Avery Analyst" (full name), or "@Avery" when only one person on the
+    team has that first name. Case is ignored. A name that fits nobody, or more than one person, alerts no one."""
+    names = [(m["id"], m["name"].lower()) for m in members if m.get("name")]
+    firsts: dict[str, list[str]] = {}
+    for mid, n in names:
+        firsts.setdefault(n.split()[0], []).append(mid)
+    low, out = text.lower(), []
+    for at in re.finditer(r"(?:^|(?<=[\s(\[,;:]))@", low):
+        rest = low[at.end():]
+        full = [(len(n), mid) for mid, n in names if rest.startswith(n) and not rest[len(n):len(n) + 1].isalnum()]
+        if full:
+            out.append(max(full)[1])
+            continue
+        w = re.match(r"[\w'-]+", rest)
+        if w and len(firsts.get(w.group(0), [])) == 1:
+            out.append(firsts[w.group(0)][0])
+    return list(dict.fromkeys(out))
+
+
+def inbox(root: str | os.PathLike, member_id: str, seen_at: str = "", limit: int = 50) -> dict:
+    """What's for one person (mentions, deals they were made lead on), newest first, and how many are new."""
+    items = [e for e in read_activity(root, limit=500) if member_id in (e.get("notify") or [])]
+    return {"items": items[:limit], "unread": sum(1 for e in items if e["at"] > (seen_at or ""))}
 
 
 def read_activity(root: str | os.PathLike, deal_id: str | None = None, limit: int = 50) -> list[dict]:
@@ -403,11 +452,12 @@ class Workspace:
             d["updated_at"] = _now()
             self._save(idx)
             for what, detail in changes:
-                log_activity(self.root, actor, what, detail, d)
+                log_activity(self.root, actor, what, detail, d, notify=[lead] if what == "lead" and lead else None)
         return self.get(deal_id)
 
-    def comment(self, deal_id: str, text: str, actor: dict | None = None) -> dict:
-        """Add a comment to a deal. Returns the deal."""
+    def comment(self, deal_id: str, text: str, actor: dict | None = None, members: list[dict] | None = None) -> dict:
+        """Add a comment to a deal. Returns the deal. With the team's members, @names in it alert those people
+        (their inbox, and email when the server has it set up); the alerted ids are on the comment as `mentions`."""
         text = (text or "").strip()
         if not text:
             raise WorkspaceError("Write something first.")
@@ -419,12 +469,13 @@ class Workspace:
             cs = d.setdefault("comments", [])
             if len(cs) >= MAX_COMMENTS:
                 raise WorkspaceError(f"This deal has {MAX_COMMENTS} comments, the most it can keep. Delete some first.")
-            c = {"id": secrets.token_hex(4), "at": _now(), **_who(actor), "text": text}
+            mentions = find_mentions(text, members or [])
+            c = {"id": secrets.token_hex(4), "at": _now(), **_who(actor), "text": text, "mentions": mentions}
             cs.append(c)
             d["updated_at"] = c["at"]
             self._save(idx)
             short = text if len(text) <= 80 else text[:77] + "..."
-            log_activity(self.root, actor, "comment", f"commented: {short}", d)
+            log_activity(self.root, actor, "comment", f"commented: {short}", d, notify=mentions, text=text)
         return self.get(deal_id)
 
     def delete_comment(self, deal_id: str, comment_id: str, actor: dict | None = None, any_comment: bool = True) -> dict:
