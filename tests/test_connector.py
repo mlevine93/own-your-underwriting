@@ -266,7 +266,8 @@ def test_directory_plugin_is_skills_only_and_uses_real_cli_flags():
     manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
     assert manifest["name"] == "own-your-underwriting" and manifest["license"]
     assert not (plugin / ".mcp.json").exists() and not (plugin / "hooks").exists()
-    assert not {"mcpServers", "hooks"} & set(manifest)
+    # Fields outside the directory's allowed list (e.g. "network") are accepted only from Verified organizations.
+    assert set(manifest) <= {"name", "displayName", "version", "description", "author", "license", "keywords"}
     assert sorted(p.name for p in (plugin / "skills").iterdir()) == ["underwrite-deal"]
     assert (plugin / "LICENSE").exists() and len((plugin / "README.md").read_text().split()) >= 40
     skill = (plugin / "skills" / "underwrite-deal" / "SKILL.md").read_text()
