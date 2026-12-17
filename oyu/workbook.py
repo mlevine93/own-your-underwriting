@@ -2179,7 +2179,7 @@ def _flags_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet("Flags")
     _header_row(ws, 1, ["Severity", "File", "What to check", "Cell"])
     for r, f in enumerate(ctx.report.flags, start=2):
-        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}.get(f.source, "T-12"), f.message, f.ref], start=1):
+        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging", "market": "Market data"}.get(f.source, "T-12"), f.message, f.ref], start=1):
             cell = book.value(ws, r, c, v, color=BLACK)
             cell.fill = SEV_FILL.get(f.severity, PatternFill())
             cell.alignment = Alignment(wrap_text=c == 3, vertical="top")
@@ -2400,6 +2400,10 @@ def build(report: Report) -> Book:
         from .ar_tab import ar_tab  # the A/R aging tab
 
         ar_tab(book, ctx)
+    if getattr(report, "market", None) is not None:
+        from .market_tab import market_tab  # public market data and the firm's own market file
+
+        market_tab(book, ctx)
     if report.rent_roll:
         from .analytics_tab import analytics_tab  # leasing, loss-to-lease, rollover, concessions, delinquency
 
@@ -2408,7 +2412,7 @@ def build(report: Report) -> Book:
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Unit Mix", "Rent Roll Analytics", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Market", "Unit Mix", "Rent Roll Analytics", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it
