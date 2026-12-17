@@ -78,7 +78,9 @@ def test_save_new_deal_keeps_numbers_with_their_cells(tmp_path, fresh):
             assert g["value"] == _cell(saved, g["ref"]), k
     # On disk: the index and one workbook, nothing else (no rent roll, no T-12).
     files = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
-    assert files == ["deals.json", f"deals/{d['id']}/v1.xlsx"]
+    # activity.jsonl is the history (who did what, no numbers); .oyu.lock is an empty lock file (teams, oyu/wslock.py).
+    assert files == [".oyu.lock", "activity.jsonl", "deals.json", f"deals/{d['id']}/v1.xlsx"]
+    assert (tmp_path / ".oyu.lock").read_bytes() == b""
 
 
 def test_versions_stage_notes_and_real_delete(tmp_path, fresh):
@@ -239,7 +241,7 @@ def test_web_save_from_files_then_pipeline(monkeypatch, tmp_path, fresh):
     assert d["latest"]["figs"]["units"]["value"] == RR["total_units"]
     # Only the workbook was kept, not the uploads.
     files = sorted(p.name for p in tmp_path.rglob("*") if p.is_file())
-    assert files == ["deals.json", "v1.xlsx"]
+    assert files == [".oyu.lock", "activity.jsonl", "deals.json", "v1.xlsx"]
 
     j = c.get("/api/deals").json()
     assert [x["id"] for x in j["deals"]] == [d["id"]]

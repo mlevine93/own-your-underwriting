@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 
+from .header import display_name
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
 from .analytics_tab import key_figures as analytics_key_figures
 from .pipeline import Report
@@ -108,7 +109,7 @@ def _property_name(report: Report) -> str | None:
     """The property name printed in the files (rent roll first, then the T-12), or None. Never made up."""
     for part in (report.rent_roll, report.t12):
         if part is not None and part.property_name:
-            return part.property_name[0]
+            return display_name(part.property_name[0])
     return None
 
 

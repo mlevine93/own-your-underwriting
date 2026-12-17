@@ -26,6 +26,30 @@ def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" -:|")
 
 
+# A Yardi-style property code printed after the name: "Wrenfield Commons (wrnfld)". One lowercase word of 2-10
+# letters/digits in brackets at the very end. "(sample data)", "(Phase II)" or "(2)" are kept: they read as part of the name.
+_CODE = re.compile(r"\s*\(([a-z][a-z0-9]{1,9})\)\s*$")
+
+
+def split_code(name: str | None) -> tuple[str | None, str | None]:
+    """(name to show, property code) for a printed name. The code is only taken off when what's left is still a name;
+    nothing is added or guessed. split_code("Wrenfield Commons (wrnfld)") == ("Wrenfield Commons", "wrnfld")."""
+    if not name:
+        return name, None
+    m = _CODE.search(name)
+    if not m:
+        return name, None
+    rest = name[: m.start()].strip(" -:|")
+    if len(rest) < 3 or not re.search(r"[A-Za-z]{3}", rest):
+        return name, None
+    return rest, m.group(1)
+
+
+def display_name(name: str | None) -> str | None:
+    """The printed property name without a trailing system code, for titles, file names and saved deals."""
+    return split_code(name)[0]
+
+
 def find_property_name(grid: Grid, h_idx: int) -> tuple[str, str] | None:
     """(name as printed, cell ref) from the rows above the header, or None."""
     rows = grid[: min(h_idx, 8)]

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from datetime import date
 
+from .header import display_name
 from .pipeline import process, to_workbook
 from .review import build_mapping, review_payload, split_overrides
 
@@ -35,5 +36,5 @@ def run(rent_roll: tuple[bytes, str] | None, t12: tuple[bytes, str] | None, as_o
 def _property_name(report) -> str | None:
     for part in (report.rent_roll, report.t12):
         if part is not None and part.property_name:
-            return part.property_name[0]
+            return display_name(part.property_name[0])
     return None

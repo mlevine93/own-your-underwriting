@@ -16,6 +16,8 @@ Off by default. With no workspace folder the app works exactly as before: files 
 
 The hosted app never turns this on.
 
+To share saved deals with your team (roles, comments, history, sign-in), see docs/TEAMS.md.
+
 ## What it does
 
 - "Save to my deals" after a review saves the workbook those files make as a Screening deal.
@@ -34,6 +36,7 @@ Everything is in the workspace folder on your computer:
 
     deals.json              deals, stages, notes, and each version's headline numbers with their cells
     deals/<id>/v1.xlsx      the workbook you saved, one file per version
+    activity.jsonl          history: who saved, moved, renamed, commented on or deleted which deal, and when (no numbers)
 
 Only the finished workbook is kept. Your rent roll, T-12 and OM are still read in memory and never written to disk.
 Delete removes the deal's entry and its folder for real; there is no trash.
