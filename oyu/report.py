@@ -630,6 +630,18 @@ def market_figs(m: Model, short: bool = False) -> list[Fig]:
     return out
 
 
+def market_rent_table(m: Model) -> Table | None:
+    """The Market tab's "Your rent roll vs public rent figures" block: avg in-place rent next to HUD Fair Market Rent by
+    bedroom count and the Census median gross rent. Each number keeps its cell; a blank keeps the tab's reason."""
+    from .market_tab import COMPARE_TITLE
+
+    t = m.block(MK, "Bedrooms", "Your rents vs public rent figures", after=COMPARE_TITLE, cols=[1, 3, 4, 5, 6, 7],
+                dollars_cols={3, 5, 6},
+                note="Contract rents (yours) vs gross rents incl. utilities (HUD, Census); context, not comps. Sources and years "
+                     "are on the Market tab.")
+    return t if t and t.rows else None
+
+
 def review_items(m: Model) -> list[tuple[str, str, str]]:
     """Errors and warnings from the Flags tab: (severity, message, cell). A portfolio's Flags tab also names the property."""
     ws = m._rows("Flags")
@@ -739,12 +751,16 @@ def build_memo(m: Model) -> Memo:
     sec += two_way_tables(m)
     memo.sections.append(("Returns", sec))
     mk = market_figs(m)
-    if mk:
+    if mk or market_rent_table(m):
         memo.sections.append(("Market (public data and your market file)", [
             Para("From the Market tab: free public data for the property's county (Census, BLS, HUD, FRED) and, where given, the firm's own "
                  "market export, as printed. Each figure's geography, data year and source sit beside it on the tab. Nothing here is a "
                  "forecast, and none of it feeds the model."),
             facts(mk),
+            *([Para("Your rents next to public rent figures. Yours are contract rents from the rent roll; HUD Fair Market Rents "
+                    "and the Census median are gross rents (rent plus tenant-paid utilities), HUD's for recent movers across the "
+                    "whole FMR area and the Census median for every rented home of every size. Context, not comps; nothing "
+                    "is adjusted."), rt] if (rt := market_rent_table(m)) else []),
             Placeholder("Deal team: submarket view and rent/sale comps, each with its source and date."),
         ]))
     else:
@@ -793,9 +809,17 @@ def to_markdown(memo: Memo) -> str:
                     out.append("| " + " | ".join(_md_escape(c.text) for c in row) + " |")
                 refs = _ref_span(b)
                 out += ["", f"_Source: {refs}_" if refs else "", ""]
-    out += ["---", "", ("_Built by Own Your Underwriting from the model above. Every number is a value saved in the model; "
-                        "nothing here is market data. Check the Flags tab before relying on them._"), ""]
+    out += ["---", "", f"_{_footer(memo)}_", ""]
     return "\n".join(out)
+
+
+def _footer(memo: Memo) -> str:
+    """The last line of the memo. With a Market section, say where those figures came from instead of "no market data"."""
+    market = any(h.startswith("Market (public data") for h, _ in memo.sections)
+    return ("Built by Own Your Underwriting from the model above. Every number is a value saved in the model; "
+            + ("market figures are public data or your own market file, each with its source on the Market tab. " if market
+               else "nothing here is market data. ")
+            + "Check the Flags tab before relying on them.")
 
 
 def _ref_span(t: Table) -> str:
@@ -933,8 +957,7 @@ def to_docx(memo: Memo) -> bytes:
                     r = q.add_run(f"Source: {refs}")
                     r.italic, r.font.size, r.font.color.rgb = True, Pt(8), RGBColor.from_string(INK2)
     q = doc.add_paragraph()
-    r = q.add_run("Built by Own Your Underwriting from the model above. Every number is a value saved in the model; nothing here "
-                  "is market data. Check the Flags tab before relying on them.")
+    r = q.add_run(_footer(memo))
     r.italic, r.font.size, r.font.color.rgb = True, Pt(8.5), RGBColor.from_string(INK2)
     doc.core_properties.title = f"{memo.title}: {memo.subtitle}"
     doc.core_properties.author = "Own Your Underwriting"
