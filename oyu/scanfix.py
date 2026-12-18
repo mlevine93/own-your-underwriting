@@ -173,9 +173,13 @@ def repair_blocks(grid: list[list[Cell]], blocks: list[tuple[list[int], int]], m
         grid[r][c] = Cell(float(v), x.ref)
         return True
 
-    for blk in (b for b in blocks if trusted(b)):
+    used_weak = False
+    for blk, weak_ok in ((b, w) for b in blocks if trusted(b) for w in (True, False)):
+        if not weak_ok and not used_weak:
+            continue  # the first pass used no weak match, so it stands
         rows = blk[0] + [blk[1]]
         before = set(original)
+        used_weak = False
         for _ in range(8):  # each fix can expose the next one
             bad_rows = [r for r in rows if not _row_ties(r, cell, month_cols, total_col)]
             bad_cols = [c for c in cols if not _col_ties(blk, c, cell)]
@@ -214,12 +218,17 @@ def repair_blocks(grid: list[list[Cell]], blocks: list[tuple[list[int], int]], m
                 for r in rg:
                     for c in cg:
                         v1, v2, cur = _need_from_row(r, c, cell, month_cols, total_col), _need_from_col(blk, r, c, cell), _num(cell(r, c))
-                        if v1 is not None and v2 is not None and cur is not None and abs(v1 - v2) < CENT and abs(v1 - cur) >= CENT \
-                                and (all_known or _distinctive(v1 - cur)):
+                        if v1 is not None and v2 is not None and cur is not None and abs(v1 - v2) < CENT and abs(v1 - cur) >= CENT:
                             pairs[(r, c)] = v1
+                pairs = {rc: v for rc, v in pairs.items() if sum(1 for rr, cc in pairs if rr == rc[0] or cc == rc[1]) == 1}
+                # A one-digit gap (0.30, 500) is what any single misread makes, so two of them can match by chance:
+                # a line off 0.30 in one month and a column off 0.30 from another line's misread. Such a match is
+                # "weak": kept only if the whole section ends up tying (see below), else the section is redone without.
+                weak = {rc for rc, v in pairs.items() if not _distinctive(v - _num(cell(*rc)))}
+                pairs = {rc: v for rc, v in pairs.items() if rc not in weak or (all_known and weak_ok)}
+                used_weak |= bool(weak & set(pairs))
                 for (r, c), v in pairs.items():
-                    if sum(1 for rr, cc in pairs if rr == r or cc == c) == 1:
-                        changed |= put(r, c, v, "its line and its column miss by the same amount")
+                    changed |= put(r, c, v, "its line and its column miss by the same amount")
                 # An unreadable cell that is the only unreadable cell in the whole section.
                 unknown = [(r, c) for r in rows for c in cols if _num(cell(r, c)) is None]
                 for r in (bad_rows if len(unknown) == 1 else []):
@@ -232,8 +241,14 @@ def repair_blocks(grid: list[list[Cell]], blocks: list[tuple[list[int], int]], m
                 break
         # Re-prove: every changed cell must end with its line or its column tying to the cent (the other may still hold
         # a misread elsewhere, which stays an error), or the whole block goes back as read.
+        # A weak match also needs every line and column of the section to tie in the end; otherwise this pass goes
+        # back and the section is tried again without weak matches.
         new = [rc for rc in original if rc not in before]
-        if any(not (_row_ties(r, cell, month_cols, total_col) or _col_ties(blk, c, cell)) for r, c in new):
+        untied = any(not (_row_ties(r, cell, month_cols, total_col) or _col_ties(blk, c, cell)) for r, c in new)
+        if used_weak and not untied:
+            untied = any(not _row_ties(r, cell, month_cols, total_col) for r in rows) or any(not _col_ties(blk, c, cell) for c in cols)
+        used_weak = used_weak and untied and weak_ok  # redo this section without weak matches
+        if untied:
             for rc in new:
                 grid[rc[0]][rc[1]] = original.pop(rc)[0]
     fixes: dict[int, list[Fix]] = {}
@@ -380,6 +395,8 @@ def renumber_units(seq: list[tuple[str, str]], min_units: int = 20) -> dict[str,
     gets new numbers only when there's exactly one way to number them that is ascending, between the two, not used
     anywhere else, with each number at most one character from what the page shows (after look-alikes: § for 5),
     and the fewest changes. '102' between 5101 and 5103 is 5102; a second '1206' right after 1204 is 1205.
+    When two numberings tie on changes, the one using fewer endings no unit in order has (the last two digits:
+    '2203' between 2108 and 2202 is 2201, not 2200, when no floor has a unit ending 00) wins; still tied = left.
     Returns {ref: (new unit, text as read)}; anything else is left as read (the order check still flags it)."""
     digits = [page_digits(t) if _UNIT_TEXT.fullmatch(t.strip()) else "" for _, t in seq]
     plain = [t.strip() for _, t in seq]
@@ -400,6 +417,7 @@ def renumber_units(seq: list[tuple[str, str]], min_units: int = 20) -> dict[str,
         if int(plain[a]) >= int(plain[b]):
             suspect |= {a, b}
     used = Counter(plain[i] for i in valid)
+    endings = {plain[i][-2:] for i in in_run}
     out: dict[str, tuple[str, str]] = {}
     i = 0
     while i < len(seq):
@@ -421,7 +439,8 @@ def renumber_units(seq: list[tuple[str, str]], min_units: int = 20) -> dict[str,
                 for n in _numbers_near(digits[k], width, lo, hi):
                     s = str(n)
                     if s == plain[k] or used[s] == 0:
-                        opts.append((n, _edits(digits[k], s)))
+                        # edits first; an ending no unit in order has only breaks a tie (edits stay under 1,000)
+                        opts.append((n, 1000 * _edits(digits[k], s) + (s[-2:] not in endings)))
             choices.append(opts)
         keep = [k for k, o in zip(run, choices) if o]
         best = _best_ascending([o for o in choices if o])

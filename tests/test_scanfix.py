@@ -82,6 +82,18 @@ def test_two_misreads_that_could_swap_places_are_left_alone():
     assert [f for f in t.result.flags if f.severity == "error"]
 
 
+def test_a_one_digit_gap_matched_by_chance_is_not_used():
+    # Parking Jan reads 30 cents high and Laundry Aug 30 cents high too, while Rental Jan (+30) and Laundry Mar (+50)
+    # are off as well. Parking's line (off 0.30) and the Aug column (off 0.30) then "cross" at Parking Aug, which was
+    # read right. Changing it to 1,234.26 would tie both, but the section still wouldn't tie, so nothing is changed.
+    t = parse_t12(_t12({("Parking Income", 0): 1234.86, ("Rental Income", 0): 10030.0,
+                        ("Laundry Income", 2): 300.0, ("Laundry Income", 7): 250.3}))
+    assert _line(t, "Parking Income").months == [1234.86] + [1234.56] * 11
+    assert _line(t, "Laundry Income").months[7] == 250.3
+    assert not [f for f in t.result.flags if "misread on the scan" in f.message]
+    assert [f for f in t.result.flags if f.severity == "error"]
+
+
 def test_a_value_far_from_the_page_is_not_used():
     # The totals say May Parking is 1,234.56, but the page shows 9,876.54: not a misread digit, so left as read.
     t = parse_t12(_t12({("Parking Income", 4): 9876.54}))
@@ -124,6 +136,15 @@ def test_a_duplicate_unit_number_takes_the_missing_one():
     out = scanfix.renumber_units(_seq(units))
     assert list(out.values()) == [("1205", "1206")]
     assert next(iter(out)) == "r.pdf p1!A6"
+
+
+def test_two_numberings_tied_on_changes_take_the_ending_other_floors_use():
+    # Floors 2101-2108, 2201-2208, 2301-2308. 2107 read as '2207' and 2201 read as '2203' (so 2203 shows twice).
+    # '2203' after 2108 could be 2200 or 2201 (one digit each); no unit ends in 00, so it's 2201.
+    units = _block(2101, 8) + _block(2201, 8) + _block(2301, 8)
+    units[6], units[8] = "2207", "2203"
+    out = scanfix.renumber_units(_seq(units))
+    assert sorted(out.values()) == [("2107", "2207"), ("2201", "2203")]
 
 
 def test_a_unit_number_two_digits_off_is_left_for_the_order_check():
