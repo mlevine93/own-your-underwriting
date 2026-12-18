@@ -7,7 +7,7 @@
   --ink: #101820; --ink-2: #4a5361; --line: #ddd8cc;
   --canvas: #f7f5ef; --surface: #ffffff;
   --teal: #006778; --teal-dark: #004f5c; --teal-tint: #e2f0f1;
-  --gold: #d7a22a; --gold-dark: #c4901c; --gold-tint: #fbf3dc;
+  --blue: #0047ab; --gold: #d7a22a; --gold-dark: #c4901c; --gold-tint: #fbf3dc;
   --accent: var(--gold); --accent-dark: var(--gold-dark); --accent-ink: var(--ink); --focus: var(--teal);
   --tint: var(--gold-tint); --warn-bg: var(--gold-tint); --warn: #8a5a00; --ok: #157f3d; --good: #157f3d; --bad: #b42318; --bad-bg: #fdecea;
   --field: #8f8a7d;
@@ -66,7 +66,8 @@ p.small.center { max-width: 640px; margin: 18px auto 0; }
 /* hero */
 section.hero { padding-top: 76px; text-align: center; }
 .hero h1 { max-width: 900px; margin: 0 auto; }
-.hl { background: var(--gold); padding: 0 .14em; border-radius: 10px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* Hero words in cobalt blue text (Mack, Dec 18, 2026: no yellow highlight). */
+.hl { color: var(--blue); }
 .eyebrow { display: inline-block; margin: 0 0 22px; padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font-size: 14px; font-weight: 600; }
 .lede { max-width: 650px; margin: 22px auto 30px; font-size: clamp(18px, 2.2vw, 21px); color: var(--ink-2); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 16px; margin-bottom: 14px; }
