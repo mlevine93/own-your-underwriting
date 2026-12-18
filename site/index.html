@@ -36,7 +36,7 @@
 <main id="main">
 
 <section class="hero wrap">
-  <p class="eyebrow">Private beta &middot; for multifamily</p>
+  <p class="eyebrow">Private beta</p>
   <h1>Rent roll and T&#8209;12 in. A live <span class="hl">underwriting model</span> out.</h1>
   <!-- Source: oyu/workbook.py tabs (Deal Summary, Quick Underwrite incl. debt sizing, Pro Forma incl. renovations, exit cap sensitivity, downside case); README.md "The accuracy rules"; docs/HOSTED.md "What's stored". -->
   <p class="lede">Drop in a rent roll and T&#8209;12, even a messy export or a PDF. Get back an Excel model with live formulas, built on numbers that tie out to your files.</p>
@@ -53,20 +53,20 @@
   <p class="caption">Larkspur Flats is a made-up 48-unit sample deal. The inputs are examples, not a recommendation.</p>
 </section>
 
-<section class="wrap" aria-labelledby="rules-h">
-  <h2 id="rules-h" class="center">Built on four rules</h2>
-  <p class="sub center">An underwriting is only as good as the numbers under it.</p>
-  <ul class="rules">
+<section class="wrap narrow" aria-labelledby="rules-h">
+  <h2 id="rules-h">How it treats your numbers</h2>
+  <ul class="plainlist">
     <li><strong>Same file, same answer.</strong> Plain rules you can read. Anything it isn't sure about is flagged, not guessed.</li>
     <li><strong>Your files are never stored.</strong> Not on disk, not in a database, not in logs.</li>
     <li><strong>Runs on your own computer.</strong> The deal file never has to leave your machine.</li>
     <li><strong>Every number traced.</strong> Back to a formula you can click into, and from there to the cell in your file.</li>
+    <li><strong>Ties out to the file.</strong> If the T&#8209;12 says NOI is X, it checks its lines add up to X and tells you when they don't.</li>
+    <li><strong>Below NOI stays below.</strong> Capex, reserves, debt service and one-time items never touch NOI.</li>
   </ul>
 </section>
 
 <section class="wrap" id="how" aria-labelledby="how-h">
-  <h2 id="how-h" class="center">How it works</h2>
-  <p class="sub center">Three steps from the export to the model.</p>
+  <h2 id="how-h">How it works</h2>
   <ol class="steps">
     <li>
       <h3>Drop in the files</h3>
@@ -85,7 +85,7 @@
 
 <section class="wrap" id="clean" aria-labelledby="clean-h">
   <h2 id="clean-h">Clean numbers first</h2>
-  <p class="sub">Before anything is underwritten, the files are cleaned, checked and tied out, and you see exactly what it wasn't sure about.</p>
+  <p class="sub">The files are cleaned, checked and tied out before anything is underwritten. It reads title rows, merged headers, one row per lease charge, floorplan subtotals and 13 or 24 month columns.</p>
   <!-- Source: README.md "What it does", "Review and re-map", "Use your own chart of accounts". -->
 
   <div class="row">
@@ -125,54 +125,47 @@
   <!-- Screenshots: oyu web app on main, run on samples/larkspur-flats-* with "Parking Income" renamed "Kiosk Revenue", retaken Dec 11, 2026 after the rent cross-check landed (PR 22), and again Dec 15, 2026 in the new look. -->
   <p class="caption">For the flag example, one T&#8209;12 line in the Larkspur Flats sample ("Parking Income") was renamed "Kiosk Revenue".</p>
 
-  <ul class="also">
-    <li><strong>Reads messy exports</strong>Title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, 13 or 24 month columns, losses printed as positives.</li>
-    <li><strong>Ties out to the file</strong>If the T&#8209;12 says NOI is X, it checks its mapped lines add up to X and tells you when they don't.</li>
-    <li><strong>Rent roll vs T&#8209;12</strong>GPR against market rent, vacancy loss against vacant units, and non-revenue units, with a warning where they drift apart.</li>
-    <li><strong>Below NOI stays below</strong>Capex, reserves, debt service and one-time items are kept out of NOI, and shown where you can see them.</li>
-    <li><strong>Clean data tabs</strong>A clean rent roll and every T&#8209;12 line mapped to a category, with flags and sources. The model tabs are built on these.</li>
-    <li><strong>Your chart of accounts</strong>Export the rules as a CSV, edit them in Excel, and load the file with every upload.</li>
-  </ul>
 </section>
 
 <section class="wrap" id="model" aria-labelledby="model-h">
   <h2 id="model-h">The underwriting model</h2>
   <!-- Source: oyu/workbook.py (_deal_summary_tab, _quick_underwrite_tab, _debt_sizing_block, _pro_forma_tab, _rehab_block, _exit_cap_sensitivity, _downside_case, _debt_schedule, _breakeven, _waterfall, _price_cap_grid, _sources_uses, _operating_build_tab, _unit_mix_tab, _expirations_tab, _operating_statement_tab, _model_link_tab); oyu/analytics_tab.py; oyu/rentroll.py (loss-to-lease, trade-outs, concessions). -->
-  <p class="sub">One Excel workbook on your cleaned rent roll and T&#8209;12. Every input starts blank, so nothing is assumed for you, and every output is a formula, not a pasted number.</p>
-  <ul class="also">
-    <li><strong>Deal summary</strong>One page: what the files say, price and going-in cap, value at your target cap, the debt, and base and downside returns. Each line links to the tab that works it out.</li>
-    <li><strong>Quick underwrite</strong>Your price, loan and rate against the cleaned T&#8209;12. Your own insurance, management fee and taxes, or a reassessment on the price. Cap rate, debt yield, DSCR, cash flow.</li>
-    <li><strong>Debt sizing and terms</strong>Max loan by LTV, DSCR and debt yield, and which limit binds. A debt schedule with interest-only years, a floating rate with a cap, and a refinance.</li>
-    <li><strong>10-year pro forma</strong>Revenue from gross potential rent down and every expense line at its own growth. Sources and uses, a hold of 1 to 10 years, a sale on your exit cap, IRR, multiple and breakeven occupancy.</li>
-    <li><strong>Value-add renovations</strong>Units per year, cost per unit and rent premium, next to the premium your rent roll already proves: renovated vs classic rents, like for like.</li>
-    <li><strong>Sensitivity, downside, waterfall</strong>Levered IRR across 5 prices by 5 exit caps. A downside case with your own shocks. A GP/LP waterfall with a pref, a promote and an optional second hurdle.</li>
-    <li><strong>Rent roll analytics</strong>Unit mix, loss-to-lease, expirations in units and dollars, new vs renewal leases, trade-outs, rollover, concession burn-off and balances owed.</li>
-    <li><strong>Operating statement</strong>The T&#8209;12 by category and month, T&#8209;3 annualized, per unit and percent of income. Other income by type, with utility recovery.</li>
-    <li><strong>Works with your model</strong>A Model Link tab with named cells your own model can point at, or fill your firm's own Excel template directly.</li>
-  </ul>
+  <p class="sub">One Excel workbook. Every input starts blank, so nothing is assumed for you, and every output is a formula, not a pasted number.</p>
+  <div class="table-scroll">
+    <table class="compare spec">
+      <thead><tr><th scope="col">Tab</th><th scope="col">What it does</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Deal Summary</th><td data-label="What it does"><span>One page: what the files say, price and going-in cap, value at your target cap, the debt, and base and downside returns. Each line names the tab it comes from.</span></td></tr>
+        <tr><th scope="row">Quick Underwrite</th><td data-label="What it does"><span>Your price, loan and rate against the cleaned T&#8209;12, with your own insurance, management fee and taxes or a reassessment on the price. Cap rate, debt yield, DSCR, cash flow. Max loan by LTV, DSCR and debt yield, and which limit binds.</span></td></tr>
+        <tr><th scope="row">Pro Forma</th><td data-label="What it does"><span>Up to 10 years from gross potential rent down, sources and uses, a sale on your exit cap, IRR, multiple and breakeven occupancy. Debt schedule with interest-only years, a floating rate with a cap and a refinance. Renovations next to the premium your rent roll already proves. A 5 by 5 price and exit cap grid, a downside case and a GP/LP waterfall.</span></td></tr>
+        <tr><th scope="row">Operating Build</th><td data-label="What it does"><span>Each income and expense line, years 1 to 6, each at its own growth.</span></td></tr>
+        <tr><th scope="row">Operating Statement</th><td data-label="What it does"><span>The T&#8209;12 by category and month, T&#8209;3 annualized, per unit and percent of income, other income by type, and the tie-out to the file.</span></td></tr>
+        <tr><th scope="row">Unit Mix and Rent Roll Analytics</th><td data-label="What it does"><span>Floorplans and bedrooms, loss-to-lease, expirations in units and dollars, new vs renewal leases, rollover, concession burn-off and balances owed.</span></td></tr>
+        <tr><th scope="row">Model Link</th><td data-label="What it does"><span>Named cells your own model can point at. Or fill your firm&rsquo;s own Excel template directly.</span></td></tr>
+      </tbody>
+    </table>
+  </div>
 </section>
 
 <section class="wrap" id="app" aria-labelledby="app-h">
   <h2 id="app-h">More in the installed app</h2>
   <!-- Source: docs/SCANNED.md, docs/PORTFOLIO.md, oyu/ar.py, oyu/om.py + om_tab.py, oyu/intake.py, oyu/report.py + deck.py, oyu/fill.py, docs/MARKET.md, docs/WORKSPACE.md, docs/TEAMS.md. All self-host only (not on /try/ or the hosted version). Tested on our own made-up sample files so far. -->
-  <p class="sub">Run on your own computer, it does more than the browser page can. Each of these has only been tested on our own made-up sample files so far.</p>
-  <ul class="also">
-    <li><strong>Scanned PDFs</strong>Reads scans with free OCR on your computer. A misread it can't tie out is flagged, never filled in.</li>
-    <li><strong>Portfolios</strong>A file with several properties is split, paired rent roll to T&#8209;12 by name, and tied to the roll-up totals.</li>
-    <li><strong>Broker vs actual</strong>The offering memo's numbers next to the rent roll and T&#8209;12, with the gaps and the page each came from.</li>
-    <li><strong>IC memo and deck</strong>Turn a finished workbook into a Word memo and a PowerPoint deck, each figure with its cell.</li>
-    <li><strong>A/R aging</strong>Balances by bucket, tied to the file's totals and checked against the rent roll.</li>
-    <li><strong>Quotes and bills</strong>A tax bill, insurance quote or loan quote read onto one tab, next to the input it belongs in. It never types them in for you.</li>
-    <li><strong>Market data</strong>Opt-in public data from the Census, BLS, HUD and FRED, each with its source. The one step that goes online.</li>
-    <li><strong>Saved deals and team</strong>Opt-in: keep finished workbooks in a folder you pick, compare deals, and share them with your team.</li>
-    <li><strong>Your own template</strong>Fill your firm's own Excel model from the cleaned numbers, mapped cell by cell.</li>
+  <p class="sub">Each of these has only been tested on our own made-up sample files so far.</p>
+  <ul class="plainlist box">
+    <li><strong>Scanned PDFs.</strong> Read with free OCR on your computer. A misread it can't tie out is flagged, never filled in.</li>
+    <li><strong>Portfolios.</strong> A file with several properties is split, paired rent roll to T&#8209;12 by name, and tied to the roll-up.</li>
+    <li><strong>Broker vs actual.</strong> The offering memo's numbers next to the rent roll and T&#8209;12, with the page each came from.</li>
+    <li><strong>IC memo and deck.</strong> A Word memo and a PowerPoint deck from the finished workbook, each figure with its cell.</li>
+    <li><strong>A/R aging.</strong> Balances by bucket, tied to the file's totals and checked against the rent roll.</li>
+    <li><strong>Quotes and bills.</strong> A tax bill, insurance quote or loan quote, each value next to the input it belongs in. It never types them in.</li>
+    <li><strong>Market data.</strong> Opt-in public data from the Census, BLS, HUD and FRED, with sources. The one step that goes online.</li>
+    <li><strong>Saved deals.</strong> Opt-in: keep finished workbooks in a folder you pick, compare deals, share them with your team.</li>
   </ul>
 </section>
 
 <section class="wrap" id="status" aria-labelledby="status-h">
   <h2 id="status-h">Where it stands today</h2>
   <!-- Source: docs/ACCURACY.md "Real files"; docs/ROADMAP.md; docs/HOSTED.md; docs/WINDOWS.md; README "optional AI reader" (oyu/om_ai.py, oyu/intake_ai.py). -->
-  <p class="sub">Straight answers, so you know what you're testing.</p>
   <div class="versus">
     <div class="side good">
       <h3>Ready to test</h3>

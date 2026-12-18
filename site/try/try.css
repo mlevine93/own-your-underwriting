@@ -52,8 +52,7 @@ section.try-panel { padding-top: 12px; }
 .res-n\/a { color: var(--ink-2); }
 .sev-error { color: var(--bad); font-weight: 700; }
 .sev-warning { color: var(--warn); font-weight: 700; }
-.rules.three { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 18px; }
-@media (max-width: 960px) { .rules.three { grid-template-columns: minmax(0, 1fr); } }
+.try-proof .plainlist { margin-bottom: 18px; }
 
 @media (max-width: 720px) {
   .drops { grid-template-columns: minmax(0, 1fr); }
