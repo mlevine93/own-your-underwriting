@@ -88,6 +88,12 @@ Hard rules:
 - Error banner: 2px red border, light red fill, red bold text.
 - Closing call to action: white box with a 1px black outline, centered heading, gold button.
 - Footer: 1px line on top, ink-2 text.
+- Small header button (`.btn-sm`): the same button at 15px with 8px 16px padding, at the right end of the header (home: gold "Try it"; try page: white "Join the waitlist", "Waitlist" on phones). On phones it stays on the logo's line and the section links scroll sideways under it.
+- Feature row (`.row`, `.row.flip`): text on one side, a screenshot card on the other, sides swapping row to row; stacked on phones. Tall screenshots show their top part (the link opens the whole image).
+- Small card grid (`.also`): white cards with a bold title line over ink-2 text, 3 across (2 on tablets, 1 on phones).
+- Two sides (`.versus` with `.side.good` / `.side.bad`): the good side gold-tint with a 1px black outline and green check marks; the other white with red crosses. Used for "Where it stands today".
+- Note box (`.note-box`): white, 1px black outline, for the founder note.
+- Pricing plans (`.plans`, `.plan`, `.plan.pick`): cards with a big price; the picked plan has a 2px black outline and gold-tint fill. The "Proposed pricing, not final" tag sits above them.
 - Focus: 3px teal outline, 3px offset. Never remove it.
 
 ## 6. Tone of the words (the look includes the words)

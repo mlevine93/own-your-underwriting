@@ -23,20 +23,24 @@
     <a class="mark" href="/"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
     <nav aria-label="Site">
       <a href="/#how">How it works</a>
+      <a href="/#model">The model</a>
       <a href="/#accuracy">Accuracy</a>
-      <a href="/#waitlist">Join the waitlist</a>
+      <a href="/#pricing">Pricing</a>
+      <a href="/#faq">Questions</a>
     </nav>
+    <a class="btn btn-sm alt" href="/#waitlist"><span class="hide-sm">Join the&nbsp;</span>waitlist</a>
   </div>
 </header>
 
 <main id="main">
 <section class="hero wrap narrow try-hero">
   <p class="eyebrow">Try it in your browser</p>
-  <h1>Underwrite a real deal. The file never leaves your computer.</h1>
-  <p class="lede">Pick a rent roll and T&#8209;12. This page runs the same engine as the app, inside this browser tab, and gives you the same Excel model: the cleaned numbers plus Quick Underwrite, Pro Forma and Deal Summary tabs to type your price and loan into. Nothing is uploaded or stored.</p>
+  <h1>Underwrite a real deal. The file <span class="hl">never leaves</span> your computer.</h1>
+  <p class="lede">Pick a rent roll and T&#8209;12. The same engine as the app runs inside this browser tab and gives you the same Excel model, from the cleaned numbers to the Deal Summary. Nothing is uploaded or stored.</p>
 </section>
 
 <section class="wrap narrow try-panel" aria-labelledby="files-h">
+  <div class="panel">
   <h2 id="files-h">Pick your files</h2>
   <div class="drops">
     <label class="drop" data-role="rentRoll">
@@ -59,6 +63,7 @@
   </p>
   <p class="note" id="size-note">The first run downloads the Python engine once (from this site, not a third party). After that your browser keeps it.</p>
   <p class="status" id="status" role="status" aria-live="polite"></p>
+  </div>
 </section>
 
 <section class="wrap results hidden" id="out" aria-labelledby="out-h">
@@ -121,14 +126,15 @@
   <p class="actions left"><button class="btn secondary" id="recheck" type="button">Recheck</button></p>
 </section>
 
-<section class="wrap narrow" aria-labelledby="proof-h">
+<section class="wrap" aria-labelledby="proof-h">
   <h2 id="proof-h">Don't take our word for it</h2>
-  <ul class="proof one">
+  <ul class="rules three">
     <li><strong>Watch the network.</strong> Open your browser's developer tools, go to the Network tab, and press Run. You'll see this site's own code load, and nothing go out with your file.</li>
     <li><strong>Pull the plug.</strong> Once the engine has loaded, turn off your Wi&#8209;Fi and run another file. It still works, because everything happens on your computer.</li>
     <li><strong>Same file, same answer.</strong> The parser is plain rules you can read: header words, status words and a chart of accounts. The same file always gives the same answer.</li>
   </ul>
-  <p class="note">The browser version skips a few extras the installed app has: your own mapping and thresholds files, filling your own model template, and password-protected PDFs. Scanned PDFs (pictures of a report) aren't read anywhere; export the report as Excel, CSV or a regular PDF instead.</p>
+  <!-- Source: oyu/browser.py and site/scripts/build-try.mjs (what the browser bundle leaves out); docs/SCANNED.md ("The in-browser try it page can't run OCR"). -->
+  <p class="note">The browser version skips a few extras the installed app has: your own mapping and thresholds files, filling your own model template, password-protected PDFs, and scanned PDFs (pictures of a report), which need OCR. The installed app reads scans on your own computer; here, export the report as Excel, CSV or a regular PDF instead.</p>
 </section>
 
 <section class="wrap narrow closing">
@@ -142,8 +148,9 @@
 
 <footer class="foot">
   <div class="wrap foot-row">
-    <p class="by">Made by Mack Levine.</p>
+    <p class="by">Made by Mack Levine. Also in the family: <a href="https://ownyouremail.io">Own Your Email</a>.</p>
     <p>
+      <a href="/">Home</a>
       <a href="/rediq-alternative.html">Compare with Radix (redIQ)</a>
       <a href="https://mackloganlevine.com">mackloganlevine.com</a>
     </p>
