@@ -110,6 +110,16 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 4 charges fixed from their unit's Total line, none wrongly (where the charge or the Total could each be the misread one, it stays an error); in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
 | Wrenfield Commons A/R aging (48 residents) | rough scan, 110 dpi, blurred | every bucket, current, past and grand total matches the owner's file (net 7% low as read); 38 misreads fixed from the report's totals; one unit number ('7206' / '7306') named in a warning |
 
+The rough-scan numbers above are on Ubuntu's Tesseract 5.3.4. Other Tesseract builds read the same rough page a little
+differently (not a setting we control: the cleaned-up page Tesseract binarizes is identical, the words it reads differ).
+On the Windows builds (5.0 to 5.5.3, what the Windows app bundles) and Tesseract 5.5.1+ on Linux, the clean-up fixes
+about 20-26 T-12 cells instead of 33, so some lines and NOI stay off, each an error; the rent roll still has all 216
+units. One market rent misread as another rent its floorplan really has (B1 Reno 1,810 read as 1,820) can't be seen
+by the floorplan check; the file's total market rent not tying is the error that flags it. What holds on every build
+(tested): no right number is changed, every changed number is the owner's, and every number still wrong is in an error.
+`tests/test_scanfix.py` checks those on any build and the 5.3.4 quality numbers only where `OYU_OCR_REFERENCE=1`
+(Linux CI).
+
 The office scans come from `scripts/make_scan_samples.py` (tests/fixtures/scan/); the rough ones from
 `scripts/make_deal_package.py`. A real scan at 300 dpi should read at least as well as the office scans.
 

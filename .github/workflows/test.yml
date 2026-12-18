@@ -31,6 +31,7 @@ jobs:
       - run: pytest -q
         env:
           OYU_REQUIRE_LIBREOFFICE: ${{ matrix.python-version == '3.12' && '1' || '' }}
+          OYU_OCR_REFERENCE: "1"  # Ubuntu's Tesseract: the build the rough-scan quality numbers in tests/test_scanfix.py are measured on
       - name: Samples are up to date with scripts/make_samples.py
         run: |
           python scripts/make_samples.py
