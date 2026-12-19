@@ -54,6 +54,9 @@ Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the
 | Tab | What's in it |
 | --- | --- |
 | Summary | Property name, rent roll as-of date and T-12 period up top; units, occupancy, market vs in-place rent, loss-to-lease, income, expenses, NOI (T-12 and T-3 annualized), per-unit numbers; subsidized/affordable units and market-rate-only rents when the rent roll has them |
+| Deal Summary | One page: the file's numbers, pricing and going-in cap, value at your target cap rate, debt, and base vs downside returns. Every line links to the tab that works it out |
+| Quick Underwrite | Type a price and loan terms: cap rate, price per unit, LTV, debt yield, DSCR, cash flow, and debt sizing (max loan by LTV, DSCR and debt yield). Inputs start blank; nothing is assumed |
+| Pro Forma | Five years of NOI and cash flow, a sale at the end of year 5, IRR and equity multiple, plus value-add renovations, an exit cap sensitivity and a downside case |
 | Unit Mix | Units, occupancy, size and rents by floorplan, with a total row |
 | Rent Roll (clean) | Every unit in one standard layout, with its source row (and each lease charge, for charge-row rent rolls) |
 | Lease Expirations | Occupied leases expiring by month from the as-of date, plus month-to-month |

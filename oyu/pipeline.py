@@ -35,6 +35,13 @@ class Report:
     def errors(self) -> list[Flag]:
         return [f for f in self.flags if f.severity == "error"]
 
+    @property
+    def flag_summary(self) -> str:
+        """'0 errors, 1 warning': counts with the right singular or plural."""
+        e = len(self.errors)
+        w = sum(f.severity == "warning" for f in self.flags)
+        return f"{e} error{'' if e == 1 else 's'}, {w} warning{'' if w == 1 else 's'}"
+
 
 def process(
     rent_roll: tuple[bytes, str] | None = None,

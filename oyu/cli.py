@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     for f in report.flags:
         if f.severity != "info":
             print(f"[{f.severity}] {f.message} {f.ref}")
-    print(f"\nWrote {a.out}  ({len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings)")
+    print(f"\nWrote {a.out}  ({report.flag_summary})")
     if fill_errors:
         print(f"{fill_errors} fill problem(s) above: the filled model is missing data until they're fixed.")
     return 1 if report.errors or fill_errors else 0
