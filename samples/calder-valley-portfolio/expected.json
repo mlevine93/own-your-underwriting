@@ -1,0 +1,172 @@
+{
+  "portfolio": "Calder Valley Portfolio",
+  "as_of": "2026-11-30",
+  "period": "Dec 2025 to Nov 2026",
+  "properties": {
+    "Quillon Ridge": {
+      "code": "qlnrdg",
+      "rent_roll": {
+        "total_units": 120,
+        "occupied": 111,
+        "vacant": 7,
+        "non_revenue": 2,
+        "market_rent_monthly": 162040.0,
+        "inplace_rent_occupied": 148085.0,
+        "total_sqft": 109600
+      },
+      "t12": {
+        "total_income": 1861800.59,
+        "total_expenses": 739479.02,
+        "noi": 1122321.57,
+        "noi_t3": 1123831.2,
+        "below_line": 329790.0,
+        "lines": {
+          "Gross Potential Rent": "gpr",
+          "Loss to Lease": "loss_to_lease",
+          "Vacancy Loss": "vacancy",
+          "Concessions": "concessions",
+          "Bad Debt Expense": "bad_debt",
+          "Model Unit / Down Unit": "non_revenue_units",
+          "Utility Reimbursement": "other_income",
+          "Late Fees": "other_income",
+          "Pet Fees": "other_income",
+          "Application Fees": "other_income",
+          "Payroll": "payroll",
+          "Payroll Taxes & Benefits": "payroll",
+          "Repairs & Maintenance": "repairs",
+          "Make Ready": "turnover",
+          "Landscaping": "contract_services",
+          "Pest Control": "contract_services",
+          "Electric": "utilities",
+          "Water & Sewer": "utilities",
+          "Advertising": "marketing",
+          "Office Supplies": "general_admin",
+          "Legal & Professional": "general_admin",
+          "Management Fees": "management_fee",
+          "Real Estate Taxes": "taxes",
+          "Property Insurance": "insurance",
+          "Capital Expenditures": "below_line",
+          "Mortgage Interest": "below_line"
+        }
+      }
+    },
+    "Brannock Court": {
+      "code": "brnkct",
+      "rent_roll": {
+        "total_units": 64,
+        "occupied": 60,
+        "vacant": 3,
+        "non_revenue": 1,
+        "market_rent_monthly": 72880.0,
+        "inplace_rent_occupied": 67310.0,
+        "total_sqft": 46240
+      },
+      "t12": {
+        "total_income": 840853.88,
+        "total_expenses": 360444.2,
+        "noi": 480409.68,
+        "noi_t3": 480574.96,
+        "below_line": 161796.36,
+        "lines": {
+          "Gross Potential Rent": "gpr",
+          "Loss to Lease": "loss_to_lease",
+          "Vacancy Loss": "vacancy",
+          "Concessions": "concessions",
+          "Bad Debt Expense": "bad_debt",
+          "Model Unit / Down Unit": "non_revenue_units",
+          "Utility Reimbursement": "other_income",
+          "Late Fees": "other_income",
+          "Pet Fees": "other_income",
+          "Application Fees": "other_income",
+          "Payroll": "payroll",
+          "Payroll Taxes & Benefits": "payroll",
+          "Repairs & Maintenance": "repairs",
+          "Make Ready": "turnover",
+          "Landscaping": "contract_services",
+          "Pest Control": "contract_services",
+          "Electric": "utilities",
+          "Water & Sewer": "utilities",
+          "Advertising": "marketing",
+          "Office Supplies": "general_admin",
+          "Legal & Professional": "general_admin",
+          "Management Fees": "management_fee",
+          "Real Estate Taxes": "taxes",
+          "Property Insurance": "insurance",
+          "Capital Expenditures": "below_line",
+          "Mortgage Interest": "below_line"
+        }
+      }
+    },
+    "Tessaly Gardens": {
+      "code": "tsslyg",
+      "rent_roll": {
+        "total_units": 88,
+        "occupied": 82,
+        "vacant": 5,
+        "non_revenue": 1,
+        "market_rent_monthly": 123440.0,
+        "inplace_rent_occupied": 113635.0,
+        "total_sqft": 82400
+      },
+      "t12": {
+        "total_income": 1419659.67,
+        "total_expenses": 573656.05,
+        "noi": 846003.62,
+        "noi_t3": 848217.88,
+        "below_line": 256324.12,
+        "lines": {
+          "Gross Potential Rent": "gpr",
+          "Loss to Lease": "loss_to_lease",
+          "Vacancy Loss": "vacancy",
+          "Concessions": "concessions",
+          "Bad Debt Expense": "bad_debt",
+          "Model Unit / Down Unit": "non_revenue_units",
+          "Utility Reimbursement": "other_income",
+          "Late Fees": "other_income",
+          "Pet Fees": "other_income",
+          "Application Fees": "other_income",
+          "Payroll": "payroll",
+          "Payroll Taxes & Benefits": "payroll",
+          "Repairs & Maintenance": "repairs",
+          "Make Ready": "turnover",
+          "Landscaping": "contract_services",
+          "Pest Control": "contract_services",
+          "Electric": "utilities",
+          "Water & Sewer": "utilities",
+          "Advertising": "marketing",
+          "Office Supplies": "general_admin",
+          "Legal & Professional": "general_admin",
+          "Management Fees": "management_fee",
+          "Real Estate Taxes": "taxes",
+          "Property Insurance": "insurance",
+          "Capital Expenditures": "below_line",
+          "Mortgage Interest": "below_line"
+        }
+      }
+    }
+  },
+  "totals": {
+    "properties": 3,
+    "total_units": 272,
+    "occupied": 253,
+    "market_rent_monthly": 358360.0,
+    "inplace_rent_occupied": 329030.0,
+    "total_income": 4122314.14,
+    "total_expenses": 1673579.27,
+    "noi": 2448734.87
+  },
+  "files": {
+    "calder-valley-rent-roll-quillon-brannock.xlsx": [
+      "Quillon Ridge",
+      "Brannock Court"
+    ],
+    "calder-valley-rent-roll-tessaly.csv": [
+      "Tessaly Gardens"
+    ],
+    "calder-valley-t12-owner-package.xlsx": [
+      "Quillon Ridge",
+      "Brannock Court",
+      "Tessaly Gardens"
+    ]
+  }
+}

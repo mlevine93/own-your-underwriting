@@ -127,6 +127,22 @@ def test_refusal_cut_off_and_junk_raise_plain_errors():
             add_ai(None, NARR, "narrative.pdf", client)
 
 
+class NoKeyClient:
+    """What the real SDK does with no API key or login: a bare TypeError before any request is sent."""
+
+    def __init__(self):
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **kw):
+        raise TypeError('"Could not resolve authentication method. Expected one of api_key, auth_token, or credentials to be set."')
+
+
+def test_no_api_key_says_so_plainly():
+    # Found running the Windows app with --om-ai and no key: it used to say only "couldn't run (TypeError)".
+    with pytest.raises(OmAiError, match="no API key, so nothing was sent.*ANTHROPIC_API_KEY"):
+        add_ai(None, NARR, "narrative.pdf", NoKeyClient())
+
+
 def test_pipeline_cli_flag_and_scanned_pdf():
     rr = ((SAMPLES / "larkspur-flats-rent-roll.xlsx").read_bytes(), "larkspur-flats-rent-roll.xlsx")
     # Without the AI, a narrative OM gives a "found nothing" warning; with it, the four facts arrive and get compared.

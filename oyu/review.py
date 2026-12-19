@@ -4,8 +4,11 @@ FastAPI apps (oyu/web.py, oyu/hosted/app.py) and in the visitor's browser on the
 from __future__ import annotations
 
 import json
+import re
 
+from .header import display_name
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
+from .analytics_tab import key_figures as analytics_key_figures
 from .pipeline import Report
 
 
@@ -54,12 +57,18 @@ def review_payload(report: Report) -> dict:
         summary.insert(0, {"name": "Rent roll as of", "value": None, "text": report.rent_roll.as_of.isoformat()})
     summary.append({"name": "Flags", "value": None, "text": f"{len(report.errors)} errors, {sum(f.severity == 'warning' for f in report.flags)} warnings"})
     flagged = {f.ref for f in report.flags if f.severity in ("error", "warning") and f.ref}
+    # The first flag on each cell, so a highlighted line says WHY it's highlighted, not just how it was mapped.
+    flag_at: dict[str, str] = {}
+    for f in report.flags:
+        if f.severity in ("error", "warning") and f.ref:
+            flag_at.setdefault(f.ref, _for_web(f.message))
     lines = []
     if report.t12:
         for it in report.t12.items:
             lines.append({
                 "label": it.label, "section": it.section or "", "category": it.category, "reason": it.reason,
                 "total": it.total, "row_ref": it.row_ref,
+                "flag": flag_at.get(it.row_ref) or (flag_at.get(it.total_ref) if it.total_ref else None),
                 "needs_review": it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged or (bool(it.total_ref) and it.total_ref in flagged),
             })
     units = []
@@ -71,12 +80,14 @@ def review_payload(report: Report) -> dict:
                 "needs_review": u.status == "unknown" or u.row_ref in flagged or any(r in flagged for r in u.refs.values() if r),
             })
     return {
+        "property": _property_name(report),
         "summary": summary,
+        "analytics": [a for a in analytics_key_figures(report) if a["key"] != "leased"],  # Leased % is in the summary already
         "units": units,
-        "flags": [{"severity": f.severity, "file": {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills"}.get(f.source, "T-12"), "message": _for_web(f.message), "ref": f.ref}
+        "flags": [{"severity": f.severity, "file": _file_name(f.source), "message": _for_web(f.message), "ref": f.ref}
                   for f in report.flags if f.severity != "info"],
         # The good news too: a user starts trusting the tool when they see it tie out.
-        "checks": [{"name": ("Rent roll: " if f.source == "rent_roll" else "T-12: ") + f.message.split(" ties to ")[0], "result": "OK",
+        "checks": [{"name": _file_name(f.source) + ": " + f.message.split(" ties to ")[0], "result": "OK",
                     "detail": f"Ties to {f.message.split(' ties to ', 1)[1].rstrip('.')}" + (f" ({f.ref})" if f.ref else "")}
                    for f in report.flags if f.severity == "info" and " ties to " in f.message]
                   + [{"name": c.name, "result": c.result.upper(), "detail": _check_detail(c)} for c in report.checks],
@@ -84,6 +95,29 @@ def review_payload(report: Report) -> dict:
         "period": P,
         "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
     }
+
+
+FILE_NAMES = {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}
+
+
+def _file_name(source: str) -> str:
+    """Which upload a flag or tie-out belongs to, as the review screen names it."""
+    return FILE_NAMES.get(source, "T-12")
+
+
+def _property_name(report: Report) -> str | None:
+    """The property name printed in the files (rent roll first, then the T-12), or None. Never made up."""
+    for part in (report.rent_roll, report.t12):
+        if part is not None and part.property_name:
+            return display_name(part.property_name[0])
+    return None
+
+
+def workbook_name(report: Report) -> str:
+    """'<Property> underwriting.xlsx' when the files print a property name, else 'underwriting.xlsx'. Only plain
+    characters, so the header stays valid; the name itself comes from the files, never made up."""
+    name = re.sub(r"[^A-Za-z0-9 .,&()'-]", "", _property_name(report) or "").strip(" .")[:80].strip()
+    return f"{name} underwriting.xlsx" if name else "underwriting.xlsx"
 
 
 def _for_web(message: str) -> str:

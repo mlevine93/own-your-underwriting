@@ -32,7 +32,8 @@ FACTS: list[tuple[str, str, str, str]] = [
     ("price", "Asking price", r"(asking|offering|list(ing)?|purchase|sale|guidance)\s+price\b|price\s+guidance\b|pricing\b", "money"),
     ("cap_pro_forma", "Pro forma cap rate", r"(pro[\s-]?forma|year\s*1|stabilized|projected)\s+cap(italization)?\s+rate\b", "pct"),
     ("cap_in_place", "In-place cap rate", r"((in[\s-]?place|current|actual|t-?12|trailing|going[\s-]?in)\s+)?cap(italization)?\s+rate\b", "pct"),
-    ("units", "Units", r"(total\s+|number\s+of\s+|no\.?\s+of\s+)?(apartment\s+|residential\s+)?units\b|unit\s+count\b", "count"),
+    # "Units Renovated to Date 62" or "Units Remaining 154" is a different fact: a word right after "Units" means it isn't the unit count.
+    ("units", "Units", r"(total\s+|number\s+of\s+|no\.?\s+of\s+)?(apartment\s+|residential\s+)?units\b(?!\s+[a-z])|unit\s+count\b", "count"),
     ("year_built", "Year built", r"year\s+built\b|built\b|construct(ed|ion)\s+(year|date)?\b", "year"),
     ("occupancy", "Occupancy", r"(current\s+|physical\s+|economic\s+)?occupancy\b|(percent|%)\s+occupied\b|occupied\b", "pct"),
     ("rentable_sf", "Rentable sq ft", r"(net\s+|total\s+)?rentable\s+(area|square\s+f(oo|ee)t|sq\.?\s*ft|sf)\b|(total\s+)?(net\s+)?rentable\s+sf\b", "count"),
@@ -143,7 +144,9 @@ def read_om(data: bytes, name: str) -> OfferingMemo:
             # A header row for a financial table: 2+ pieces of text, none of them numbers, right of a label column.
             if len(segs) >= 2 and not any(_is_number(s.text) for s in segs) and all(len(s.text) <= 40 for s in segs) \
                     and any(ACTUAL_HEADER.search(s.text) or PROJECTED_HEADER.search(s.text) for s in segs):
-                header = [s for s in segs if ACTUAL_HEADER.search(s.text) or PROJECTED_HEADER.search(s.text)]
+                # Every header piece is kept for lining numbers up, so a number under "Per Unit" or "% of EGI" lands there
+                # (and is skipped) instead of under the nearest T-12 or pro forma column.
+                header = [s for s in segs if s.text.strip()]
                 continue
             # Financial line: first piece is a known label, the rest are numbers lined up under the header.
             first = segs[0].text.strip().rstrip(":")
@@ -153,8 +156,14 @@ def read_om(data: bytes, name: str) -> OfferingMemo:
                 for s in nums:
                     col = _nearest(s, header)
                     v = parse_number(s.text.strip().replace(" ", ""))
-                    if col is not None and v is not None:
-                        ol.values[col.text.strip()] = (v, ref)
+                    if col is None or v is None or not (ACTUAL_HEADER.search(col.text) or PROJECTED_HEADER.search(col.text)):
+                        continue  # a per-unit, per-sq-ft or % column: not a T-12 or pro forma number
+                    name_ = col.text.strip()
+                    if name_ in ol.values and abs(ol.values[name_][0] - v) > 0.5:
+                        om.flags.append(Flag("warning", "om", f"Two numbers on '{first}' sit under the {name_} column ({ol.values[name_][0]:,.0f} "
+                                             f"and {v:,.0f}) at {ref}. The first is used; check the PDF.", ref))
+                        continue
+                    ol.values.setdefault(name_, (v, ref))
                 if ol.values:
                     line_hits.setdefault(fin[0], []).append((ol, ref))
                     for c in ol.values:
@@ -231,9 +240,34 @@ def _show(v: float, key: str) -> str:
     return f"${v:,.0f}"
 
 
-def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, occupancy: float | None) -> list[Flag]:
-    """Where the broker's numbers differ from your own files. Warnings, never changes."""
+PF_LINE_NAMES = {"taxes": "taxes", "insurance": "insurance", "expense": "total operating expenses"}
+
+
+def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, occupancy: float | None,
+                  t12_lines: dict[str, float] | None = None) -> list[Flag]:
+    """Where the broker's numbers differ from your own files. Warnings, never changes.
+
+    t12_lines: your T-12's taxes / insurance / total operating expenses (positive). A broker projection below what the
+    property actually spent, or taxes that barely move although the OM prices a sale, is the usual place an OM is rosy."""
     out: list[Flag] = []
+    from .thresholds import current
+
+    reassess = current()["om_tax_reassess_share"]
+    for col in om.columns:
+        if not PROJECTED_HEADER.search(col) or ACTUAL_HEADER.search(col):
+            continue
+        for key, name in PF_LINE_NAMES.items():
+            line, mine = om.lines.get(key), (t12_lines or {}).get(key)
+            if not line or col not in line.values or not mine:
+                continue
+            b, ref = abs(line.values[col][0]), line.values[col][1]
+            if b < mine - 1:
+                out.append(Flag("warning", "om", f"The OM's {col} {name} ({b:,.0f}) is below your T-12 ({mine:,.0f}; {b - mine:+,.0f}, "
+                                f"{(b - mine) / mine:+.1%}). Ask what it's based on before using it.", ref))
+            elif key == "taxes" and reassess is not None and "price" in om.facts and b < mine * (1 + reassess):
+                out.append(Flag("warning", "om", f"The OM's {col} taxes ({b:,.0f}) are {(b - mine) / mine:+.1%} over your T-12 ({mine:,.0f}), "
+                                f"but the OM prices a sale ({om.facts['price'].value:,.0f}). A sale often resets the assessed value: "
+                                "check reassessed taxes on Quick Underwrite rows 14-15.", ref))
     col = om.actual_column()
     noi = om.lines.get("noi")
     if col and noi and col in noi.values and noi_t12 is not None:
@@ -242,6 +276,14 @@ def compare_flags(om: OfferingMemo, noi_t12: float | None, units: int | None, oc
             out.append(Flag("warning", "om", f"The OM's {col} NOI is {b:,.0f}; the T-12 you uploaded shows {noi_t12:,.0f} "
                             f"({b - noi_t12:+,.0f}, {((b - noi_t12) / noi_t12) if noi_t12 else 0:+.1%}). Ask the broker what's adjusted.",
                             noi.values[col][1]))
+        # Split the NOI gap: is the broker's history higher on income, lower on expenses, or both?
+        for key, name, mine in (("income", "total income", (t12_lines or {}).get("income")),
+                                ("expense", "total operating expenses", (t12_lines or {}).get("expense"))):
+            line = om.lines.get(key)
+            if line and col in line.values and mine and abs(abs(line.values[col][0]) - mine) > 1:
+                b = abs(line.values[col][0])
+                out.append(Flag("warning", "om", f"The OM's {col} {name} is {b:,.0f}; your T-12 shows {mine:,.0f} ({b - mine:+,.0f}).",
+                                line.values[col][1]))
     f = om.facts.get("units")
     if f and units is not None and int(f.value) != units:
         out.append(Flag("warning", "om", f"The OM says {f.value:,.0f} units; the rent roll lists {units}.", f.ref))

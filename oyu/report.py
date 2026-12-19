@@ -154,6 +154,11 @@ class Model:
         f = self.find("Summary", "Total units", label_col=2, value_col=3)
         return f.ref != "" and f.value is None
 
+    @property
+    def is_portfolio(self) -> bool:
+        """A portfolio workbook (oyu/portfolio_book.py): several properties, a Portfolio tab, no Quick Underwrite."""
+        return PORT in self.wb.sheetnames
+
     # -- lookups
 
     def _rows(self, sheet: str):
@@ -187,20 +192,26 @@ class Model:
                 return r
         return None
 
-    def header_row(self, sheet: str, first: str, col: int = 1) -> int | None:
+    def header_row(self, sheet: str, first: str, col: int = 1, after: str | None = None) -> int | None:
+        """The first row whose cell in `col` is exactly `first` (below the row starting `after`, when given)."""
         ws = self._rows(sheet)
         if ws is None:
             return None
-        for r in range(1, ws.max_row + 1):
+        start = 1
+        if after:
+            start = self._row_of(ws, after, 1)
+            if start is None:
+                return None
+        for r in range(start, ws.max_row + 1):
             if ws.cell(row=r, column=col).value == first:
                 return r
         return None
 
     def block(self, sheet: str, header_first: str, title: str, header_col: int = 1, stop_at: str | None = None,
-              cols: list[int] | None = None, dollars_cols: set[int] = frozenset(), note: str = "") -> Table | None:
+              cols: list[int] | None = None, dollars_cols: set[int] = frozenset(), note: str = "", after: str | None = None) -> Table | None:
         """A table that starts at a header row and runs until a blank label (or a label starting with `stop_at`)."""
         ws = self._rows(sheet)
-        h = self.header_row(sheet, header_first, header_col)
+        h = self.header_row(sheet, header_first, header_col, after)
         if ws is None or h is None:
             return None
         if cols is None:
@@ -260,6 +271,7 @@ class Facts:
 
 
 DS = "Deal Summary"
+PORT = "Portfolio"
 QU = "Quick Underwrite"
 PF = "Pro Forma"
 SU = "Summary"
@@ -349,6 +361,17 @@ def _label(m: Model, start: str) -> str:
 
 
 def assumption_figs(m: Model) -> list[Fig]:
+    if m.is_portfolio:
+        o = lambda label, **k: m.find(PORT, label, **k)  # noqa: E731
+        p = lambda label, **k: m.find(PF, label, **k)  # noqa: E731
+        return [
+            o("Portfolio purchase price", dollars=True), o("Portfolio loan amount", dollars=True),
+            o("Split the price and loan by", as_label="Price and loan split by (blank = NOI)"),
+            p("Interest rate"), p("Amortization (years)"), p("Interest-only years"),
+            p("Replacement reserves", dollars=True, as_label="Replacement reserves ($ per unit per year)"),
+            p("Income growth per year"), p("Expense growth per year"), p("Exit cap rate"), p("Selling costs"),
+            p("Closing costs at purchase", dollars=True),
+        ]
     q = lambda label, **k: m.find(QU, label, **k)
     p = lambda label, **k: m.find(PF, label, **k)
     return [
@@ -511,15 +534,128 @@ def broker_tables(m: Model) -> list[Table]:
     return out
 
 
+PORT_ROWS = ["Units", "Physical occupancy", "Average in-place rent (occupied)", "NOI (", "Share of portfolio NOI",
+             "Allocated price", "Price per unit", "Going-in cap rate", "Allocated loan", "Loan-to-value", "Debt yield"]
+
+
+PORT_OPS_ROWS = ["Total income (", "Total operating expenses (", "NOI (", "NOI per unit", "Expense ratio"]
+
+
+def portfolio_table(m: Model, labels: list[str] | None = None, title: str = "Properties in the portfolio", sheet: str = PORT) -> Table | None:
+    """One column per property and a Portfolio column, from the Portfolio tab (each cell with its own ref)."""
+    ws = m._rows(sheet)
+    h = m.header_row(sheet, "Metric")
+    if ws is None or h is None:
+        return None
+    last = next((c for c in range(2, ws.max_column + 1) if ws.cell(row=h, column=c).value == "Portfolio"), None)
+    name_r = m._row_of(ws, "Property", 1, h + 1)
+    if last is None or name_r is None:
+        return None
+    cols = list(range(2, last + 1))
+    header = [""] + [str(ws.cell(row=name_r, column=c).value or ws.cell(row=h, column=c).value) for c in cols[:-1]] + ["Portfolio"]
+    rows = []
+    for lab in labels or PORT_ROWS:
+        r = m._row_of(ws, lab, 1, h + 1)
+        if r is None:
+            continue
+        rows.append([Fig("", str(ws.cell(row=r, column=1).value), "")] +
+                    [Fig(header[i + 1], ws.cell(row=r, column=c).value, f"{sheet}!{_col(c)}{r}", ws.cell(row=r, column=c).number_format,
+                         dollars=(any(w in lab.lower() for w in ("price", "loan", "rent", "income", "expenses", "concessions", "balances"))
+                                  and "%" not in lab and "share" not in lab.lower()) or lab.startswith("NOI"))
+                     for i, c in enumerate(cols)])
+    return Table(title, header, rows) if rows else None
+
+
+AN = "Rent Roll Analytics"
+PORT_AN_ROWS = ["Leased %", "Recent leases vs their market rent", "Trade-out vs prior lease, recent leases",
+                "Rent month-to-month or past lease end (%", "Rent rolling in the next 90 days, incl. month-to-month (%",
+                "% of in-place rent expiring in the next 12 months", "Concessions burning off in the next 12 months (%",
+                "Top 5 balances, share of all owed"]
+
+
+def analytics_figs(m: Model, short: bool = False) -> list[Fig]:
+    """The key figures on the Rent Roll Analytics tab that have a value (a blank = the files don't show it)."""
+    from .analytics_tab import KEY, SHORT as AN_SHORT
+
+    out = []
+    for k, label in KEY.items():
+        f = m.find(AN, label, as_label=AN_SHORT[k] if short else label, dollars=k in ("ltl", "burn", "owed"))
+        if f.ref and f.value not in (None, ""):
+            out.append(f)
+    return out
+
+
+def ltl_plan_table(m: Model) -> Table | None:
+    """Loss-to-lease by floorplan from the Rent Roll Analytics tab."""
+    t = m.block(AN, "Floorplan", "Loss-to-lease by floorplan", after="Loss-to-lease by floorplan", stop_at="Negative",
+                dollars_cols={3, 4, 5, 7})
+    if t is None or not t.rows:
+        return None
+    keep = [i for i, h in enumerate(t.header) if h in ("Floorplan", "Units", "Loss-to-lease (monthly)", "Loss-to-lease %",
+                                                        "Share of total loss-to-lease")]
+    rows = [[r[i] for i in keep] for r in t.rows]
+    for r in rows:  # the total row's share column holds the tie-out check, not a number
+        if isinstance(r[-1].value, str):
+            r[-1] = Fig(r[-1].label, None, "")
+    return Table(t.title, [t.header[i] for i in keep], rows)
+
+
+def analytics_section(m: Model) -> tuple[list[Fig], list[Table]]:
+    if m.is_portfolio:
+        t = portfolio_table(m, PORT_AN_ROWS, "Rent roll analytics by property", sheet=AN)
+        return [], [t] if t else []
+    lt = ltl_plan_table(m)
+    return analytics_figs(m), [lt] if lt else []
+
+
+MK = "Market"
+MK_DOLLARS = ("income", "rent", "fmr2", "file_rent", "file_eff_rent")
+
+
+def market_figs(m: Model, short: bool = False) -> list[Fig]:
+    """Headline figures from the Market tab (only when market data was pulled or a market file was read). Each keeps
+    its cell; the tab has its geography, data year and source beside it. Blank rows are left out, never estimated."""
+    from .market_tab import KEY, SHORT as MK_SHORT
+
+    ws = m._rows(MK)
+    out = []
+    if ws is None:
+        return out
+    for k, label in KEY.items():
+        f = m.find(MK, label, dollars=k in MK_DOLLARS)
+        if not f.ref or not isinstance(f.value, (int, float)):
+            continue
+        shown = MK_SHORT[k] if short else str(ws.cell(row=int(f.ref.split("!B")[1]), column=1).value)
+        out.append(Fig(shown, f.value, f.ref, f.number_format, f.dollars))
+    return out
+
+
+def market_rent_table(m: Model) -> Table | None:
+    """The Market tab's "Your rent roll vs public rent figures" block: avg in-place rent next to HUD Fair Market Rent by
+    bedroom count and the Census median gross rent. Each number keeps its cell; a blank keeps the tab's reason."""
+    from .market_tab import COMPARE_TITLE
+
+    t = m.block(MK, "Bedrooms", "Your rents vs public rent figures", after=COMPARE_TITLE, cols=[1, 3, 4, 5, 6, 7],
+                dollars_cols={3, 5, 6},
+                note="Contract rents (yours) vs gross rents incl. utilities (HUD, Census); context, not comps. Sources and years "
+                     "are on the Market tab.")
+    return t if t and t.rows else None
+
+
 def review_items(m: Model) -> list[tuple[str, str, str]]:
-    """Errors and warnings from the Flags tab: (severity, message, cell)."""
+    """Errors and warnings from the Flags tab: (severity, message, cell). A portfolio's Flags tab also names the property."""
     ws = m._rows("Flags")
     out = []
     if ws is None:
         return out
+    by_property = ws.cell(row=1, column=2).value == "Property"
     for r in range(2, ws.max_row + 1):
         sev = ws.cell(row=r, column=1).value
-        if sev in ("error", "warning"):
+        if sev not in ("error", "warning"):
+            continue
+        if by_property:
+            out.append((sev, f"{ws.cell(row=r, column=2).value}: {ws.cell(row=r, column=4).value or ''}", str(ws.cell(row=r, column=5).value or "")))
+        else:
             out.append((sev, str(ws.cell(row=r, column=3).value or ""), str(ws.cell(row=r, column=4).value or "")))
     return out
 
@@ -530,10 +666,14 @@ def build_memo(m: Model) -> Memo:
     as_of, period = m.text(SU, "B6"), m.text(SU, "B7")
     lines = [f"Rent roll as of: {as_of or DASH}", f"Operating statement: {period or DASH}",
              f"Model: {m.name}", f"Flags: {d['flags'].text}"]
-    memo = Memo(prop, "Investment committee memo", lines)
+    port = m.is_portfolio
+    n_props = m.find(DS, "Properties").value if port else None
+    memo = Memo(prop, f"Investment committee memo: a portfolio of {n_props} properties" if port and n_props else "Investment committee memo", lines)
     used: list[Fig] = []
 
     def facts(figs: list[Fig]) -> Facts:
+        if port:  # a portfolio workbook has no unit mix, T-3 or debt sizing rows: leave them out rather than print dashes
+            figs = [f for f in figs if f.ref]
         used.extend(figs)
         return Facts(figs)
 
@@ -545,14 +685,30 @@ def build_memo(m: Model) -> Memo:
     memo.sections.append(("Investment thesis", [
         Placeholder("Deal team: why this deal, why now, and what has to be true. This tool doesn't write the thesis."),
     ]))
+    pt = portfolio_table(m) if port else None
+    if pt:
+        memo.sections.append(("Properties in the portfolio", [
+            Para("Each property as its own files show it, and the price and loan split across them (Portfolio tab). "
+                 "Each property's full model is in its own workbook."),
+            pt,
+        ]))
     rr = rent_roll_figs(m)
     sec = [facts(rr)]
     um = unit_mix_table(m)
     if um:
         sec.append(um)
     memo.sections.append(("Property and rent roll", sec))
+    an_figs, an_tables = analytics_section(m)
+    if an_figs or an_tables:
+        memo.sections.append(("Rent roll analytics", [
+            Para("Leasing, rollover, concessions and delinquency from the Rent Roll Analytics tab. Recent leases are compared with "
+                 "in-place rents of the same floorplan; a trade-out against the prior lease shows only where the rent roll prints a prior rent. "
+                 "Anything the files don't show is left out, never estimated."),
+            *([facts(an_figs)] if an_figs else []),
+            *an_tables,
+        ]))
     sec = [facts(t12_figs(m))]
-    ot = operating_table(m)
+    ot = operating_table(m) or (portfolio_table(m, PORT_OPS_ROWS, "Operations by property") if port else None)
     if ot:
         sec.append(ot)
     memo.sections.append(("In-place operations", sec))
@@ -594,17 +750,31 @@ def build_memo(m: Model) -> Memo:
         sec.append(ec)
     sec += two_way_tables(m)
     memo.sections.append(("Returns", sec))
-    memo.sections.append(("Market and comps", [
-        Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "
-                    "This tool includes no market data and never estimates it."),
-    ]))
+    mk = market_figs(m)
+    if mk or market_rent_table(m):
+        memo.sections.append(("Market (public data and your market file)", [
+            Para("From the Market tab: free public data for the property's county (Census, BLS, HUD, FRED) and, where given, the firm's own "
+                 "market export, as printed. Each figure's geography, data year and source sit beside it on the tab. Nothing here is a "
+                 "forecast, and none of it feeds the model."),
+            facts(mk),
+            *([Para("Your rents next to public rent figures. Yours are contract rents from the rent roll; HUD Fair Market Rents "
+                    "and the Census median are gross rents (rent plus tenant-paid utilities), HUD's for recent movers across the "
+                    "whole FMR area and the Census median for every rented home of every size. Context, not comps; nothing "
+                    "is adjusted."), rt] if (rt := market_rent_table(m)) else []),
+            Placeholder("Deal team: submarket view and rent/sale comps, each with its source and date."),
+        ]))
+    else:
+        memo.sections.append(("Market and comps", [
+            Placeholder("Deal team: market, submarket and rent/sale comps, each with its source and date. "
+                        "No market data was pulled for this model, and the tool never estimates it."),
+        ]))
     items = review_items(m)
     sec = [Para("Errors and warnings from the Flags tab. Clear each one before relying on the numbers.")]
     sec.append(Bullets([f"{sev.capitalize()}: {msg}" + (f" ({cell})" if cell else "") for sev, msg, cell in items]
                        or ["None. Every check on the Flags tab passed or is info only."]))
     sec.append(Placeholder("Deal team: other risks and how each is handled."))
     memo.sections.append(("Risks and items to review", sec))
-    memo.figs = used + [c for t in (um, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
+    memo.figs = used + [c for t in (pt, um, *an_tables, ot, pf, ec, *bt) if t for row in t.rows for c in row if c.ref]
     return memo
 
 
@@ -639,9 +809,17 @@ def to_markdown(memo: Memo) -> str:
                     out.append("| " + " | ".join(_md_escape(c.text) for c in row) + " |")
                 refs = _ref_span(b)
                 out += ["", f"_Source: {refs}_" if refs else "", ""]
-    out += ["---", "", ("_Built by Own Your Underwriting from the model above. Every number is a value saved in the model; "
-                        "nothing here is market data. Check the Flags tab before relying on them._"), ""]
+    out += ["---", "", f"_{_footer(memo)}_", ""]
     return "\n".join(out)
+
+
+def _footer(memo: Memo) -> str:
+    """The last line of the memo. With a Market section, say where those figures came from instead of "no market data"."""
+    market = any(h.startswith("Market (public data") for h, _ in memo.sections)
+    return ("Built by Own Your Underwriting from the model above. Every number is a value saved in the model; "
+            + ("market figures are public data or your own market file, each with its source on the Market tab. " if market
+               else "nothing here is market data. ")
+            + "Check the Flags tab before relying on them.")
 
 
 def _ref_span(t: Table) -> str:
@@ -779,8 +957,7 @@ def to_docx(memo: Memo) -> bytes:
                     r = q.add_run(f"Source: {refs}")
                     r.italic, r.font.size, r.font.color.rgb = True, Pt(8), RGBColor.from_string(INK2)
     q = doc.add_paragraph()
-    r = q.add_run("Built by Own Your Underwriting from the model above. Every number is a value saved in the model; nothing here "
-                  "is market data. Check the Flags tab before relying on them.")
+    r = q.add_run(_footer(memo))
     r.italic, r.font.size, r.font.color.rgb = True, Pt(8.5), RGBColor.from_string(INK2)
     doc.core_properties.title = f"{memo.title}: {memo.subtitle}"
     doc.core_properties.author = "Own Your Underwriting"

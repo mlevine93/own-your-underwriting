@@ -78,7 +78,9 @@ def test_save_new_deal_keeps_numbers_with_their_cells(tmp_path, fresh):
             assert g["value"] == _cell(saved, g["ref"]), k
     # On disk: the index and one workbook, nothing else (no rent roll, no T-12).
     files = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
-    assert files == ["deals.json", f"deals/{d['id']}/v1.xlsx"]
+    # activity.jsonl is the history (who did what, no numbers); .oyu.lock is an empty lock file (teams, oyu/wslock.py).
+    assert files == [".oyu.lock", "activity.jsonl", "deals.json", f"deals/{d['id']}/v1.xlsx"]
+    assert (tmp_path / ".oyu.lock").read_bytes() == b""
 
 
 def test_versions_stage_notes_and_real_delete(tmp_path, fresh):
@@ -239,7 +241,7 @@ def test_web_save_from_files_then_pipeline(monkeypatch, tmp_path, fresh):
     assert d["latest"]["figs"]["units"]["value"] == RR["total_units"]
     # Only the workbook was kept, not the uploads.
     files = sorted(p.name for p in tmp_path.rglob("*") if p.is_file())
-    assert files == ["deals.json", "v1.xlsx"]
+    assert files == [".oyu.lock", "activity.jsonl", "deals.json", "v1.xlsx"]
 
     j = c.get("/api/deals").json()
     assert [x["id"] for x in j["deals"]] == [d["id"]]
@@ -263,3 +265,138 @@ def test_web_save_from_files_then_pipeline(monkeypatch, tmp_path, fresh):
     assert c.post(f"/api/deals/{d['id']}/delete", headers=H).status_code == 200
     assert c.get("/api/deals").json()["deals"] == []
     assert not (tmp_path / "deals" / d["id"]).exists()
+
+
+# ---------- compare side by side ----------
+
+@needs_lo
+def test_compare_two_deals(tmp_path, fresh, priced):
+    ws = Workspace(tmp_path)
+    a = ws.save(fresh, "fresh.xlsx", name="A")
+    b = ws.save(priced, "filled.xlsx", name="B", stage="underwriting")
+    c = ws.compare([a["id"], b["id"]])
+    assert [d["name"] for d in c["deals"]] == ["A", "B"]
+    assert [r["key"] for r in c["rows"]] == D.KEPT_FIGS
+    row = {r["key"]: r for r in c["rows"]}
+    assert [x["value"] for x in row["units"]["cells"]] == [RR["total_units"], RR["total_units"]]
+    assert row["price"]["cells"][0]["value"] in (None, "") and row["price"]["cells"][1]["value"] == PRICE
+    assert row["cap_t12"]["cells"][1]["value"] == pytest.approx(NOI / PRICE)
+    for r in c["rows"]:  # every number is the saved value of the cell it names, in that deal's workbook
+        for d, f in zip((a, b), r["cells"]):
+            if f and f["ref"]:
+                assert f["value"] == _cell(ws.workbook(d["id"])[0], f["ref"]), (d["name"], r["key"])
+    lines = ws.compare_csv([a["id"], b["id"]]).splitlines()
+    import csv as _csv
+
+    assert next(_csv.reader([lines[0]])) == ["Line", "A (v1, Screening)", "Cell", "B (v1, Underwriting)", "Cell"]
+    price_line = next(x for x in lines if x.startswith("Purchase price,"))
+    assert ",10000000,Deal Summary!B" in price_line
+
+
+def test_compare_needs_two_to_four(tmp_path, fresh):
+    ws = Workspace(tmp_path)
+    ids = [ws.save(fresh, "a.xlsx", name=f"D{i}")["id"] for i in range(5)]
+    with pytest.raises(WorkspaceError, match="Pick 2 to 4"):
+        ws.compare(ids[:1])
+    with pytest.raises(WorkspaceError, match="Pick 2 to 4"):
+        ws.compare(ids)
+    with pytest.raises(WorkspaceError, match="Pick 2 to 4"):
+        ws.compare([ids[0], ids[0]])  # the same deal twice is one deal
+    assert len(ws.compare(ids[:4])["deals"]) == 4
+
+
+def test_web_compare(monkeypatch, tmp_path, fresh):
+    monkeypatch.setenv(D.ENV, str(tmp_path))
+    from oyu import web
+
+    c = TestClient(web.app)
+    ws = Workspace(tmp_path)
+    a, b = ws.save(fresh, "a.xlsx", name="A")["id"], ws.save(fresh, "b.xlsx", name="B")["id"]
+    j = c.get(f"/api/deals/compare?ids={a}&ids={b}").json()
+    assert [d["name"] for d in j["deals"]] == ["A", "B"]
+    assert c.get(f"/api/deals/compare?ids={a}").status_code == 422
+    csv_r = c.get(f"/api/deals/compare.csv?ids={a}&ids={b}")
+    assert csv_r.status_code == 200 and csv_r.text.startswith("Line,")
+    assert "Compare selected" in c.get("/deals").text
+
+
+# ---------- turning it on from the desktop app ----------
+
+def test_switch_only_in_the_desktop_app(monkeypatch, tmp_path):
+    monkeypatch.delenv(D.ENV, raising=False)
+    monkeypatch.delenv(D.DESKTOP_ENV, raising=False)
+    monkeypatch.setenv(D.SETTINGS_ENV, str(tmp_path / "settings.json"))
+    from oyu import web
+
+    c = TestClient(web.app)
+    assert c.get("/deals").status_code == 404  # self-host server: no switch, same as before
+    assert c.post("/api/workspace", data={"folder": str(tmp_path / "ws")}, headers=H).status_code == 404
+    assert not (tmp_path / "ws").exists() and not (tmp_path / "settings.json").exists()
+    assert "Save deals on this computer" not in c.get("/").text
+
+
+def test_desktop_turn_on_and_off(monkeypatch, tmp_path, fresh):
+    monkeypatch.delenv(D.ENV, raising=False)
+    monkeypatch.setenv(D.DESKTOP_ENV, "1")
+    monkeypatch.setenv(D.SETTINGS_ENV, str(tmp_path / "cfg" / "settings.json"))
+    from oyu import web
+
+    c = TestClient(web.app)
+    page = c.get("/").text
+    assert 'href="/deals">Save deals on this computer' in page and "Save to my deals" not in page
+    setup = c.get("/deals")
+    assert setup.status_code == 200 and "Turn on saved deals" in setup.text
+    assert c.get("/api/deals").status_code == 404
+
+    folder = tmp_path / "My Deals"
+    assert c.post("/api/workspace", data={"folder": str(folder)}).status_code == 403  # needs the app's header
+    assert not folder.exists()
+    assert c.post("/api/workspace", data={"folder": "relative/path"}, headers=H).status_code == 422
+    (tmp_path / "afile").write_text("x")
+    assert "is a file" in c.post("/api/workspace", data={"folder": str(tmp_path / "afile")}, headers=H).json()["detail"]
+
+    r = c.post("/api/workspace", data={"folder": str(folder)}, headers=H)
+    assert r.status_code == 200 and r.json()["folder"] == str(folder.resolve())
+    assert folder.is_dir() and list(folder.iterdir()) == []  # nothing saved until a deal is
+    assert D.saved_workspace() == folder.resolve()
+    assert "Save to my deals" in c.get("/").text and c.get("/api/deals").json()["desktop"] is True
+    d = Workspace(folder).save(fresh, "a.xlsx")
+
+    assert c.post("/api/workspace/off", headers=H).json() == {"off": True}
+    assert D.saved_workspace() is None and D.workspace_from_env() is None
+    assert (folder / "deals.json").exists() and Workspace(folder).get(d["id"])  # off never deletes
+    assert "Turn on saved deals" in c.get("/deals").text
+
+
+def test_desktop_launch_uses_the_remembered_folder(monkeypatch, tmp_path):
+    from oyu import desktop
+
+    monkeypatch.setenv(D.ENV, "")  # main() sets these; monkeypatch puts them back afterwards
+    monkeypatch.setenv(D.DESKTOP_ENV, "0")
+    monkeypatch.setenv(D.SETTINGS_ENV, str(tmp_path / "settings.json"))
+    folder = tmp_path / "deals"
+    folder.mkdir()
+    D.remember_workspace(folder)
+    seen = {}
+
+    class FakeServer:
+        def __init__(self, config):
+            pass
+
+        def run(self):
+            import os
+
+            seen["ws"], seen["desk"] = os.environ.get(D.ENV), os.environ.get(D.DESKTOP_ENV)
+
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(uvicorn, "Config", lambda *a, **k: None)
+    monkeypatch.setattr(desktop, "_our_app_on", lambda port: False)
+    assert desktop.main(["--no-browser", "--port", "0"]) == 0
+    assert seen == {"ws": str(folder), "desk": "1"}
+    # A remembered folder that's gone (unplugged drive) leaves saved deals off rather than making a new one.
+    monkeypatch.setenv(D.ENV, "")
+    folder.rmdir()
+    assert desktop.main(["--no-browser", "--port", "0"]) == 0
+    assert seen["ws"] in (None, "") and not folder.exists()

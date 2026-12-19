@@ -4,6 +4,9 @@
 
 The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and never tagged; what they added is folded in here.
 
+### Use it from Claude or ChatGPT
+- `oyu-mcp` (optional extra `.[mcp]`): an MCP server so Claude Code, Cowork, Claude Desktop or ChatGPT can run the tool. Tools: underwrite a deal from file paths (rent roll, T-12, plus optional OM, A/R aging, tax bill, insurance and loan quotes), review flags, remap T-12 lines and unit statuses, save the mapping, and write the IC memo and deck. Every number comes back as our code computed it, with the cells it came from; error flags come first. A workbook is never overwritten. ChatGPT mode (`--http`) takes attached files in memory and reads only folders you allow. Two Claude plugins: `plugin/own-your-underwriting/` (one skill that runs the `oyu` command; the one for Claude's plugin directory) and `plugin/own-your-underwriting-mcp/` (the MCP server plus the same kind of skill). See docs/CONNECTOR.md.
+
 ### Read messy exports
 - Rent rolls and T-12s from Excel or CSV, in common property-management export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, future-resident sections, compound statuses like Notice-Unrented, 13 or 24 month columns, losses printed as positives under "Less:", and T-12s with no section headers.
 - Anything it can't read with confidence goes on the Flags tab instead of being guessed.
@@ -37,6 +40,13 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - Deal Summary tab, second in the workbook: one page with the file numbers (units, occupancy, in-place rent, NOI, flags), pricing and going-in cap, value at your target cap rate, debt (LTV, debt yield, DSCR, max loan and binding limit), base and downside returns. Every line links to the tab that works it out; only the value at your target cap is computed here. Blank inputs leave lines blank.
 - Rent roll numbers that can't be read (like "1,2OO" with a letter O) are now error flags naming the cell, the same as on the T-12. Before, sq ft dropped out silently and rents showed up only as "missing".
 
+### Portfolio deals (Dec 16, 2026)
+- Several properties bought together: `oyu-portfolio` and the self-host page `/portfolio`. Each property is underwritten on its own, then rolled up into one live workbook: a Portfolio tab (one column per property plus the total), the price and loan split by NOI or units (or a price you type per property), a combined pro forma with one loan and a sale, and each property's own workbook alongside. See [docs/PORTFOLIO.md](docs/PORTFOLIO.md).
+- Files that hold several properties are split: `Property:` heading rows, a Property column, or one sheet per property. Every cell keeps its original reference. A Grand Total row or a Consolidated statement must tie to the properties added up, else an error flag.
+- Rent rolls pair with T-12s by the property name the files print, never by upload order; anything unpaired is flagged.
+- The IC memo, deck and saved deals read the portfolio workbook (a "Properties in the portfolio" section and slide).
+- Calder Valley Portfolio sample: three fictional properties in three export shapes, with an answer key (`scripts/make_portfolio_samples.py`).
+
 ### Offering memos: Broker vs Actual (Dec 15, 2026)
 - `oyu ... --om om.pdf` and an "Offering memo" field on the web page read a text-PDF OM or broker package with plain rules: units, year built, rentable sq ft, occupancy, asking price, price per unit / sq ft, in-place and pro forma cap rates, and the broker's financial summary by column (T-12 as reported, Year 1 pro forma...). Each number keeps its page and line.
 - A new "Broker vs Actual" tab shows them next to your rent roll and T-12 (live links), with the differences, plus the cap rate on the asking price at your own T-12 NOI. The IC memo and deck get a matching section and slide.
@@ -51,6 +61,8 @@ The first tagged release. Earlier versions (0.1.0 and 0.2.0) were private and ne
 - `--tax-bill`, `--insurance-quote`, `--loan-quote` read a text PDF of each (rules only, line-start labels) onto a new "Quotes and Bills" tab: every value with its page and line, the input it belongs in (Quick Underwrite taxes, millage, insurance, loan amount, rate, amortization, lender limits; Pro Forma interest-only years, spread, loan fee), a live link to that input and a "Matches?" check. Nothing is typed into your model.
 - Floating-rate lines are never read as a fixed rate (an info flag says why); a spread in bps and a term in months are converted with the math shown; two different values for one item are left blank with a warning. The tax bill and insurance premium are compared with the T-12 lines (info).
 - Test files from `scripts/make_intake_samples.py` (`tests/fixtures/intake/`).
+- The self-host web page takes all three too (Tax bill, Insurance quote, Loan quote fields under the offering memo). Read in memory, never stored. The hosted app doesn't show them.
+- `--docs-ai` (with your own Anthropic API key, `.[ai]`) also has Claude read them, including terms only written in sentences ("a fixed rate of 6.150%... interest only for the first 24 months") and scanned ones. Same page + exact-quote check as the OM reader. Only three conversions are allowed and each is checked against the quote: months to years, bps to a decimal, % to a decimal; "24 months" coming back as 24 years fails. A floating-rate quote is never taken as a fixed rate. Rules win; Claude fills blanks only; scanned files give warnings only. Test file `narrative-loan-quote.pdf`; fake client, no network.
 
 ### Optional AI reader for offering memos (Dec 15, 2026)
 - `oyu --om memo.pdf --om-ai` also has Claude read the OM with your own Anthropic API key (`pip install "own-your-underwriting[ai]"`). It finds facts the rules can't, like ones inside sentences. The PDF is sent to Anthropic's API under your account; nothing is sent without the flag.

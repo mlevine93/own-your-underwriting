@@ -13,7 +13,7 @@ Change a color here first, then in those three CSS places, so they never drift a
 
 ## 1. The feel in one line
 
-Plain, calm and confident. A warm off-white page, very bold tight headings with one phrase highlighted in gold, one even border on every box, chunky gold buttons with a hard black outline, a real product screenshot in a black-outlined frame right under the hero, and teal as the brand mark. Completely flat. It should feel like a sharp tool a builder made for himself, not a corporate SaaS template.
+Plain, calm and confident. A warm off-white page, very bold tight headings with one phrase in cobalt blue, one even border on every box, chunky gold buttons with a hard black outline, a real product screenshot in a black-outlined frame right under the hero, and teal as the brand mark. Completely flat. It should feel like a sharp tool a builder made for himself, not a corporate SaaS template.
 
 ## 2. Colors
 
@@ -32,7 +32,8 @@ Team source values (verified Dec 15, 2026 at [teamcolorcodes.com](https://teamco
 | `--teal` | `#006778` | Logo tile, step-number circles, bullet dots, focus ring, app links. Team teal. |
 | `--teal-dark` | `#004f5c` | Link and nav hover |
 | `--teal-tint` | `#e2f0f1` | Light teal fill for a chosen file on /try/ |
-| `--gold` | `#d7a22a` | Primary buttons (black text), the hero highlight, text selection. Team gold. |
+| `--gold` | `#d7a22a` | Primary buttons (black text), text selection. Team gold. |
+| `--blue` | `#0047ab` | Cobalt blue: the hero's key words (text color only, no fill). 7.7:1 on canvas. Mack's call, Dec 18, 2026 |
 | `--gold-dark` | `#c4901c` | Primary button hover |
 | `--gold-tint` / `--tint` | `#fbf3dc` | "Needs review" rows, picked pricing card, white-button hover, notes |
 | `--ok` | `#157f3d` | OK / ties out |
@@ -57,7 +58,7 @@ Hard rules:
 - H1: weight 850, line-height 1.12, letter-spacing -0.025em, `text-wrap: balance`; site `clamp(38px, 6.6vw, 68px)`, app `clamp(24px, 3.6vw, 30px)`.
 - H2: weight 800, site `clamp(28px, 4vw, 42px)`, app 24px.
 - H3: weight 750, 20px.
-- Hero highlight: wrap the promise in `<span class="hl">` (gold fill, 10px radius, 0.14em side padding). One per page.
+- Hero key words: wrap the promise in `<span class="hl">`: cobalt blue `#0047ab` text, no fill, no highlight box. One per page. (Replaced the gold highlight on Dec 18, 2026.)
 - Labels and buttons: weight 650 to 750. Numbers in tables and KPIs: `font-variant-numeric: tabular-nums`, right-aligned in tables.
 - Sentence case everywhere. No all-caps headings (status words like OK, CLOSE, CHECK are the exception).
 
@@ -74,7 +75,7 @@ Hard rules:
 
 - Header: sticky, canvas at 94% opacity, 1px line under it. Logo tile + "Own Your Underwriting" (weight 800, 18px) on the left, nav links (ink-2, 15px, weight 600, underline on hover) on the right. On phones the nav is one sideways-scrolling row.
 - Logo tile: 26px teal rounded square (7px radius, 1px black outline) with three bars: white, gold, white. Same drawing in the favicon and the Windows icon.
-- Hero: centered. White pill, H1 with one gold highlight, lede (ink-2, about 21px, max 650px), buttons, a short trust note, then the product screenshot in a 1px black frame with a caption bar.
+- Hero: centered. White pill, H1 with its key words in cobalt blue, lede (ink-2, about 21px, max 650px), buttons, a short trust note, then the product screenshot in a 1px black frame with a caption bar.
 - Primary button: gold fill, black text, 2px black outline, 12px radius, weight 800, 15px 28px padding; hover gold-dark; press moves down 1px. Full width on phones.
 - Secondary button: same shape, white fill, gold-tint on hover.
 - Pill ("eyebrow"): white fill, 1px line border, ink-2 text, weight 600.
@@ -88,6 +89,12 @@ Hard rules:
 - Error banner: 2px red border, light red fill, red bold text.
 - Closing call to action: white box with a 1px black outline, centered heading, gold button.
 - Footer: 1px line on top, ink-2 text.
+- Small header button (`.btn-sm`): the same button at 15px with 8px 16px padding, at the right end of the header (home: gold "Try it"; try page: white "Join the waitlist", "Waitlist" on phones). On phones it stays on the logo's line and the section links scroll sideways under it.
+- Feature row (`.row`, `.row.flip`): text on one side, a screenshot card on the other, sides swapping row to row; stacked on phones. Tall screenshots show their top part (the link opens the whole image).
+- Small card grid (`.also`): white cards with a bold title line over ink-2 text, 3 across (2 on tablets, 1 on phones).
+- Two sides (`.versus` with `.side.good` / `.side.bad`): the good side gold-tint with a 1px black outline and green check marks; the other white with red crosses. Used for "Where it stands today".
+- Note box (`.note-box`): white, 1px black outline, for the founder note.
+- Pricing plans (`.plans`, `.plan`, `.plan.pick`): cards with a big price; the picked plan has a 2px black outline and gold-tint fill. The "Proposed pricing, not final" tag sits above them.
 - Focus: 3px teal outline, 3px offset. Never remove it.
 
 ## 6. Tone of the words (the look includes the words)
@@ -100,7 +107,7 @@ Hard rules:
 
 Do:
 - Reuse the tokens. If you need a new shade, add it here first with its contrast ratio.
-- Keep one gold button per area and one gold highlight per page.
+- Keep one gold button per area and one blue phrase per page.
 - Check every new color pair for 4.5:1 (text) or 3:1 (borders, icons).
 - Check phone width (390px) for sideways scrolling before shipping.
 

@@ -50,7 +50,7 @@ const metric = (d, name) => d.summary.find((s) => s.name === name)?.value;
 test("the bundle leaves out the web servers and keeps the parser", { skip: !built && "run npm run build first" }, () => {
   const names = readZip(fs.readFileSync(path.join(VENDOR, "oyu-core.zip"))).map((e) => e.name);
   assert.ok(names.includes("oyu/browser.py") && names.includes("oyu/pipeline.py") && names.includes("openpyxl/__init__.py"));
-  assert.ok(!names.includes("oyu/web.py") && !names.includes("oyu/desktop.py"));
+  assert.ok(!names.includes("oyu/web.py") && !names.includes("oyu/desktop.py") && !names.includes("oyu/connector.py"));
   assert.ok(!names.some((n) => n.startsWith("oyu/hosted/")));
 });
 

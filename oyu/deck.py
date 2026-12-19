@@ -17,12 +17,17 @@ from .report import (
     Model,
     Table,
     _ref_span,
+    analytics_figs,
+    market_figs,
+    analytics_section,
     broker_tables,
     deal_figs,
     exit_cap_table,
     operating_table,
     present,
     two_way_tables,
+    PORT_OPS_ROWS,
+    portfolio_table,
     pro_forma_table,
     rent_roll_figs,
     review_items,
@@ -52,6 +57,8 @@ def to_pptx(m: Model) -> bytes:
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     blank = prs.slide_layouts[6]
     d = deal_figs(m)
+    port = m.is_portfolio
+    keep = (lambda figs: [f for f in figs if f.ref]) if port else (lambda figs: figs)  # noqa: E731  a portfolio has no QU rows
     prop = m.text("Summary", "B5") or "Property name not printed in the files"
     as_of, period = m.text("Summary", "B6"), m.text("Summary", "B7")
     sources: list[tuple[str, list[str]]] = []  # (slide title, refs) for the last slide
@@ -170,7 +177,7 @@ def to_pptx(m: Model) -> bytes:
                 run.text = val
                 run.font.name, run.font.size = FONT, Pt(size)
                 run.font.bold = head or (c == 0 and val in ("Net operating income", "Total income", "Net rental income",
-                                                           "Total operating expenses", "Total / average"))
+                                                           "Total operating expenses", "Total / average", "Total"))
                 run.font.color.rgb = rgb(SURFACE if head else INK)
                 tf.paragraphs[0].alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
                 tc_pr = cell._tc.get_or_add_tcPr()
@@ -212,7 +219,8 @@ def to_pptx(m: Model) -> bytes:
     text(s, Inches(0.9), Inches(4.5), Inches(11.5), Inches(1.2),
          [f"Rent roll as of {as_of or DASH}", f"Operating statement: {period or DASH}", f"Flags: {d['flags'].text}"], 14, color=INK2)
     text(s, Inches(0.9), Inches(6.7), Inches(11.5), Inches(0.4),
-         f"Built from {m.name}. No market data is included; every number traces to a cell in the model.", 10, color=INK2)
+         f"Built from {m.name}. " + ("Market figures are public data or your own market file, each with its source on the Market tab; "
+                                     if market_figs(m) else "No market data is included; ") + "every number traces to a cell in the model.", 10, color=INK2)
 
     # 2. Deal at a glance
     s = new_slide("Deal at a glance", "Price, return and debt headline numbers from the Deal Summary tab")
@@ -222,29 +230,77 @@ def to_pptx(m: Model) -> bytes:
     kpis(s, g2, Inches(4.8))
     footer(s, refs_of(*g, *g2), "Deal at a glance")
 
-    # 3. Property and rent roll
+    # 3. Property and rent roll (a portfolio: the properties side by side)
     rr = {f.label: f for f in rent_roll_figs(m)}
-    pick = [rr[k] for k in ("Total units", "Physical occupancy", "Leased %", "Average in-place rent (occupied)", "Loss-to-lease %")]
-    pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)  # fits the tile
-    s = new_slide("Property and rent roll", f"From the rent roll as of {as_of or DASH}")
-    kpis(s, pick, Inches(2.0), cols=5)
-    um = unit_mix_table(m)
-    if um:
-        table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), size=10, first_w=Inches(2.4))
-    footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
+    pt = portfolio_table(m) if port else None
+    if pt:
+        pick = [m.find("Deal Summary", "Properties"), rr["Total units"], rr["Physical occupancy"], rr["Average in-place rent (occupied)"], rr["Loss-to-lease %"]]
+        pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)
+        s = new_slide("Properties in the portfolio", "Each property from its own files, and the price and loan split across them")
+        kpis(s, pick, Inches(2.0), cols=5)
+        row_h = min(Inches(0.3), int(Inches(3.4) / (len(pt.rows) + 1)))
+        table(s, pt, Inches(0.5), Inches(3.4), Inches(12.33), row_h=row_h, size=9, first_w=Inches(3.0))
+        footer(s, refs_of(*pick, pt), "Properties in the portfolio")
+    else:
+        pick = [rr[k] for k in ("Total units", "Physical occupancy", "Leased %", "Average in-place rent (occupied)", "Loss-to-lease %")]
+        pick[3] = Fig("Avg in-place rent", pick[3].value, pick[3].ref, pick[3].number_format, True)  # fits the tile
+        s = new_slide("Property and rent roll", f"From the rent roll as of {as_of or DASH}")
+        kpis(s, pick, Inches(2.0), cols=5)
+        um = unit_mix_table(m)
+        if um:
+            # Rows 3.5" down to 6.85", clear of the footer at 7.0"; the header wraps to two lines, so it counts as 1.5 rows.
+            row_h = min(Inches(0.32), int(Inches(3.3) / (len(um.rows) + 1.5)))
+            table(s, um, Inches(0.5), Inches(3.5), Inches(12.33), row_h=row_h, size=10 if row_h >= Inches(0.27) else 8, first_w=Inches(2.4))
+        footer(s, refs_of(*pick, *([um] if um else [])), "Property and rent roll")
+
+    # 3b. Rent roll analytics
+    an_figs, an_tables = analytics_section(m)
+    if port and an_tables:
+        t = an_tables[0]
+        s = new_slide("Rent roll analytics by property", "Leasing, rollover, concessions and delinquency from each property's rent roll")
+        row_h = min(Inches(0.36), int(Inches(4.7) / (len(t.rows) + 1)))
+        table(s, t, Inches(0.5), Inches(2.0), Inches(12.33), row_h=row_h, size=10, first_w=Inches(5.0))
+        footer(s, refs_of(t), "Rent roll analytics by property")
+    elif an_figs:
+        short = {f.label: f for f in analytics_figs(m, short=True)}
+        order = ["Leased %", "Trade-out, new leases", "Trade-out, recent leases", "New leases vs in-place (90 days)",
+                 "Recent leases vs in-place (90 days)", "Rent rolling in 90 days", "Concessions burning off (12 mo)",
+                 "Top 10 share of balances owed", "A/R over 60 days (current)", "Rent MTM or past lease end"]
+        pick = [short[k] for k in order if k in short][:4]
+        s = new_slide("Rent roll analytics", "Recent leases against the same floorplan, rent rolling soon, concessions and balances owed")
+        kpis(s, pick, Inches(2.0), cols=4, h=Inches(1.05))
+        lt = an_tables[0] if an_tables else None
+        if lt:
+            row_h = min(Inches(0.3), int(Inches(3.6) / (len(lt.rows) + 1)))
+            table(s, lt, Inches(0.5), Inches(3.3), Inches(12.33), row_h=row_h, size=10 if row_h >= Inches(0.26) else 8, first_w=Inches(3.0))
+        footer(s, refs_of(*pick, *([lt] if lt else [])), "Rent roll analytics")
 
     # 4. Operations
     tf = t12_figs(m)
     s = new_slide("In-place operations", f"Operating statement {period or DASH}, mapped to standard categories")
-    ot = operating_table(m)
+    ot = operating_table(m) or (portfolio_table(m, PORT_OPS_ROWS, "Operations by property") if port else None)
     if ot:
         row_h = min(Inches(0.3), int(Inches(4.85) / (len(ot.rows) + 1)))
         table(s, ot, Inches(0.5), Inches(2.0), Inches(7.9), row_h=row_h, size=9 if len(ot.rows) <= 16 else 8,
               first_w=Inches(3.1))
-    side = [tf[2], tf[3], tf[4], tf[5]]
+    side = keep([tf[2], tf[3], tf[4], tf[5]])
     for i, f in enumerate(side):
         kpi(s, Inches(8.75), Inches(2.0) + i * Inches(1.2), Inches(4.08), Inches(1.05), f, highlight=(i == 0))
     footer(s, refs_of(*([ot] if ot else []), *side), "In-place operations")
+
+    # 4a. Market (only when market data was pulled or a market file was read)
+    mkf = market_figs(m, short=True)
+    if mkf:
+        s = new_slide("Market", "Public data for the county and your own market file; sources and years on the Market tab")
+        kpis(s, mkf[:4], Inches(2.0), cols=4, h=Inches(1.05))
+        if len(mkf) > 4:
+            kpis(s, mkf[4:8], Inches(3.35), cols=4, h=Inches(1.05))
+        if len(mkf) > 8:
+            kpis(s, mkf[8:12], Inches(4.7), cols=4, h=Inches(1.05))
+        text(s, Inches(0.5), Inches(6.1), Inches(12.3), Inches(0.6),
+             "Not a forecast and not comps: rent growth shown is what your market file prints. Public data: Census, BLS, HUD, FRED "
+             "(not endorsed by them).", 10, color=INK2, italic=True)
+        footer(s, refs_of(*mkf[:12]), "Market")
 
     # 4b. Broker vs actual (only when an offering memo was read)
     bt = broker_tables(m)
@@ -276,11 +332,13 @@ def to_pptx(m: Model) -> bytes:
             ch.has_legend = False
             ch.has_title = False
             plot = ch.plots[0]
-            plot.gap_width = 120
+            plot.gap_width = 60
             plot.has_data_labels = True
             dl = plot.data_labels
             dl.number_format, dl.number_format_is_linked = '#,##0', False
-            dl.font.size, dl.font.name, dl.font.color.rgb = Pt(9), FONT, rgb(INK)
+            dl.font.size, dl.font.name, dl.font.color.rgb = Pt(9 if n <= 6 else 8), FONT, rgb(INK)
+            # One line per label: without wrap="none", LibreOffice breaks "2,143,836" to the bar's width ("2,143,83/6").
+            dl._element.get_or_add_txPr().find(qn("a:bodyPr")).set("wrap", "none")
             ser = plot.series[0]
             ser.format.fill.solid()
             ser.format.fill.fore_color.rgb = rgb(TEAL)
@@ -294,11 +352,12 @@ def to_pptx(m: Model) -> bytes:
     footer(s, refs_of(*([pf] if pf else [])), pf_title)
 
     # 6. Debt and returns
-    s = new_slide("Debt and returns", "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
-    debt = [d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]]
+    s = new_slide("Debt and returns", "Base case from the Pro Forma tab; debt from the Portfolio tab" if port else
+                  "Base case and downside from the Pro Forma tab; debt from Quick Underwrite")
+    debt = keep([d["loan"], d["ltv"], d["debt_yield"], d["dscr"], d["max_loan"], d["binding"]])
     debt += [f for f in (d["breakeven"],) if f.ref]
     debt += [f for f in (d["equity"], d["io_years"], d["refi_proceeds"]) if f.ref]
-    rets = [f for f in (d["hold"],) if f.ref] + [d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]]
+    rets = [f for f in (d["hold"],) if f.ref] + keep([d["irr_unlev"], d["irr_lev"], d["em"], d["sale_price"], d["dn_irr"], d["dn_em"], d["dn_dscr"]])
     rets += present(d["lp_irr"], d["lp_em"], d["gp_irr"], d["gp_promote"])
     va = present(d["va_proven"], d["va_uw"])
     dt = Table("Debt", ["Debt", "Value"], [[Fig("", f.label, ""), f] for f in debt])
@@ -339,7 +398,7 @@ def to_pptx(m: Model) -> bytes:
     footer(s, ["Flags tab"], "Items to review")
 
     # 8. Deal team notes (template)
-    s = new_slide("Thesis, business plan and market", "For the deal team to write. This tool doesn't write the thesis or supply market data")
+    s = new_slide("Thesis, business plan and market", "For the deal team to write. This tool doesn't write the thesis or pick comps")
     for i, (head, hint) in enumerate((("Investment thesis", "Why this deal, why now, what has to be true"),
                                       ("Business plan", "Renovations, rent and expense changes, timing"),
                                       ("Market and comps", "Rent and sale comps, each with its source and date"))):

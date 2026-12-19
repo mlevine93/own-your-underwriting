@@ -303,7 +303,7 @@ Your files are processed in memory and never stored.</p>
                      f"<small>({n} saved line{'s' if n != 1 else ''} applied automatically; manage them on your Account page)</small></label>")
         else:
             extra = "<p class='muted' style='margin:0'>Pro and Team save your re-maps, so the next T-12 from the same manager maps itself.</p>"
-        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False))
+        return HTMLResponse(core.render_page(topbar=topbar, extra_form=extra, scrub=False, scans=False))
 
     @app.post("/api/review")
     async def review(request: Request, rent_roll: UploadFile | None = File(None), t12: UploadFile | None = File(None),
@@ -324,7 +324,7 @@ Your files are processed in memory and never stored.</p>
         if save_mapping == "1" and overrides and PLANS[team["plan"]]["saved_mappings"]:
             ov = json.loads(overrides)
             store.save_lines(team["id"], {str(k): str(v) for k, v in ov.items() if str(v) in CATEGORY_NAMES})
-        headers = {"Content-Disposition": 'attachment; filename="underwriting.xlsx"', **run_headers(store.team(team["id"]), ticket)}
+        headers = {"Content-Disposition": f'attachment; filename="{core.workbook_name(report)}"', **run_headers(store.team(team["id"]), ticket)}
         return Response(content=to_workbook(report), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=headers)
 
     @app.post("/api/fill")
@@ -335,6 +335,11 @@ Your files are processed in memory and never stored.</p>
         user, team = need(request)
         report, _, _, ticket = await hosted_run(user, team, rent_roll, t12, as_of, mapping, overrides, run_ticket, thresholds)
         return await core.fill_response(report, template, fill_map, run_headers(store.team(team["id"]), ticket))
+
+    @app.post("/api/fill/suggest")
+    async def fill_suggest(request: Request, template: UploadFile | None = File(None)):
+        need(request)  # labels only; no run is counted and nothing is kept
+        return await core.suggest_response(template)
 
     @app.post("/api/mapping")
     async def mapping_file(request: Request, mapping: UploadFile | None = File(None), overrides: str | None = Form(None)):

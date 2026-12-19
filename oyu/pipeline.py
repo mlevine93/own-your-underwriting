@@ -28,6 +28,8 @@ class Report:
     thresholds: Thresholds = DEFAULTS  # the warning thresholds this report was checked against (oyu/thresholds.py)
     om: object | None = None  # an offering memo read by oyu/om.py (OfferingMemo), shown on the Broker vs Actual tab
     docs: list = field(default_factory=list)  # tax bills, insurance and loan quotes (oyu/intake.py), on the Quotes and Bills tab
+    ar: object | None = None  # an A/R aging read by oyu/ar.py (Aging), shown on the A/R Aging tab
+    market: object | None = None  # public market data (oyu/market.py Market) and/or a firm's market file, on the Market tab
 
     @property
     def errors(self) -> list[Flag]:
@@ -45,14 +47,23 @@ def process(
     om_ai: bool = False,
     ai_client=None,
     docs: list[tuple[bytes, str, str]] | None = None,
+    docs_ai: bool = False,
+    ar: tuple[bytes, str] | None = None,
+    market=None,
+    market_file: tuple[bytes, str] | None = None,
 ) -> Report:
     with using(thresholds) as th:
         report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
-    if om:
-        _add_om(report, om, om_ai, ai_client)
-    for d in docs or []:
-        _add_doc(report, *d)
+    with using(th):  # the OM / quote / A/R checks read thresholds too (e.g. om_tax_reassess_share)
+        if om:
+            _add_om(report, om, om_ai, ai_client)
+        for d in docs or []:
+            _add_doc(report, *d, ai=docs_ai, ai_client=ai_client)
+        if ar:
+            _add_ar(report, ar)
+    if market is not None or market_file:
+        _add_market(report, market, market_file)
     changed = [t.key for t, _, c in th.rows() if c]
     if changed:
         report.flags.append(Flag("info", "rent_roll" if rent_roll else "t12", f"Your thresholds file changed {len(changed)} warning threshold(s) from our defaults: "
@@ -63,12 +74,26 @@ def process(
 def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
-    flags: list[Flag] = []
     rr_grid = pick_sheet(read_sheets(*rent_roll)) if rent_roll else None
-    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
-    units = len(rr.units) if rr else None
     t12_grid = read_grid(*t12) if t12 else None
+    report = process_grids(rr_grid, t12_grid, as_of, mapping, unit_status)
+    report.inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
+    return report
+
+
+def process_grids(rr_grid, t12_grid, as_of=None, mapping=None, unit_status=None, rr_name: tuple[str, str] | None = None,
+                  t12_name: tuple[str, str] | None = None) -> Report:
+    """The same as process(), on grids already read (oyu/portfolio.py passes one property's rows cut from a bigger file).
+    rr_name / t12_name: the property name and its cell when the caller knows it better than the title rows (a
+    'Property:' heading). Thresholds come from the caller's `using()` block. Report.inputs is left for the caller."""
+    flags: list[Flag] = []
+    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
+    if rr is not None and rr_name:
+        rr.property_name = rr_name
+    units = len(rr.units) if rr else None
     tt = parse_t12(t12_grid, units=units, mapping=mapping) if t12_grid is not None else None
+    if tt is not None and t12_name:
+        tt.property_name = t12_name
     # What the PDF reader wasn't sure of (see oyu/pdf.py); empty for Excel and CSV.
     for source, grid in (("rent_roll", rr_grid), ("t12", t12_grid)):
         flags += [Flag(sev, source, msg, ref) for sev, msg, ref in getattr(grid, "notes", [])]
@@ -90,8 +115,7 @@ def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
         flags.append(Flag("warning", "t12", f"The rent roll says '{rr.property_name[0]}' ({rr.property_name[1]}) but the T-12 says '{tt.property_name[0]}'. Check both files are for the same property.", tt.property_name[1]))
     order = {"error": 0, "warning": 1, "info": 2}
     flags.sort(key=lambda f: order.get(f.severity, 3))
-    inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
-    return Report(rr, tt, flags, metrics, checks, inputs)
+    return Report(rr, tt, flags, metrics, checks, [])
 
 
 def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_client=None) -> None:
@@ -117,17 +141,28 @@ def _add_om(report: Report, om: tuple[bytes, str], om_ai: bool = False, ai_clien
     occ = next((m.value for m in rr.result.metrics if m.name == "Physical occupancy"), None) if rr else None
     report.om = memo
     order = {"error": 0, "warning": 1, "info": 2}
-    report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ),
+    t12_lines = {}
+    if tt and not tt.partial:
+        for cat in ("taxes", "insurance"):
+            t12_lines[cat] = sum(it.total for it in tt.items if it.category == cat) or None
+        t12_lines["income"] = next((m.value for m in tt.result.metrics if m.name == "Total income (T-12)"), None)
+        t12_lines["expense"] = next((m.value for m in tt.result.metrics if m.name == "Total operating expenses (T-12)"), None)
+    report.flags = sorted(report.flags + memo.flags + compare_flags(memo, noi, len(rr.units) if rr else None, occ, t12_lines),
                           key=lambda f: order.get(f.severity, 3))
     report.inputs.append(("Offering memo", om[1], hashlib.sha256(om[0]).hexdigest(), len(om[0])))
 
 
-def _add_doc(report: Report, data: bytes, name: str, kind: str) -> None:
-    """Read a tax bill, insurance quote or loan quote (rules only). Values are shown next to the input they belong in,
-    never typed into the model."""
+def _add_doc(report: Report, data: bytes, name: str, kind: str, ai: bool = False, ai_client=None) -> None:
+    """Read a tax bill, insurance quote or loan quote (rules, then the optional AI reader in oyu/intake_ai.py). Values
+    are shown next to the input they belong in, never typed into the model."""
     from .intake import KINDS, compare_flags, read_document
 
-    doc = read_document(data, name, kind)
+    if ai:
+        from .intake_ai import read_with_ai
+
+        doc = read_with_ai(data, name, kind, ai_client)
+    else:
+        doc = read_document(data, name, kind)
     tt = report.t12
     t12_line = {}
     if tt and not tt.partial:
@@ -138,6 +173,35 @@ def _add_doc(report: Report, data: bytes, name: str, kind: str) -> None:
     report.flags = sorted(report.flags + doc.flags + compare_flags(doc, t12_line.get("taxes"), t12_line.get("insurance")),
                           key=lambda f: order.get(f.severity, 3))
     report.inputs.append((KINDS[kind], name, hashlib.sha256(data).hexdigest(), len(data)))
+
+
+def _add_ar(report: Report, ar: tuple[bytes, str]) -> None:
+    """Read the A/R aging, check each current resident against the rent roll balance, and set past-resident balances
+    next to the T-12's bad debt. Warnings only: nothing here changes a rent roll or T-12 number."""
+    from .ar import bad_debt_note, compare_rent_roll, read_ar
+
+    aging = read_ar(*ar)
+    report.ar = aging
+    extra = compare_rent_roll(aging, report.rent_roll) + bad_debt_note(aging, report.t12)
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + aging.flags + extra, key=lambda f: order.get(f.severity, 3))
+    report.inputs.append(("A/R aging", ar[1], hashlib.sha256(ar[0]).hexdigest(), len(ar[0])))
+
+
+def _add_market(report: Report, market, market_file: tuple[bytes, str] | None) -> None:
+    """Attach market data fetched beforehand (oyu/market.py fetch_market, which is the only step that goes online) and
+    read the firm's own market export. Context only: nothing here changes a rent roll or T-12 number."""
+    from .market import Market
+    from .market_file import read_market_file
+
+    mk = market if market is not None else Market()
+    if market_file:
+        mk.file = read_market_file(*market_file)
+        mk.flags = mk.flags + mk.file.flags
+        report.inputs.append(("Market file", market_file[1], hashlib.sha256(market_file[0]).hexdigest(), len(market_file[0])))
+    report.market = mk
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + mk.flags, key=lambda f: order.get(f.severity, 3))
 
 
 def _same_name(name: str) -> str:

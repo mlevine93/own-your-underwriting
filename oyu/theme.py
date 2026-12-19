@@ -60,6 +60,11 @@ td select{font-size:14px;padding:6px 8px;max-width:260px}
 .topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 18px;font-size:14px;color:var(--ink-2)}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
 .note{background:var(--gold-tint);border-radius:10px;padding:12px 14px}
+#summary-title{scroll-margin-top:16px} h3.group{font-size:17px;font-weight:800;margin:6px 0 -4px} h3.group small{margin-left:6px}
+details.more{border-top:1px solid var(--line);padding-top:10px} details.more>summary{cursor:pointer;font-weight:700;color:var(--teal);min-height:32px}
+details.more[open]>summary{margin-bottom:12px} details.more .stack{gap:14px}
+.next{background:var(--teal-tint);border:1px solid var(--teal);border-radius:12px;padding:14px 18px;margin:8px 0 0}
+.next ol{margin:6px 0 0;padding-left:20px} .next li{margin:4px 0} td .flag-why{display:block;color:var(--warn);font-size:13px;margin-top:4px}
 footer{margin-top:32px;padding-top:16px;border-top:1px solid var(--line);color:var(--ink-2);font-size:14px}
 @media (max-width:640px){main.app{padding:16px 16px 32px} form.card,.card,form#f{padding:16px} .actions button{width:100%} td select{max-width:100%}}
 </style>"""

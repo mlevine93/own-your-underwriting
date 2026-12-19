@@ -1,6 +1,13 @@
 /* The "try it in your browser" page. Builds on ../styles.css. */
 .hidden { display: none !important; }
 section.try-panel { padding-top: 12px; }
+/* The file picker sits in one black-outlined card, like the app's form card. */
+.panel { background: var(--surface); border: 1px solid var(--ink); border-radius: var(--radius); padding: 26px 28px; }
+.panel h2 { font-size: clamp(24px, 3vw, 30px); }
+.panel .drop { background: var(--canvas); }
+.panel .drop.has-file { background: var(--teal-tint); }
+.panel .note { margin-bottom: 0; }
+@media (max-width: 720px) { .panel { padding: 20px 18px; } }
 .drops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
 .drop { position: relative; display: grid; gap: 4px; padding: 20px; background: var(--surface); border: 2px dashed var(--field); border-radius: var(--radius); cursor: pointer; }
 .drop:hover, .drop.over { border-color: var(--ink); }
@@ -16,7 +23,7 @@ section.try-panel { padding-top: 12px; }
 .actions.left { justify-content: flex-start; margin-top: 18px; }
 .linkish { background: none; border: 0; padding: 10px 0; font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; color: var(--ink); min-height: 44px; }
 .btn.secondary { background: var(--surface); }
-.btn.secondary:hover { background: var(--canvas); }
+.btn.secondary:hover { background: var(--tint); }
 .status { min-height: 1.6em; font-weight: 650; margin-top: 6px; }
 .status.ok { color: var(--ok); }
 .status.err { color: var(--bad); }
@@ -45,7 +52,7 @@ section.try-panel { padding-top: 12px; }
 .res-n\/a { color: var(--ink-2); }
 .sev-error { color: var(--bad); font-weight: 700; }
 .sev-warning { color: var(--warn); font-weight: 700; }
-.proof.one { grid-template-columns: 1fr; max-width: none; margin-top: 0; }
+.try-proof .plainlist { margin-bottom: 18px; }
 
 @media (max-width: 720px) {
   .drops { grid-template-columns: minmax(0, 1fr); }
@@ -65,7 +72,9 @@ section.try-panel { padding-top: 12px; }
   .data select { max-width: 100%; }
 }
 /* A shorter hero than the home page, so the file pickers show without scrolling on a laptop. */
-section.try-hero { padding-bottom: 20px; }
+section.try-hero { padding-top: 48px; padding-bottom: 28px; }
+.try-hero .eyebrow { margin-bottom: 18px; }
+.try-hero .lede { margin-top: 18px; }
 .try-hero h1 { font-size: clamp(32px, 5.4vw, 54px); }
 .try-hero .lede { margin-bottom: 0; }
 #flags td:nth-child(-n+2), #checks td:nth-child(2) { white-space: nowrap; }

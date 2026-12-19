@@ -37,5 +37,12 @@
       116914.97,
       118200.0
     ]
+  },
+  "narrative-loan-quote.pdf": {
+    "loan_amount": 6500000,
+    "rate": 0.0615,
+    "term_years": 10,
+    "io_years": 2,
+    "amort_years": 30
   }
 }

@@ -49,7 +49,7 @@ The honest catch: the same person built the test files and wrote the fixes, so a
 
 ## What it does
 
-Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page (no OCR); see [PDFs](#pdfs) below. It gives you back one workbook:
+Give it a rent roll and a T-12 (Excel, CSV, or a text-based PDF printed from the property-management system). It handles common export shapes: title rows, two-row and merged headers, one row per lease charge, floorplan subtotals, status codes like Notice-Unrented, 13 or 24 month columns, losses printed as positives, and statements with no section headers. Real exports vary; anything it can't read with confidence is flagged. PDFs are read from the text and its position on the page; scanned PDFs are read with OCR on your computer if you install the free Tesseract program. See [PDFs](#pdfs) below. It gives you back one workbook:
 
 | Tab | What's in it |
 | --- | --- |
@@ -113,11 +113,19 @@ Optional AI reader (self-host, your own Anthropic API key): add `--om-ai` and Cl
 
 ## Tax bills, insurance and loan quotes
 
-Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick.
+Add `--tax-bill`, `--insurance-quote` or `--loan-quote` (text PDFs) and the workbook gets a "Quotes and Bills" tab: total tax, assessed value and millage; premium, insured value and deductibles; loan amount, rate or spread, interest-only years, amortization, term and the lender's limits. Each value shows its page and line, the input cell it belongs in, what that cell holds now, and whether they match. Nothing is typed in for you. A floating rate ("SOFR + 2.75%") is never read as a fixed rate, and two different totals on one bill get a warning instead of a pick. The self-host web page has the same three fields under the offering memo.
+
+Add `--ar` with an A/R aging / delinquency report (.xlsx, .csv or text PDF) and the workbook gets an "AR Aging" tab: each resident's 0-30 / 31-60 / 61-90 / over-90 balance, current residents apart from past ones (what past residents owe is mostly a future write-off), and each current resident's balance next to the rent roll balance with a "Matches rent roll?" check. Every unit, section and grand total on the report is tied out; a total that doesn't tie is an error. Nothing on that tab feeds the model.
+
+Add `--docs-ai` and Claude also reads them (your own API key, same setup and same page + quote check as `--om-ai`): terms written only in sentences, like a lender's quote letter, and scanned bills, which give warnings with pages to look at, never values. Each PDF is sent to Anthropic's API under your account.
 
 ## IC memo and deck
 
 Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.
+
+## Use it from Claude or ChatGPT
+
+`pip install -e ".[mcp]"` adds `oyu-mcp`, a local MCP server: Claude Code, Cowork or Claude Desktop (or ChatGPT in developer mode) can underwrite a deal from your files, show the flags, remap T-12 lines, save your mapping and write the IC memo. The AI picks the files and reads back our numbers, each with its cell; the math is never AI, and error flags come first. The Claude plugin is in `plugin/own-your-underwriting/`. See [docs/CONNECTOR.md](docs/CONNECTOR.md).
 
 ## Share a file safely
 
@@ -142,7 +150,9 @@ Text-based PDFs (the kind you get from "Print to PDF" or a PM system's PDF expor
 
 What it flags instead of guessing: two numbers printed so close they run together, a value that lines up with no column, text printed on top of other text, pages with no text. Totals the file prints are tied out as usual, so a column it misreads shows up as a mismatch.
 
-What it refuses: scanned PDFs and photos (no text to read; it won't guess numbers from an image) and password-protected files. Export to Excel or CSV for those.
+Scanned PDFs (a picture of the report, no text in it) are read with OCR on your own computer, once you install the free Tesseract program; nothing is uploaded. On a scan every total is tied to the cent, a rent roll's per-unit charge totals are checked, and anything OCR couldn't read cleanly is flagged instead of used. Without Tesseract a scan is refused, never guessed at. How it works, what it can't check, and how well it reads: [docs/SCANNED.md](docs/SCANNED.md).
+
+What it refuses: password-protected files, and scans when Tesseract isn't installed. Export to Excel or CSV for those.
 
 Tested so far on synthetic PDFs only (`scripts/make_pdf_samples.py`), not yet on real PM-system PDFs.
 
@@ -152,7 +162,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Scanned rent rolls and T-12s (a picture of a report, with no text in it, is refused rather than guessed at), checked values from scanned OMs, the AI reader on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), portfolio deals on the hosted app. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 

@@ -25,12 +25,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install (the build leaves the hosted version's database and billing code out of the bundle)
-        run: pip install ".[dev]" "pyinstaller==6.22.3"
+      - name: Install (the optional AI reader's library is bundled; the hosted version's database and billing code is left out)
+        run: pip install ".[dev,ai]" "pyinstaller==6.22.3"
+      # Latest build, not pinned: every Windows build from 5.0 to 5.5.3 reads the rough Wrenfield scans about the same
+      # (and a little worse than Ubuntu's 5.3.4), so an older pin gains nothing. tests/test_scanfix.py checks what must
+      # hold on any build (nothing wrong left unflagged); the Ubuntu quality numbers run only on Linux CI. docs/SCANNED.md
+      - name: Tesseract (UB Mannheim build), bundled into the app by build.py so scanned PDFs work after install
+        run: choco install tesseract -y --no-progress
       - name: Tests on Windows (LibreOffice formula checks skip here; they run on Linux)
         run: pytest -q
       - name: Build the app
         run: python packaging/windows/build.py
+        env:
+          OYU_REQUIRE_TESSERACT: "1"
       - name: Smoke test the built app
         run: python packaging/windows/smoke_test.py dist\OwnYourUnderwriting\OwnYourUnderwriting.exe
       - name: Build the installer
@@ -42,6 +49,8 @@ jobs:
           & $iscc "/DAppVersion=$v" packaging\windows\installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem dist\OwnYourUnderwriting-Setup-*.exe
+      - name: Take the system Tesseract away, so the installed app has to use its own copy
+        run: choco uninstall tesseract -y --no-progress
       - name: Install for this user, run the installed app, uninstall
         shell: pwsh
         run: |
@@ -50,6 +59,7 @@ jobs:
           $dir = "$env:LOCALAPPDATA\Programs\Own Your Underwriting"
           if (-not (Test-Path "$dir\OwnYourUnderwriting.exe")) { Write-Error "not installed to $dir"; exit 1 }
           if (-not (Test-Path "$dir\Sample files\larkspur-flats-rent-roll.xlsx")) { Write-Error "sample files missing"; exit 1 }
+          if (-not (Test-Path "$dir\tesseract\tesseract.exe")) { Write-Error "bundled Tesseract missing"; exit 1 }
           python packaging/windows/smoke_test.py "$dir\OwnYourUnderwriting.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'

@@ -132,7 +132,7 @@ def test_placeholders_and_no_market_data():
     md = to_markdown(build_memo(Model(larkspur_book(), "x.xlsx")))
     for head in ("## Recommendation", "## Investment thesis", "## Market and comps", "## Risks and items to review"):
         assert head in md
-    assert "This tool includes no market data and never estimates it." in md
+    assert "No market data was pulled for this model, and the tool never estimates it." in md
     # The sample's one warning (net rent vs rent roll) is listed for review.
     assert "Warning: Net rental income in Nov 2026" in md
 
@@ -210,8 +210,8 @@ def test_deck_slides_numbers_and_no_shadows():
     data = to_pptx(Model(larkspur_book(), "larkspur.xlsx"))
     prs = Presentation(io.BytesIO(data))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert len(prs.slides) == 9
-    for i, title in ((1, "Deal at a glance"), (4, "5-year pro forma"), (8, "Where every number comes from")):
+    assert len(prs.slides) == 10  # incl. "Rent roll analytics" after the rent roll slide
+    for i, title in ((1, "Deal at a glance"), (3, "Rent roll analytics"), (5, "5-year pro forma"), (9, "Where every number comes from")):
         assert title in texts[i]
     all_text = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     noi = round(T12["total_income"] - T12["total_expenses"])
@@ -269,7 +269,7 @@ def test_hold_period_trims_the_pro_forma_and_shows_in_memo_and_deck():
     assert "Year 8" not in md
     prs = Presentation(io.BytesIO(to_pptx(m)))
     titles = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert "7-year pro forma" in titles[4]
+    assert "7-year pro forma" in titles[5]
 
 
 @needs_lo
@@ -302,7 +302,7 @@ def test_waterfall_and_exit_cap_slide():
     assert "| LP IRR |" in md and "| GP promote earned |" in md
     prs = Presentation(io.BytesIO(to_pptx(m)))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert len(prs.slides) == 10 and "Sensitivity" in texts[6]
+    assert len(prs.slides) == 11 and "Sensitivity" in texts[7]
     cells = " ".join(c.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_table
                      for row in sh.table.rows for c in row.cells)
     assert "LP IRR" in cells and "GP IRR" in cells
@@ -344,4 +344,26 @@ def test_two_way_grid_and_value_add_rows():
     assert "Renovation premium" not in md  # both value-add rows blank in this workbook
     prs = Presentation(io.BytesIO(to_pptx(m)))
     texts = [{sh.text_frame.text for sh in s.shapes if sh.has_text_frame} for s in prs.slides]
-    assert "Sensitivity" in texts[6] and "Equity multiple by price and exit cap" in texts[6]
+    assert "Sensitivity" in texts[7] and "Equity multiple by price and exit cap" in texts[7]
+
+
+def test_deck_unit_mix_table_stays_above_the_footer():
+    """Wrenfield has 10 floorplans: the unit mix table on "Property and rent roll" must end above the footer line
+    (7.0"), not run over it (QA pass, Dec 16). Row count from samples/wrenfield-commons/ANSWER_KEY.md: 5 floorplans,
+    each Classic or Reno = 10 rows plus the total row."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from oyu.deck import to_pptx
+
+    w = ROOT / "samples" / "wrenfield-commons"
+    rep = process(rent_roll=((w / "wrenfield-commons-rent-roll.xlsx").read_bytes(), "wrenfield-commons-rent-roll.xlsx"),
+                  t12=((w / "wrenfield-commons-t12.xlsx").read_bytes(), "wrenfield-commons-t12.xlsx"))
+    prs = Presentation(io.BytesIO(to_pptx(Model(to_workbook(rep), "wrenfield.xlsx"))))
+    slide = next(s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text == "Property and rent roll" for sh in s.shapes))
+    tables = [sh for sh in slide.shapes if sh.has_table]
+    assert len(tables) == 1 and len(tables[0].table.rows) == 12  # header + 10 floorplans + total
+    t = tables[0]
+    # The header wraps to two lines, so give it 1.5 rows when checking the bottom edge.
+    bottom = t.top + sum(r.height for r in t.table.rows) + t.table.rows[1].height // 2
+    assert bottom <= Inches(6.9)

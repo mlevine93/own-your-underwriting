@@ -101,6 +101,9 @@ try {
   // Early-access prompt: the only thing it may send is the email (plus the empty bot trap).
   let sent = null;
   await page.route("**/api/waitlist", async (route) => { sent = route.request().postDataJSON(); await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); });
+  // The scanned-PDF refusal above hides the results, so run the sample again to bring them (and the prompt) back.
+  await page.click("#sample");
+  await page.waitForSelector("#out:not(.hidden)", { timeout: 60000 });
   check(await page.isVisible("#early-form"), "early-access prompt shows with the results");
   await page.fill("#early-email", "not-an-email");
   await page.click("#early-form button");

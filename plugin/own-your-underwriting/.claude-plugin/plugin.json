@@ -1,0 +1,17 @@
+{
+  "name": "own-your-underwriting",
+  "displayName": "Own Your Underwriting",
+  "version": "0.3.0",
+  "description": "Underwrite multifamily deals from a rent roll and T-12 (plus OM, A/R aging, quotes) with the open-source oyu tool: a live Excel model, flags, tie-outs and an IC memo. Claude runs the tool; the math is never AI.",
+  "author": {
+    "name": "Own Your Underwriting"
+  },
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "real estate",
+    "multifamily",
+    "underwriting",
+    "rent roll",
+    "T-12"
+  ]
+}

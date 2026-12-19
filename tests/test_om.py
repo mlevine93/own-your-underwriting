@@ -174,8 +174,8 @@ def test_memo_and_deck_show_broker_vs_actual():
             s, c = f.ref.split("!")
             assert f.value == wb[s][c].value, f.ref
     prs = Presentation(io.BytesIO(to_pptx(m)))
-    assert len(prs.slides) == 10
-    assert "Broker vs actual" in {sh.text_frame.text for sh in prs.slides[4].shapes if sh.has_text_frame}
+    assert len(prs.slides) == 11
+    assert "Broker vs actual" in {sh.text_frame.text for sh in prs.slides[5].shapes if sh.has_text_frame}
 
 
 def test_cli_om(tmp_path):

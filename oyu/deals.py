@@ -6,6 +6,7 @@ it through pipeline stages and save new versions of it. Everything lives in that
 
     <workspace>/deals.json            the list of deals, stages, notes and each version's headline numbers
     <workspace>/deals/<id>/v<n>.xlsx  the workbook you saved, one file per version
+    <workspace>/activity.jsonl        history: who saved, moved, renamed, commented on or deleted which deal, and when
 
 Only the finished workbook is kept, never the rent roll, T-12 or OM it was built from. Delete removes the deal's
 folder and its entry for real; there is no trash.
@@ -13,6 +14,10 @@ folder and its entry for real; there is no trash.
 Numbers come from the saved workbook only, read by row label the same way the IC memo reads them (report.deal_figs).
 Each one keeps its cell (e.g. "Deal Summary!B12"). A blank cell stays blank. The pipeline roll-up only adds up those
 saved numbers, and says how many deals had a blank.
+
+Teams (oyu/team.py): with a team.json in the folder, several people share these deals. Each change carries the
+person who made it (`actor`), deals have a lead and comments, and activity.jsonl keeps the history. Every
+read-modify-write holds the workspace lock (oyu/wslock.py), so two people saving at once can't lose a change.
 
 No web framework here: the web app (oyu/web.py) and the command line (`oyu-deals`) both use this module.
 """
@@ -33,9 +38,11 @@ from pathlib import Path
 from typing import Any
 
 from .report import DASH, SU, Model, NotRecalculated, deal_figs, fmt_value, recalculate
+from .wslock import locked
 
 ENV = "OYU_WORKSPACE"
 INDEX = "deals.json"
+ACTIVITY = "activity.jsonl"
 FORMAT = 1
 
 # Pipeline stages, in order. Keys are stored; names are shown.
@@ -60,7 +67,10 @@ KEPT_FIGS: list[str] = PIPELINE_FIGS + [
 ]
 
 MAX_NAME = 120
+MAX_COMPARE = 4
 MAX_NOTES = 4000
+MAX_COMMENT = 2000
+MAX_COMMENTS = 500  # per deal
 
 
 class WorkspaceError(ValueError):
@@ -75,6 +85,92 @@ def workspace_from_env() -> Path | None:
     """The workspace folder named in OYU_WORKSPACE, or None (private mode)."""
     v = os.environ.get(ENV, "").strip()
     return Path(v).expanduser() if v else None
+
+
+# ---------------------------------------------------------------- the desktop app's on/off switch
+#
+# The double-click app can turn saved deals on from the page, so nobody needs a command line. The choice is remembered
+# in a small settings file (the folder path, nothing else) so the next launch starts the same way. Only oyu-app reads
+# it; `uvicorn oyu.web:app` and the hosted app never do.
+
+SETTINGS_ENV = "OYU_SETTINGS"  # tests point this at a temp file
+DESKTOP_ENV = "OYU_DESKTOP"  # set by oyu-app only: the page may show the on/off switch
+
+
+def is_desktop() -> bool:
+    return os.environ.get(DESKTOP_ENV) == "1"
+
+
+def settings_path() -> Path:
+    v = os.environ.get(SETTINGS_ENV, "").strip()
+    if v:
+        return Path(v).expanduser()
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "Own Your Underwriting" / "settings.json"
+    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "own-your-underwriting" / "settings.json"
+
+
+def default_folder() -> Path:
+    """Where the page suggests keeping saved deals: Documents/Own Your Underwriting Deals."""
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "Own Your Underwriting Deals"
+
+
+def read_settings() -> dict:
+    try:
+        v = json.loads(settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def update_settings(**changes) -> dict:
+    """Change some desktop settings and keep the rest. Settings hold the folder path and on/off choices, nothing else."""
+    cur = read_settings()
+    cur.update(changes)
+    p = settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+    return cur
+
+
+def saved_workspace() -> Path | None:
+    """The folder the desktop app was last told to use, or None (off, or no settings file)."""
+    v = read_settings().get("workspace")
+    return Path(v) if isinstance(v, str) and v else None
+
+
+def remember_workspace(folder: Path | None) -> None:
+    """Write the on/off choice (the folder, or None for off). Never touches the deals themselves."""
+    update_settings(workspace=str(folder) if folder else None)
+
+
+def turn_on(folder: str | os.PathLike | None) -> Path:
+    """Check the folder, create it if needed, switch saved deals on for this run and remember it. Returns the folder."""
+    raw = str(folder or "").strip().strip('"')
+    path = Path(raw).expanduser() if raw else default_folder()
+    if not path.is_absolute():
+        raise WorkspaceError("Type the full folder path, like C:\\Users\\you\\Documents\\Deals.")
+    if path.exists() and not path.is_dir():
+        raise WorkspaceError(f"{path} is a file, not a folder.")
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".oyu-write-check"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as e:
+        raise WorkspaceError(f"Can't save to {path} ({type(e).__name__}). Pick another folder.") from None
+    path = path.resolve()
+    os.environ[ENV] = str(path)
+    remember_workspace(path)
+    return path
+
+
+def turn_off() -> None:
+    """Switch saved deals off for this run and the next launches. The folder and its deals stay where they are."""
+    os.environ.pop(ENV, None)
+    remember_workspace(None)
 
 
 def _slug(name: str) -> str:
@@ -92,6 +188,77 @@ def _check_stage(stage: str) -> str:
     if stage not in STAGE_NAMES:
         raise WorkspaceError(f"Pick a stage: {', '.join(STAGE_NAMES.values())}.")
     return stage
+
+
+def _who(actor: dict | None) -> dict:
+    """The person as stored with a change: id and name at the time (a later rename or removal doesn't rewrite history)."""
+    if not actor:
+        return {"who": None, "who_id": None}
+    return {"who": actor.get("name"), "who_id": actor.get("id")}
+
+
+def log_activity(root: str | os.PathLike, actor: dict | None, what: str, detail: str, deal: dict | None = None,
+                 notify: list[str] | None = None, text: str | None = None) -> dict:
+    """Add one line to the workspace history. Never holds numbers from the files, only what someone did.
+    notify = member ids this line is for (an @mention, being made lead): it shows in their inbox. text = the whole
+    comment, kept only on lines that notify someone, so the inbox can show it."""
+    entry = {"at": _now(), **_who(actor), "what": what, "detail": detail[:500]}
+    if deal:
+        entry["deal_id"], entry["deal_name"] = deal["id"], deal["name"]
+    me = (actor or {}).get("id")
+    notify = [i for i in dict.fromkeys(notify or []) if i and i != me]
+    if notify:
+        entry["notify"] = notify
+        if text:
+            entry["text"] = text[:MAX_COMMENT]
+    root = Path(root).expanduser()
+    with locked(root):
+        with open(root / ACTIVITY, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def find_mentions(text: str, members: list[dict]) -> list[str]:
+    """Member ids named with @ in a comment: "@Avery Analyst" (full name), or "@Avery" when only one person on the
+    team has that first name. Case is ignored. A name that fits nobody, or more than one person, alerts no one."""
+    names = [(m["id"], m["name"].lower()) for m in members if m.get("name")]
+    firsts: dict[str, list[str]] = {}
+    for mid, n in names:
+        firsts.setdefault(n.split()[0], []).append(mid)
+    low, out = text.lower(), []
+    for at in re.finditer(r"(?:^|(?<=[\s(\[,;:]))@", low):
+        rest = low[at.end():]
+        full = [(len(n), mid) for mid, n in names if rest.startswith(n) and not rest[len(n):len(n) + 1].isalnum()]
+        if full:
+            out.append(max(full)[1])
+            continue
+        w = re.match(r"[\w'-]+", rest)
+        if w and len(firsts.get(w.group(0), [])) == 1:
+            out.append(firsts[w.group(0)][0])
+    return list(dict.fromkeys(out))
+
+
+def inbox(root: str | os.PathLike, member_id: str, seen_at: str = "", limit: int = 50) -> dict:
+    """What's for one person (mentions, deals they were made lead on), newest first, and how many are new."""
+    items = [e for e in read_activity(root, limit=500) if member_id in (e.get("notify") or [])]
+    return {"items": items[:limit], "unread": sum(1 for e in items if e["at"] > (seen_at or ""))}
+
+
+def read_activity(root: str | os.PathLike, deal_id: str | None = None, limit: int = 50) -> list[dict]:
+    """Newest first. A damaged line is skipped, not fatal."""
+    p = Path(root).expanduser() / ACTIVITY
+    if not p.exists():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(e, dict) and (deal_id is None or e.get("deal_id") == deal_id):
+            out.append(e)
+    out.reverse()
+    return out[: max(1, min(limit, 500))]
 
 
 @dataclass
@@ -167,6 +334,8 @@ class Workspace:
             d = dict(d)
             d["latest"] = d["versions"][-1] if d.get("versions") else None
             d["stage_name"] = STAGE_NAMES.get(d.get("stage"), d.get("stage", ""))
+            d.setdefault("lead", "")
+            d.setdefault("comments", [])
             out.append(d)
         out.sort(key=lambda d: d.get("updated_at", ""), reverse=True)
         return out
@@ -194,7 +363,7 @@ class Workspace:
     # -- changing
 
     def save(self, data: bytes, filename: str = "underwriting.xlsx", name: str | None = None, stage: str | None = None,
-             deal_id: str | None = None, recalc: bool = False) -> dict:
+             deal_id: str | None = None, recalc: bool = False, actor: dict | None = None) -> dict:
         """Save a finished workbook. A new deal, or (with deal_id) a new version of one. Returns the deal.
 
         The workbook must be one this tool made, with saved results (open and save it in Excel first), so the numbers
@@ -210,65 +379,135 @@ class Workspace:
             data = fixed  # keep the recalculated file, so the saved copy matches the numbers we keep
             m = Model(data, filename)
         snap = snapshot(m)
-        stored = data
-        idx = self._load()
-        now = _now()
-        if deal_id:
-            d = self._find(idx, deal_id)
-            n = max((v["n"] for v in d["versions"]), default=0) + 1
-            if name:
-                d["name"] = _clean_name(name) or d["name"]
-            if stage:
-                d["stage"] = _check_stage(stage)
-        else:
-            stage = _check_stage(stage or "screening")
-            shown = _clean_name(name) or _clean_name(snap.property_name) or "Untitled deal"
-            taken = {x["id"] for x in idx["deals"]}
-            deal_id = f"{_slug(shown)}-{secrets.token_hex(3)}"
-            while deal_id in taken:
+        with locked(self.root):
+            idx = self._load()
+            now = _now()
+            if deal_id:
+                d = self._find(idx, deal_id)
+                n = max((v["n"] for v in d["versions"]), default=0) + 1
+                if name:
+                    d["name"] = _clean_name(name) or d["name"]
+                if stage:
+                    d["stage"] = _check_stage(stage)
+            else:
+                stage = _check_stage(stage or "screening")
+                shown = _clean_name(name) or _clean_name(snap.property_name) or "Untitled deal"
+                taken = {x["id"] for x in idx["deals"]}
                 deal_id = f"{_slug(shown)}-{secrets.token_hex(3)}"
-            d = {"id": deal_id, "name": shown, "stage": stage, "notes": "", "created_at": now, "versions": []}
-            idx["deals"].append(d)
-            n = 1
-        folder = self._deal_dir(deal_id)
-        folder.mkdir(parents=True, exist_ok=True)
-        fname = f"v{n}.xlsx"
-        (folder / fname).write_bytes(stored)
-        d["versions"].append({"n": n, "file": fname, "saved_at": now, "source_name": os.path.basename(filename)[:200],
-                              "property_name": snap.property_name, "figs": snap.figs})
-        d["updated_at"] = now
-        try:
+                while deal_id in taken:
+                    deal_id = f"{_slug(shown)}-{secrets.token_hex(3)}"
+                d = {"id": deal_id, "name": shown, "stage": stage, "notes": "", "created_at": now, "versions": [],
+                     "lead": (actor or {}).get("id") or "", "comments": [], "created_by": _who(actor)["who"]}
+                idx["deals"].append(d)
+                n = 1
+            folder = self._deal_dir(deal_id)
+            folder.mkdir(parents=True, exist_ok=True)
+            fname = f"v{n}.xlsx"
+            (folder / fname).write_bytes(data)
+            d["versions"].append({"n": n, "file": fname, "saved_at": now, "source_name": os.path.basename(filename)[:200],
+                                  "property_name": snap.property_name, "figs": snap.figs, "saved_by": _who(actor)["who"]})
+            d["updated_at"] = now
+            try:
+                self._save(idx)
+            except BaseException:
+                (folder / fname).unlink(missing_ok=True)
+                raise
+            if n == 1:
+                log_activity(self.root, actor, "deal_saved", f"saved a new deal at {STAGE_NAMES[d['stage']]}", d)
+            else:
+                log_activity(self.root, actor, "version_saved", f"saved version {n}", d)
+        return self.get(deal_id)
+
+    def update(self, deal_id: str, stage: str | None = None, name: str | None = None, notes: str | None = None,
+               lead: str | None = None, actor: dict | None = None, lead_name: str | None = None) -> dict:
+        """Change a deal's stage, name, notes or lead (a member id; "" = nobody). lead_name is the member's name, for
+        the history line; the web app checks the id is on the team."""
+        with locked(self.root):
+            idx = self._load()
+            d = self._find(idx, deal_id)
+            changes = []
+            if stage is not None:
+                new = _check_stage(stage)
+                if new != d.get("stage"):
+                    changes.append(("stage", f"moved it from {STAGE_NAMES.get(d.get('stage'), d.get('stage'))} to {STAGE_NAMES[new]}"))
+                d["stage"] = new
+            if name is not None:
+                n = _clean_name(name)
+                if not n:
+                    raise WorkspaceError("A deal needs a name.")
+                if n != d["name"]:
+                    changes.append(("renamed", f"renamed it from {d['name']} to {n}"))
+                d["name"] = n
+            if notes is not None:
+                if notes[:MAX_NOTES] != d.get("notes", ""):
+                    changes.append(("notes", "edited the notes"))
+                d["notes"] = notes[:MAX_NOTES]
+            if lead is not None:
+                lead = lead.strip()
+                if lead and not re.fullmatch(r"[a-f0-9]{8}", lead):
+                    raise WorkspaceError("Unknown person.")
+                if lead != d.get("lead", ""):
+                    changes.append(("lead", f"made {lead_name or 'someone'} the lead" if lead else "cleared the lead"))
+                d["lead"] = lead
+            d["updated_at"] = _now()
             self._save(idx)
-        except BaseException:
-            (folder / fname).unlink(missing_ok=True)
-            raise
+            for what, detail in changes:
+                log_activity(self.root, actor, what, detail, d, notify=[lead] if what == "lead" and lead else None)
         return self.get(deal_id)
 
-    def update(self, deal_id: str, stage: str | None = None, name: str | None = None, notes: str | None = None) -> dict:
-        idx = self._load()
-        d = self._find(idx, deal_id)
-        if stage is not None:
-            d["stage"] = _check_stage(stage)
-        if name is not None:
-            n = _clean_name(name)
-            if not n:
-                raise WorkspaceError("A deal needs a name.")
-            d["name"] = n
-        if notes is not None:
-            d["notes"] = notes[:MAX_NOTES]
-        d["updated_at"] = _now()
-        self._save(idx)
+    def comment(self, deal_id: str, text: str, actor: dict | None = None, members: list[dict] | None = None) -> dict:
+        """Add a comment to a deal. Returns the deal. With the team's members, @names in it alert those people
+        (their inbox, and email when the server has it set up); the alerted ids are on the comment as `mentions`."""
+        text = (text or "").strip()
+        if not text:
+            raise WorkspaceError("Write something first.")
+        if len(text) > MAX_COMMENT:
+            raise WorkspaceError(f"Keep a comment under {MAX_COMMENT:,} characters.")
+        with locked(self.root):
+            idx = self._load()
+            d = self._find(idx, deal_id)
+            cs = d.setdefault("comments", [])
+            if len(cs) >= MAX_COMMENTS:
+                raise WorkspaceError(f"This deal has {MAX_COMMENTS} comments, the most it can keep. Delete some first.")
+            mentions = find_mentions(text, members or [])
+            c = {"id": secrets.token_hex(4), "at": _now(), **_who(actor), "text": text, "mentions": mentions}
+            cs.append(c)
+            d["updated_at"] = c["at"]
+            self._save(idx)
+            short = text if len(text) <= 80 else text[:77] + "..."
+            log_activity(self.root, actor, "comment", f"commented: {short}", d, notify=mentions, text=text)
         return self.get(deal_id)
 
-    def delete(self, deal_id: str) -> None:
+    def delete_comment(self, deal_id: str, comment_id: str, actor: dict | None = None, any_comment: bool = True) -> dict:
+        """Remove a comment. any_comment=False (editors and viewers on a team) = only your own."""
+        with locked(self.root):
+            idx = self._load()
+            d = self._find(idx, deal_id)
+            c = next((x for x in d.get("comments", []) if x["id"] == comment_id), None)
+            if c is None:
+                raise WorkspaceError("That comment is gone already.")
+            if not any_comment and (not actor or c.get("who_id") != actor.get("id")):
+                raise WorkspaceError("You can delete only your own comments.")
+            d["comments"].remove(c)
+            self._save(idx)
+            log_activity(self.root, actor, "comment_deleted",
+                         "deleted a comment" + (f" by {c['who']}" if c.get("who") and c.get("who_id") != (actor or {}).get("id") else ""), d)
+        return self.get(deal_id)
+
+    def delete(self, deal_id: str, actor: dict | None = None) -> None:
         """Remove the deal and every saved version of its workbook. Real delete: no trash, no undo."""
-        idx = self._load()
-        d = self._find(idx, deal_id)
-        idx["deals"].remove(d)
-        self._save(idx)
-        folder = self._deal_dir(deal_id)
-        if folder.exists():
-            shutil.rmtree(folder)
+        with locked(self.root):
+            idx = self._load()
+            d = self._find(idx, deal_id)
+            idx["deals"].remove(d)
+            self._save(idx)
+            folder = self._deal_dir(deal_id)
+            if folder.exists():
+                shutil.rmtree(folder)
+            log_activity(self.root, actor, "deal_deleted", f"deleted the deal and its {len(d['versions'])} saved version(s)", d)
+
+    def activity(self, deal_id: str | None = None, limit: int = 50) -> list[dict]:
+        return read_activity(self.root, deal_id, limit)
 
     # -- roll-up and export
 
@@ -323,6 +562,37 @@ class Workspace:
             w.writerow(row)
         return out.getvalue()
 
+    def compare(self, deal_ids: list[str]) -> dict:
+        """Two to four deals side by side: one row per kept number, one column per deal (its latest version). Each cell
+        is the saved figure with its cell, or None when that deal's workbook doesn't have the row."""
+        ids = list(dict.fromkeys(i for i in deal_ids if i))
+        if not 2 <= len(ids) <= MAX_COMPARE:
+            raise WorkspaceError(f"Pick 2 to {MAX_COMPARE} deals to compare.")
+        ds = [self.get(i) for i in ids]
+        rows = []
+        for k in KEPT_FIGS:
+            cells = [((d["latest"] or {}).get("figs") or {}).get(k) for d in ds]
+            label = next((c["label"] for c in cells if c), k)
+            rows.append({"key": k, "label": label, "cells": cells})
+        head = [{"id": d["id"], "name": d["name"], "stage_name": d["stage_name"], "version": (d["latest"] or {}).get("n")} for d in ds]
+        return {"deals": head, "rows": rows}
+
+    def compare_csv(self, deal_ids: list[str]) -> str:
+        c = self.compare(deal_ids)
+        out = io.StringIO()
+        w = csv.writer(out)
+        hdr = ["Line"]
+        for d in c["deals"]:
+            hdr += [f"{d['name']} (v{d['version']}, {d['stage_name']})", "Cell"]
+        w.writerow(hdr)
+        for r in c["rows"]:
+            row = [r["label"]]
+            for cell in r["cells"]:
+                v = (cell or {}).get("value")
+                row += ["" if v is None else v, (cell or {}).get("ref", "")]
+            w.writerow(row)
+        return out.getvalue()
+
 
 def _num(f: dict | None) -> float | None:
     if not f:
@@ -355,6 +625,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--stage", help="default: screening for a new deal, unchanged for a new version", choices=[k for k, _ in STAGES])
     a.add_argument("--deal", help="deal id: save as a new version of this deal")
     sub.add_parser("list", help="show the pipeline")
+    c = sub.add_parser("compare", help="2 to 4 deals side by side (latest versions), as a CSV")
+    c.add_argument("deals", nargs="+")
+    c.add_argument("--out", help="file to write (default: print it)")
     s = sub.add_parser("stage", help="move a deal to another stage")
     s.add_argument("deal")
     s.add_argument("stage", choices=[k for k, _ in STAGES])
@@ -396,6 +669,13 @@ def main(argv: list[str] | None = None) -> int:
             if ds:
                 print(f"Active: {ru['active']} deal(s), {ru['units']:,.0f} units, {money(ru['price'])} in price"
                       + (f" ({ru['price_blank']} with no price yet)" if ru["price_blank"] else ""))
+        elif args.cmd == "compare":
+            text = ws.compare_csv(args.deals)
+            if args.out:
+                Path(args.out).write_text(text, encoding="utf-8", newline="")
+                print(f"Wrote {args.out}")
+            else:
+                sys.stdout.write(text)
         elif args.cmd == "stage":
             d = ws.update(args.deal, stage=args.stage)
             print(f"{d['name']} is now {d['stage_name']}.")

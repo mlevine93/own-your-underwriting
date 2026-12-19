@@ -10,13 +10,16 @@ Rules:
 
 from __future__ import annotations
 
+import copy
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
 from .coa import CATEGORIES, CATEGORY_GROUP, CATEGORY_NAMES, DEDUCTIONS, DEFAULT_MAPPING, Mapping, normalize_label
 from .header import find_property_name
 from .model import Flag, Metric, Result
+from . import scanfix
 from .readers import Cell, Grid
 from .thresholds import current
 
@@ -287,6 +290,8 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                              "(12 for a true T-12); fewer months say too little about a year to annualize. Export more months if the property has them.")
         raise ValueError("Couldn't find the month columns in the T-12 header row (e.g. Jan 2026 ... Dec 2026).")
     h_idx, month_cols, total_col, skipped_cols = found
+    # Totals tie within $1 (exports round), or to the cent for a scan, where a $1 gap is a misread digit (oyu/ocr.py).
+    tie_tol = getattr(grid, "tie_tolerance", 1.0)
     header = grid[h_idx]
     if skipped_cols:
         flags.append(Flag("info", "t12", f"Actual and budget/variance columns side by side: read the {len(month_cols)} actual month columns and left out {len(skipped_cols)} budget/variance column(s) (e.g. '{header[skipped_cols[0]].text}').", header[skipped_cols[0]].ref))
@@ -316,6 +321,17 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
                           f"Totals are labeled {period}; the yearly figures are {period} x 12/{n_mo} ('{annual}'). Seasonal lines (utilities, snow, "
                           "turnover, taxes and insurance paid in lumps) can make that wrong. Get the full 12 months before relying on it.", header[month_cols[0]].ref))
     label_col, account_col = _label_col(grid, h_idx + 1, month_cols[0])
+    if getattr(grid, "scanned", False) and total_col is not None:
+        # A scan: fix misread cells only where the report's own totals prove the value (oyu/scanfix.py), on a copy.
+        grid = copy.copy(grid)
+        grid[:] = [list(row) for row in grid]
+        fixed = scanfix.repair_t12(grid, h_idx + 1, month_cols, total_col, label_col, SUBTOTAL_START)
+        for label, fixes in fixed:
+            flags.append(Flag("warning", "t12", scanfix.describe(label, fixes), fixes[0].ref))
+        if fixed:
+            n = sum(len(f) for _, f in fixed)
+            flags.append(Flag("info", "t12", f"Scan clean-up: {n} misread number(s) on {len(fixed)} line(s) were corrected from the report's own "
+                              "totals (each listed). Anything the totals can't prove was left as read and stays flagged."))
 
     items: list[LineItem] = []
     section: str | None = None
@@ -385,7 +401,7 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
         computed = sum(months)
         file_total = row[total_col].number if total_col is not None and total_col < len(row) else None
         total_ref = row[total_col].ref if total_col is not None and total_col < len(row) else ""
-        if file_total is not None and abs(file_total - computed) > 1.0:
+        if file_total is not None and abs(file_total - computed) > tie_tol:
             flags.append(Flag("error", "t12", f"'{label}': {n_mo} months sum to {computed:,.2f} but the file's total says {file_total:,.2f}. Using the sum of months.", total_ref))
 
         line_section = section
@@ -412,6 +428,16 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             flags.append(Flag("error", "t12", f"'{label}' couldn't be mapped ({reason}); excluded from NOI until mapped.", row[label_col].ref))
         elif category.startswith("unmapped"):
             flags.append(Flag("warning", "t12", f"'{label}' didn't match any rule; counted in {CATEGORY_NAMES[category]} so NOI still ties. Map it on the review screen or in a mapping file (oyu --export-mapping).", row[label_col].ref))
+
+        if category == "one_time":
+            side = {"income": "income", "expense": "expense"}.get(line_section or "")
+            if side:
+                flags.append(Flag("warning", "t12", f"'{label}' ({computed:,.0f}) is set aside as one-time: it stays in the tie-out to the file's own "
+                                  f"{'total income' if side == 'income' else 'total expenses'}, but it's left out of NOI and everything built on it. "
+                                  "Make sure it really won't recur.", row[label_col].ref))
+            else:
+                flags.append(Flag("warning", "t12", f"'{label}' is set aside as one-time, but the file doesn't say whether it's income or an expense, "
+                                  "so the tie-out to the file's totals leaves it out. Check the tie-out.", row[label_col].ref))
 
         items.append(LineItem(label, account, line_section, category, reason, months, computed, file_total, row[label_col].ref, refs, total_ref))
 
@@ -471,10 +497,33 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
             whole = f"the 12 months total {pace:,.0f}" if n_mo == 12 else f"the {n_mo} months annualize to {pace:,.0f}"
             flags.append(Flag("warning", "t12", f"'{it.label}': last 3 months x 4 = {t3_line:,.0f}, but {whole}. Paid unevenly or a one-off? Check before relying on T-3 annualized for this line.", it.row_ref))
 
+    # A flat line (taxes, a contract) that's the same every month but one or two: a true-up, credit or one-off the
+    # 12-month total carries. Facts only (which month, how far off); the number itself is never changed.
+    odd_share = th["t12_odd_month_share"]
+    if odd_share is not None and n_mo >= 6:
+        for it in items:
+            if not it.category or CATEGORY_GROUP[it.category] not in ("income", "expense") or not it.total:
+                continue
+            vals = [round(v or 0.0, 2) for v in it.months]
+            usual, count = Counter(vals).most_common(1)[0]
+            odd = [i for i, v in enumerate(vals) if v != usual]
+            if usual == 0 or count < n_mo - 2 or not odd:
+                continue
+            big = [i for i in odd if abs(vals[i] - usual) > max(odd_share * abs(usual), th["t12_t3_swing_floor_dollars"])]
+            if not big:
+                continue
+            what = "; ".join(f"{month_labels[i]} is {vals[i]:,.0f} ({vals[i] - usual:+,.0f})" for i in big)
+            flags.append(Flag("warning", "t12", f"'{it.label}' is {usual:,.0f} in {count} of {n_mo} months, but {what}. "
+                              "A true-up, credit or one-off? Normalize it before underwriting this line.", it.row_ref))
+
     _loss_checks(items, n_mo, P, th, flags)
 
     noi_t12 = income_t12 - expense_t12
     noi_t3 = income_t3 - expense_t3
+    # One-time lines the user set aside: out of NOI, but still part of the file's own printed totals.
+    ot_inc = sum(i.total for i in items if i.category == "one_time" and i.section == "income")
+    ot_exp = sum(i.total for i in items if i.category == "one_time" and i.section == "expense")
+    n_ot = sum(1 for i in items if i.category == "one_time")
     item_span = f"{len(items)} line items, {items[0].row_ref} to {items[-1].row_ref}"
     m = result.metrics
     nri = [i for i in items if i.category == "gpr" or i.category in DEDUCTIONS]
@@ -503,17 +552,22 @@ def parse_t12(grid: Grid, units: int | None = None, mapping: Mapping | None = No
     if units:
         m.append(Metric(f"NOI per unit ({annual})", noi_t12 * factor / units, f"NOI ({annual}) / {units} units from the rent roll"))
         m.append(Metric(f"Operating expenses per unit ({annual})", expense_t12 * factor / units, f"Operating expenses ({annual}) / {units} units"))
+    if n_ot:
+        m.append(Metric(f"One-time income set aside ({P})", ot_inc, "Income lines you marked one-time; in the file's total income, not in NOI" + ann_note))
+        m.append(Metric(f"One-time expenses set aside ({P})", ot_exp, "Expense lines you marked one-time; in the file's total expenses, not in NOI" + ann_note))
     below = sum(i.total for i in items if i.category == "below_line")
     if below:
         m.append(Metric(f"Below-NOI items ({P})", below, "Capex, reserves, debt service and non-operating lines; not in NOI" + ann_note))
 
-    for key, label, computed in (("income", "Total income", income_t12), ("expense", "Total operating expenses", expense_t12), ("noi", "NOI", noi_t12)):
+    with_ot = f", counting the {n_ot} one-time line(s) you set aside" if n_ot else ""
+    for key, label, computed in (("income", "Total income", income_t12 + ot_inc), ("expense", "Total operating expenses", expense_t12 + ot_exp),
+                                 ("noi", "NOI", noi_t12 + ot_inc - ot_exp)):
         if key in file_tot:
             ft, ref = file_tot[key]
-            if abs(ft - computed) > 1.0:
-                flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f} (difference {computed - ft:,.2f}).", ref))
+            if abs(ft - computed) > tie_tol:
+                flags.append(Flag("error", "t12", f"{label} doesn't tie: file says {ft:,.2f}, mapped lines sum to {computed:,.2f}{with_ot} (difference {computed - ft:,.2f}).", ref))
             else:
-                flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}).", ref))
+                flags.append(Flag("info", "t12", f"{label} ties to the file's own total ({ft:,.2f}){with_ot}.", ref))
     if "noi" not in file_tot:
         flags.append(Flag("info", "t12", "The file has no NOI row to tie out against."))
 

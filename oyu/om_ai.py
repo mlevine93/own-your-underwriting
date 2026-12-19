@@ -134,8 +134,8 @@ def check(item: dict, pages: list[str], pct: bool = False) -> str | None:
     return None
 
 
-def ask_claude(data: bytes, client=None) -> dict:
-    """One request: the PDF plus the prompt; JSON back in the schema above."""
+def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str | None = None) -> dict:
+    """One request: the PDF plus the prompt; JSON back in the schema (the OM's unless another is given)."""
     if client is None:
         try:
             import anthropic
@@ -148,15 +148,19 @@ def ask_claude(data: bytes, client=None) -> dict:
             max_tokens=16000,
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
-            output_config={"format": {"type": "json_schema", "schema": SCHEMA}},
+            output_config={"format": {"type": "json_schema", "schema": schema or SCHEMA}},
             messages=[{"role": "user", "content": [
                 {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
                                                 "data": base64.standard_b64encode(data).decode("ascii")}},
-                {"type": "text", "text": PROMPT},
+                {"type": "text", "text": prompt or PROMPT},
             ]}],
         )
     except Exception as e:  # the SDK's typed errors, named for the user without a traceback
         name = type(e).__name__
+        if isinstance(e, TypeError) and "authentication" in str(e).lower():
+            # The SDK raises a bare TypeError, before sending anything, when no key or login is set up.
+            raise OmAiError("The AI reader has no API key, so nothing was sent. Set ANTHROPIC_API_KEY "
+                            "(or run `ant auth login`) and try again.") from e
         hint = {"AuthenticationError": "Set ANTHROPIC_API_KEY (or run `ant auth login`) and try again.",
                 "PermissionDeniedError": "Your API key isn't allowed to use this model.",
                 "RateLimitError": "The API is rate limiting this key; try again in a minute.",
