@@ -10,7 +10,7 @@
       ]
     },
     {
-      "source": "/(shots/.*|favicon\\.svg|favicon\\.ico|apple-touch-icon\\.png)",
+      "source": "/(og\\.png|shots/.*|favicon\\.svg|favicon\\.ico|apple-touch-icon\\.png)",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=604800" }
       ]
