@@ -18,6 +18,7 @@ from datetime import date
 from pathlib import Path
 
 from .coa import DEFAULT_MAPPING, load_mapping
+from .pipeline import count_words
 
 
 def safe_name(name: str, fallback: str) -> str:
@@ -106,7 +107,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{f.severity}] {prop}: {f.message} {f.ref}")
     for w in written:
         print(f"Wrote {w}")
-    print(f"{len(pf.properties)} properties, {len(pf.errors)} errors, {sum(f.severity == 'warning' for _, f in pf.all_flags)} warnings")
+    n = len(pf.properties)
+    print(f"{n} {'property' if n == 1 else 'properties'}, "
+          f"{count_words(len(pf.errors), sum(f.severity == 'warning' for _, f in pf.all_flags))}")
     return 1 if pf.errors else 0
 
 

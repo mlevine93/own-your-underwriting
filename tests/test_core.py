@@ -715,3 +715,9 @@ def test_cli_says_one_warning_on_the_sample(tmp_path, capsys):
     out = tmp_path / "u.xlsx"
     assert main([str(SAMPLES / "larkspur-flats-rent-roll.xlsx"), str(SAMPLES / "larkspur-flats-t12.xlsx"), "--out", str(out)]) == 0
     assert "(0 errors, 1 warning)" in capsys.readouterr().out
+
+
+def test_count_words_singular_and_plural():
+    from oyu.pipeline import count_words
+    assert count_words(1, 0) == "1 error, 0 warnings"
+    assert count_words(2, 1) == "2 errors, 1 warning"
