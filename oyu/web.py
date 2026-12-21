@@ -15,7 +15,8 @@ import re
 from datetime import date
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 from starlette.formparsers import MultiPartParser
 
 from . import __version__
@@ -28,10 +29,13 @@ from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_pa
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
 MAX_REQUEST_BYTES = 3 * MAX_BYTES + 1024 * 1024
+# A portfolio request (/api/portfolio...) carries up to this many rent roll and T-12 files together.
+MAX_PORTFOLIO_FILES = 12
+MAX_PORTFOLIO_BYTES = MAX_PORTFOLIO_FILES * MAX_BYTES + 1024 * 1024
 
 # Starlette writes any uploaded file over 1 MB to a temp file on disk. Raise that line above the
 # largest request we accept, so an upload always stays in memory (UploadLimit below enforces the cap).
-MultiPartParser.spool_max_size = MAX_REQUEST_BYTES + 1
+MultiPartParser.spool_max_size = max(MAX_REQUEST_BYTES, MAX_PORTFOLIO_BYTES) + 1
 
 
 class UploadLimit:
@@ -52,8 +56,9 @@ class UploadLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
             return await self.app(scope, receive, send)
+        cap = MAX_PORTFOLIO_BYTES if scope.get("path", "").startswith(("/api/portfolio", "/api/deals/from-portfolio")) and self.max_bytes == MAX_REQUEST_BYTES else self.max_bytes
         length = dict(scope.get("headers") or []).get(b"content-length")
-        if length is not None and length.isdigit() and int(length) > self.max_bytes:
+        if length is not None and length.isdigit() and int(length) > cap:
             return await self._too_big()(scope, receive, send)
         chunks, total, more = [], 0, True
         while more:
@@ -62,7 +67,7 @@ class UploadLimit:
                 return
             body = message.get("body", b"")
             total += len(body)
-            if total > self.max_bytes:
+            if total > cap:
                 return await self._too_big()(scope, receive, send)
             chunks.append(body)
             more = message.get("more_body", False)
@@ -81,6 +86,81 @@ class UploadLimit:
 app = FastAPI(title="Own Your Underwriting", version=__version__)
 app.add_middleware(UploadLimit)
 
+
+# ---------------------------------------------------------------- team sign-in (self-host, only with a team.json)
+#
+# No team (the default, and always on the hosted app's own routes): nothing here runs. With a team in the workspace
+# folder (oyu-team init), every page and API asks for a signed-in member first, except the sign-in page itself and
+# /health. Sign-in is a one-time link the team's owner makes (oyu/team.py); the browser then holds a session cookie.
+
+TEAM_COOKIE = "oyu_session"
+OPEN_PATHS = {"/signin", "/api/team/signin", "/api/team/local-signin", "/health",
+              "/auth/google/start", "/auth/google/callback", "/auth/microsoft/start", "/auth/microsoft/callback"}
+
+
+def _team():
+    """The workspace's Team when it has one, else None."""
+    from .deals import workspace_from_env
+    from .team import Team
+
+    root = workspace_from_env()
+    if root is None:
+        return None
+    t = Team(root)
+    return t if t.exists() else None
+
+
+@app.middleware("http")
+async def team_gate(request: Request, call_next):
+    team = _team()
+    request.state.member = None
+    if team is None:
+        if _is_deals_path(request.url.path) and not _local(request):
+            # Saved deals with no team have no sign-in, so they're for this computer only. Sharing them over a network
+            # without a team would let anyone who can reach the server read and delete them.
+            return JSONResponse({"detail": "Saved deals on a shared server need a team, so everyone signs in. "
+                                 "Run oyu-team init on the server (docs/TEAMS.md)."}, 403)
+        return await call_next(request)
+    if request.url.path in OPEN_PATHS:
+        return await call_next(request)
+    try:
+        member = await run_in_threadpool(team.session, request.cookies.get(TEAM_COOKIE))
+    except ValueError:  # team.json can't be read: say so, don't let anyone in
+        return JSONResponse({"detail": "The team file in the workspace folder can't be read. Nothing was changed."}, 500)
+    if member is None:
+        if request.method == "GET" and not request.url.path.startswith("/api/"):
+            return RedirectResponse("/signin", 303)
+        return JSONResponse({"detail": "Sign in first: open the sign-in link your team's owner sent you."}, 401)
+    request.state.member = member
+    return await call_next(request)
+
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}  # testclient = FastAPI's test client
+
+
+def _local(request: Request) -> bool:
+    return bool(request.client) and request.client.host in LOCAL_HOSTS
+
+
+def _is_deals_path(path: str) -> bool:
+    return path == "/deals" or path.startswith(("/api/deals", "/api/workspace"))
+
+
+def _me(request: Request) -> dict | None:
+    return getattr(request.state, "member", None)
+
+
+def _allow(request: Request, action: str) -> dict | None:
+    """The signed-in member (None with no team), if their role may do this; else a plain 403."""
+    from .team import NotAllowed, require
+
+    me = _me(request)
+    try:
+        require(me, action)
+    except NotAllowed as e:
+        raise HTTPException(403, str(e)) from e
+    return me
+
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>
 {style}</head><body><main class="app">
@@ -88,11 +168,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
 and a Sources tab that traces every number to its cell.</p>
-<form id="f" action="/process" method="post" enctype="multipart/form-data">
+{portfolio_link}<form id="f" action="/process" method="post" enctype="multipart/form-data">
 <h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
 <label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
-{om_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
+{om_field}{market_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
@@ -103,6 +183,7 @@ and a Sources tab that traces every number to its cell.</p>
 <div id="out" class="hidden">
 <p id="error-banner" class="error-banner hidden" role="alert"></p>
 <h2 id="summary-title">Summary</h2><div class="kpis" id="kpis"></div>
+<div id="analytics-block" class="hidden"><h2>Rent roll analytics</h2><p class="muted">Leasing, rollover, concessions and balances owed, from the Rent Roll Analytics tab in the workbook (by floorplan and month there). Hover a figure to see how it's worked out. Anything your files don't show is left out.</p><div class="kpis" id="analytics"></div></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
 <h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
 <div id="t12-block">
@@ -156,7 +237,8 @@ function form(extra) { const d = new FormData(f); if (extra) extra(d);
   const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
 function hasPdf() { return [...f.querySelectorAll('input[type=file]')].some(i => i.files[0] && /\\.pdf$/i.test(i.files[0].name)); }
 async function call(url, extra) {
-  const t0 = Date.now(), slow = hasPdf() ? '{pdf_wait}' : '';
+  const mkt = url !== '/api/review' && f.elements.market_consent && f.elements.market_consent.checked && (f.elements.market_address.value.trim() || f.elements.market_county.value.trim());
+  const t0 = Date.now(), slow = (hasPdf() ? '{pdf_wait}' : '') + (mkt ? ' Fetching public market data (Census, BLS, HUD, FRED) can take up to a minute.' : '');
   const tick = () => { const s = Math.round((Date.now() - t0) / 1000); statusEl.textContent = 'Reading your files' + (s >= 2 ? ` (${s}s)` : '') + '...' + slow; };
   tick(); const timer = setInterval(tick, 1000);
   let r; try { r = await fetch(url, {method: 'POST', body: form(extra)}); } finally { clearInterval(timer); }
@@ -176,6 +258,9 @@ function render(d, scroll) {
   eb.classList.toggle('hidden', !errs);
   const k = document.getElementById('kpis'); k.replaceChildren();
   d.summary.forEach(s => { const b = el('div', null, 'kpi'); b.append(el('span', s.name, 'muted'), el('b', s.text)); k.append(b); });
+  const an = document.getElementById('analytics'); an.replaceChildren();
+  (d.analytics || []).forEach(s => { const b = el('div', null, 'kpi'); b.title = s.name + ': ' + s.how; b.append(el('span', s.short, 'muted'), el('b', s.text)); an.append(b); });
+  document.getElementById('analytics-block').classList.toggle('hidden', !(d.analytics || []).length);
   const ft = document.getElementById('flags'); ft.replaceChildren();
   const fh = el('tr'); ['Severity', 'File', 'What to check', 'Cell'].forEach(h => fh.append(el('th', h))); ft.append(fh);
   d.flags.forEach(x => { const tr = el('tr'); tr.append(el('td', x.severity, 'sev-' + x.severity), el('td', x.file), el('td', x.message), el('td', x.ref)); ft.append(tr); });
@@ -341,6 +426,31 @@ OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optio
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
+MARKET_FIELD = """<h3 class="group">3. Market data <small>optional; the only step that goes online</small></h3>
+<p class="muted">Free public data for the property's area (Census, BLS, HUD, FRED) and your own market export go on a Market tab, with
+your rents next to HUD's Fair Market Rents and the Census median rent. Nothing on it feeds the model, and nothing is a forecast.
+Fetched when you download the workbook, not on Review.</p>
+<label>Property address <small>street, city, state and ZIP; or leave blank and give the county code below</small><input type="text" name="market_address" autocomplete="off"></label>
+<label>Or the county code <small>5-digit FIPS (2-digit state + 3-digit county), e.g. 06075; only this code leaves this computer, no address</small><input type="text" name="market_county" inputmode="numeric" maxlength="5" autocomplete="off"></label>
+<label class="check"><input type="checkbox" name="market_consent" value="1"> Fetch public data. The address goes to the U.S. Census geocoder to find the county and tract; then only those codes go to Census, BLS, HUD and FRED. Your rent roll, T-12 and other files never leave this computer.</label>
+<p class="muted">{market_keys}</p>
+<label>Your market export <small>optional .xlsx or .csv from your market-data subscription (period rows: asking rent, vacancy, deliveries...); read on this computer, shown as printed</small><input type="file" name="market_file" accept=".xlsx,.xlsm,.csv"></label>
+"""
+
+
+def market_keys_line() -> str:
+    """Which free keys this computer has (never the keys themselves), so a missing one isn't a surprise."""
+    from .market import KEY_ENV, keys_from_env
+
+    have = keys_from_env()
+    names = (("census", "Census key"), ("hud", "HUD token"), ("fred", "FRED key"))
+    parts = [f"{n} {'found' if k in have else 'not set'}" for k, n in names]
+    missing = [k for k, _ in names if k not in have]
+    tail = (" Without " + ", ".join(KEY_ENV[k] for k in missing) + " those figures are listed as missing, with how to get the free key "
+            "(see docs/MARKET.md); everything else still comes through.") if missing else ""
+    return "Keys on this computer: " + ", ".join(parts) + "." + tail
+
+
 REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
 <p class="muted">Download the workbook, fill in the yellow cells in Excel and save it. Then pick it here for a Word memo, a Markdown memo
 or a PowerPoint deck. Every number is read from your saved workbook and shown with its cell; blanks stay blank, and the thesis,
@@ -384,19 +494,27 @@ SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes long
 
 
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
-                deals_offer: bool = False) -> str:
+                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
     folder only) adds the "Your deals" link and the "Save to my deals" button; the hosted app never sets it."""
     report = scrub if report is None else report
+    portfolio = scrub if portfolio is None else portfolio  # self-host only, like the scrub tool
+    market = report if market is None else market  # self-host only: an address leaving the server needs Mack's go on hosted
     if deals and not topbar:
         topbar = DEALS_TOPBAR
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
         topbar = DEALS_OFFER_TOPBAR
     return (PAGE.replace("{save_deal}", SAVE_DEAL_BUTTON if deals else "").replace("{save_deal_status}", '<div id="save-deal-status" class="muted"></div>' if deals else "").replace("{save_deal_js}", SAVE_DEAL_JS if deals else "").replace("{deals_note}", DEALS_NOTE if deals else "").replace("{style}", APP_CSS).replace("{version}", __version__).replace("{topbar}", topbar).replace("{extra_form}", extra_form)
             .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
-            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals)))
+            .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals))
+            .replace("{portfolio_link}", PORTFOLIO_LINK if portfolio else "")
+            .replace("{market_field}", MARKET_FIELD.replace("{market_keys}", html.escape(market_keys_line())) if market else ""))
+
+
+PORTFOLIO_LINK = '<p class="muted">Buying several properties together? <a href="/portfolio">Underwrite a portfolio</a>: one rent roll and T-12 per property, or files that hold several.</p>\n'
+
 
 
 OM_TIP = " If you added the OM and it prints an asking price, that price is on the Broker vs Actual tab."
@@ -413,11 +531,14 @@ def _next_after(report: bool, deals: bool) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> str:
+def index(request: Request) -> str:
     from .deals import is_desktop, workspace_from_env
 
     on = workspace_from_env() is not None
-    return render_page(deals=on, deals_offer=is_desktop() and not on)
+    me = _me(request)
+    topbar = (f'<div class="topbar"><span class="muted">Signed in as {html.escape(me["name"])} ({html.escape(me["role_name"])})</span>'
+              '<span><a href="/deals">Your team\'s deals</a> &middot; <a href="/team">Team</a></span></div>') if me else ""
+    return render_page(topbar=topbar, deals=on, deals_offer=is_desktop() and not on)
 
 
 @app.get("/health")
@@ -438,13 +559,14 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
 
 def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
         om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None,
-        ar: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
+        ar: tuple[bytes, str] | None = None, market=None, market_file: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
     """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
-        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar)
+        report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar,
+                         market=market, market_file=market_file)
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
@@ -454,7 +576,7 @@ DOC_FIELDS = (("tax_bill", "tax", "tax bill"), ("insurance_quote", "insurance", 
 
 
 async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om=None,
-                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None) -> tuple[Report, Mapping]:
+                  tax_bill=None, insurance_quote=None, loan_quote=None, ar=None, market: tuple | None = None) -> tuple[Report, Mapping]:
     """Read the uploads, build the mapping (file + on-screen overrides) and run the pipeline."""
     rr = await _read(rent_roll)
     tt = await _read(t12)
@@ -470,7 +592,35 @@ async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om
         if not got[1].lower().endswith(".pdf"):
             raise HTTPException(422, f"The {label} has to be a text PDF.")
         docs.append((got[0], got[1], kind))
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar))
+    mk, mkf = await _market(*market) if market else (None, None)
+    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar),
+               market=mk, market_file=mkf)
+
+
+async def _market(address: str | None, county: str | None, consent: str | None, file: UploadFile | None):
+    """Self-host only. The market export is read here like any upload; public data is fetched only with an address or a
+    county code AND the box ticked, because that is the one step where something (the address or county code) leaves
+    this computer. A source that fails is listed on the Market tab with the reason; it never stops the workbook."""
+    mkf = await _read(file)
+    if mkf and not mkf[1].lower().endswith((".xlsx", ".xlsm", ".csv")):
+        raise HTTPException(422, "The market export has to be an .xlsx or .csv file.")
+    address, county = (address or "").strip(), (county or "").strip()
+    if address and county:
+        raise HTTPException(422, "Give the property address or the county code for market data, not both.")
+    if not (address or county):
+        return None, mkf
+    if county and not (len(county) == 5 and county.isdigit()):
+        raise HTTPException(422, "The county code is the 5-digit FIPS code (2-digit state + 3-digit county), e.g. 06075.")
+    if consent not in ("1", "on", "true"):
+        raise HTTPException(422, "To fetch market data, tick \"Fetch public data\" under Market data (the address or county code "
+                                 "leaves this computer). Or clear the address and county code.")
+    from .market import Http, default_cache_dir, fetch_market
+
+    try:
+        mk = await run_in_threadpool(fetch_market, address or None, county or None, http=Http(default_cache_dir()))
+    except ValueError as e:  # a county code that isn't 5 digits
+        raise HTTPException(422, str(e)) from e
+    return mk, mkf
 
 
 @app.post("/process")
@@ -486,9 +636,14 @@ async def process_upload(
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
     ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
 ):
     try:
-        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
+        report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                                  (market_address, market_county, market_consent, market_file))
     except HTTPException as e:
         if e.status_code != 422:
             raise
@@ -696,20 +851,33 @@ def _changing(request) -> None:
 
 def _deal_call(fn):
     from .deals import WorkspaceError
+    from .team import NotAllowed
 
     try:
         return fn()
+    except NotAllowed as e:
+        raise HTTPException(403, str(e)) from e
     except WorkspaceError as e:
         raise HTTPException(422, str(e)) from e
     except ValueError as e:  # not a workbook this tool made, or no saved results
         raise HTTPException(422, str(e)) from e
 
 
-def _deals_json(ws) -> dict:
+def _deals_json(ws, me: dict | None = None) -> dict:
     from .deals import PIPELINE_FIGS, STAGES
+    from .team import CAN, can
 
+    team = _team()
+    info = team.info() if team else None
+    names = {m["id"]: m["name"] for m in (info or {}).get("members", [])}
+    deals = ws.deals()
+    for d in deals:
+        d["lead_name"] = names.get(d.get("lead") or "", "")
     return {"stages": [{"key": k, "name": n} for k, n in STAGES], "columns": PIPELINE_FIGS,
-            "deals": ws.deals(), "rollup": ws.rollup(), "folder": str(ws.root), "desktop": _desktop()}
+            "deals": deals, "rollup": ws.rollup(), "folder": str(ws.root), "desktop": _desktop(),
+            "me": me, "team": {"firm": info["firm"], "members": info["members"]} if info else None,
+            "can": sorted(CAN["owner"]) if me is None else sorted(a for a in CAN["owner"] if can(me, a)),
+            "activity": ws.activity(limit=20)}
 
 
 def _desktop() -> bool:
@@ -725,6 +893,7 @@ def workspace_on(request: Request, folder: str | None = Form(None)) -> JSONRespo
     from .deals import turn_on
 
     _changing(request)
+    _allow(request, "manage")
     if not _desktop():
         raise HTTPException(404, "Only the desktop app can turn saved deals on from the page.")
     path = _deal_call(lambda: turn_on(folder))
@@ -737,6 +906,7 @@ def workspace_off(request: Request) -> JSONResponse:
     from .deals import turn_off
 
     _changing(request)
+    _allow(request, "manage")
     if not _desktop():
         raise HTTPException(404, "Only the desktop app can turn saved deals off from the page.")
     turn_off()
@@ -768,9 +938,11 @@ def deals_page() -> str:
 
 
 @app.get("/api/deals")
-def deals_list() -> JSONResponse:
+def deals_list(request: Request) -> JSONResponse:
     ws = _workspace()
-    return JSONResponse(_deal_call(lambda: _deals_json(ws)))
+    out = _deal_call(lambda: _deals_json(ws, _me(request)))
+    out["can_make_team"] = out["team"] is None and _desktop_here(request)
+    return JSONResponse(out)
 
 
 @app.get("/api/deals.csv")
@@ -784,13 +956,14 @@ async def deals_save(request: Request, model: UploadFile | None = File(None), na
                      stage: str | None = Form(None), deal_id: str | None = Form(None)) -> JSONResponse:
     """Save a finished workbook (.xlsx with saved results) as a new deal, or as a new version of deal_id."""
     _changing(request)
+    me = _allow(request, "edit")
     ws = _workspace()
     up = await _read(model)
     if not up:
         raise HTTPException(422, "Pick your finished workbook (.xlsx).")
     if not up[1].lower().endswith(".xlsx"):
         raise HTTPException(422, "Pick the .xlsx workbook this tool made (after you filled it in and saved it).")
-    d = _deal_call(lambda: ws.save(up[0], os.path.basename(up[1]), name=name or None, stage=stage or None, deal_id=deal_id or None))
+    d = _deal_call(lambda: ws.save(up[0], os.path.basename(up[1]), name=name or None, stage=stage or None, deal_id=deal_id or None, actor=me))
     return JSONResponse(d)
 
 
@@ -808,32 +981,87 @@ async def deals_save_from_files(
     insurance_quote: UploadFile | None = File(None),
     loan_quote: UploadFile | None = File(None),
     ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
     name: str | None = Form(None),
 ) -> JSONResponse:
     """Save the workbook these files make (same as Download workbook) as a new Screening deal. The files themselves
     are read in memory and not kept; only the workbook is saved."""
     _changing(request)
+    me = _allow(request, "edit")
     ws = _workspace()
-    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                              (market_address, market_county, market_consent, market_file))
     data = to_workbook(report)
-    d = _deal_call(lambda: ws.save(data, "underwriting.xlsx", name=name or None, stage="screening"))
+    d = _deal_call(lambda: ws.save(data, "underwriting.xlsx", name=name or None, stage="screening", actor=me))
     return JSONResponse(d)
 
 
 @app.post("/api/deals/{deal_id}")
 async def deals_update(request: Request, deal_id: str, stage: str | None = Form(None), name: str | None = Form(None),
-                       notes: str | None = Form(None)) -> JSONResponse:
+                       notes: str | None = Form(None), lead: str | None = Form(None)) -> JSONResponse:
     _changing(request)
+    me = _allow(request, "edit")
     ws = _workspace()
-    return JSONResponse(_deal_call(lambda: ws.update(deal_id, stage=stage, name=name, notes=notes)))
+    lead_name = None
+    if lead:
+        team = _team()
+        if team is None:
+            raise HTTPException(422, "A lead is someone on your team; this workspace has no team.")
+        lead_name = _deal_call(lambda: team.member(lead))["name"]
+    from .alerts import alert
+
+    before = _deal_call(lambda: ws.get(deal_id)).get("lead", "")
+    d = _deal_call(lambda: ws.update(deal_id, stage=stage, name=name, notes=notes, lead=lead, actor=me, lead_name=lead_name))
+    if lead and lead != before and lead != (me or {}).get("id"):
+        alert({"what": "lead", "who": (me or {}).get("name"), "deal_name": d["name"], "notify": [lead]}, _team().members())
+    return JSONResponse(d)
+
+
+@app.post("/api/deals/{deal_id}/comments")
+async def deals_comment(request: Request, deal_id: str, text: str = Form("")) -> JSONResponse:
+    """Add a comment. Anyone on the team can comment, viewers too."""
+    from .alerts import alert
+
+    _changing(request)
+    me = _allow(request, "comment")
+    ws = _workspace()
+    team = _team()
+    members = team.members() if team else []
+    d = _deal_call(lambda: ws.comment(deal_id, text, actor=me, members=members))
+    c = d["comments"][-1]
+    if c.get("mentions"):
+        alert({"what": "comment", "who": (me or {}).get("name"), "deal_name": d["name"], "text": c["text"],
+               "notify": [i for i in c["mentions"] if i != (me or {}).get("id")]}, members)
+    return JSONResponse(d)
+
+
+@app.post("/api/deals/{deal_id}/comments/{comment_id}/delete")
+def deals_comment_delete(request: Request, deal_id: str, comment_id: str) -> JSONResponse:
+    """Delete a comment: your own, or (owners) anyone's."""
+    from .team import can
+
+    _changing(request)
+    me = _allow(request, "comment")
+    ws = _workspace()
+    return JSONResponse(_deal_call(lambda: ws.delete_comment(deal_id, comment_id, actor=me, any_comment=can(me, "manage"))))
+
+
+@app.get("/api/deals/{deal_id}/activity")
+def deals_activity(deal_id: str) -> JSONResponse:
+    ws = _workspace()
+    return JSONResponse({"activity": _deal_call(lambda: ws.activity(deal_id, limit=200))})
 
 
 @app.post("/api/deals/{deal_id}/delete")
 def deals_delete(request: Request, deal_id: str) -> JSONResponse:
-    """Real delete: the deal's entry and every saved version of its workbook. No trash."""
+    """Real delete: the deal's entry and every saved version of its workbook. No trash. On a team, owners only."""
     _changing(request)
+    me = _allow(request, "delete")
     ws = _workspace()
-    _deal_call(lambda: ws.delete(deal_id))
+    _deal_call(lambda: ws.delete(deal_id, actor=me))
     return JSONResponse({"deleted": deal_id})
 
 
@@ -844,6 +1072,436 @@ def deals_workbook(deal_id: str, v: int | None = None) -> Response:
     safe = re.sub(r'[^A-Za-z0-9 ._()-]', "", fname) or "deal.xlsx"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{safe}"'})
+
+
+# ---------------------------------------------------------------- team pages (self-host, only with a team.json)
+
+
+def _team_or_404():
+    t = _team()
+    if t is None:
+        raise HTTPException(404, "This workspace has no team. Make one with: oyu-team init --owner \"Your Name\" (see docs/TEAMS.md).")
+    return t
+
+
+def _base_url(request: Request) -> str:
+    """The address teammates open: OYU_PUBLIC_URL when set (a server behind HTTPS, or the desktop app sharing on the
+    office network), else the address this request came in on."""
+    from .sso import public_url
+
+    return public_url() or str(request.base_url).rstrip("/")
+
+
+def _link_url(request: Request, token: str) -> str:
+    return _base_url(request) + "/signin?t=" + token
+
+
+def _set_session(request: Request, r: Response, session: str) -> None:
+    from .team import SESSION_DAYS
+
+    r.set_cookie(TEAM_COOKIE, session, max_age=SESSION_DAYS * 86400, httponly=True, samesite="lax",
+                 secure=request.url.scheme == "https", path="/")
+
+
+def _desktop_here(request: Request) -> bool:
+    """The desktop app, and this request comes from the computer it runs on."""
+    return _desktop() and _local(request)
+
+
+def _team_call(fn):
+    from .team import NotAllowed, TeamError
+
+    try:
+        return fn()
+    except NotAllowed as e:
+        raise HTTPException(403, str(e)) from e
+    except TeamError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+def _page(body: str, title: str) -> str:
+    return (SIMPLE_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__).replace("{title}", html.escape(title))
+            .replace("{body}", body))
+
+
+SIGNIN_JS = """<script>
+async function post(url, body) {
+  const st = document.getElementById('si-status'); st.textContent = 'Signing in...';
+  const r = await fetch(url, {method: 'POST', body: body || new FormData(), headers: {'X-OYU-Deals': '1'}});
+  if (!r.ok) { const x = await r.text(); let m = x; try { m = JSON.parse(x).detail } catch (y) {} st.textContent = m; return; }
+  location.href = '/deals';
+}
+const lo = document.getElementById('local-owner'); if (lo) lo.onclick = () => post('/api/team/local-signin');
+</script>"""
+
+
+def _other_ways(request: Request) -> str:
+    """Google / Microsoft buttons when set up, and (desktop app, this computer) sign in as the owner."""
+    from .sso import PROVIDERS, enabled
+
+    out = ""
+    ways = enabled()
+    if ways:
+        out += '<div class="actions" style="margin:12px 0 0">' + "".join(
+            f'<a href="/auth/{p}/start"><button type="button" class="secondary">Sign in with {PROVIDERS[p]["name"]}</button></a>' for p in ways) + "</div>"
+        out += '<p class="muted">Use the work email your team\'s owner added you with.</p>'
+    if _desktop_here(request):
+        out += ('<p class="muted" style="margin-top:16px">On the computer running the app you can sign in as the team\'s owner without a link.</p>'
+                '<div class="actions" style="margin:0"><button type="button" class="secondary" id="local-owner">Sign in as the owner on this computer</button></div>')
+    return out + '<div id="si-status" class="muted"></div>' + SIGNIN_JS
+
+
+@app.get("/signin", response_class=HTMLResponse)
+def signin_page(request: Request, t: str = "", e: str = "") -> str:
+    """Shows whose link this is and a Sign in button. Opening the link alone doesn't use it up, so a chat app
+    previewing it can't spend it."""
+    team = _team()
+    if team is None:
+        return _page('<h1>Sign in</h1><p class="lead">This app has no team, so there is nothing to sign in to. <a href="/">Underwrite files</a>.</p>', "Sign in")
+    who = team.link_owner(t) if t else None
+    if who is None:
+        note = f'<p class="sev-error">{html.escape(e[:200])}</p>' if e else ""
+        return _page('<h1>Sign in</h1>' + note + '<p class="lead">' + ("This sign-in link has been used or is too old. " if t else "") +
+                     "Ask your team's owner for a sign-in link. Each link works once, on one browser.</p>" + _other_ways(request), "Sign in")
+    firm = team.info()["firm"]
+    return _page(f"""<h1>Sign in{' to ' + html.escape(firm) if firm else ''}</h1>
+<p class="lead">This link is for <b>{html.escape(who['name'])}</b> ({html.escape(who['role_name'].lower())}). It works once: after you sign in,
+this browser stays signed in for 30 days.</p>
+<form id="si"><input type="hidden" name="t" value="{html.escape(t, quote=True)}"><div class="actions" style="margin:0"><button type="submit">Sign in as {html.escape(who['name'])}</button></div><div id="si-status" class="muted"></div></form>
+<script>
+document.getElementById('si').addEventListener('submit', async e => {{
+  e.preventDefault(); const st = document.getElementById('si-status'); st.textContent = 'Signing in...';
+  const r = await fetch('/api/team/signin', {{method: 'POST', body: new FormData(e.target), headers: {{'X-OYU-Deals': '1'}}}});
+  if (!r.ok) {{ const x = await r.text(); let m = x; try {{ m = JSON.parse(x).detail }} catch (y) {{}} st.textContent = m; return; }}
+  location.href = '/deals';
+}});
+</script>""", "Sign in")
+
+
+@app.post("/api/team/signin")
+def team_signin(request: Request, t: str = Form("")) -> JSONResponse:
+    _changing(request)
+    team = _team_or_404()
+    me, session = _team_call(lambda: team.redeem(t))
+    r = JSONResponse({"me": me})
+    _set_session(request, r, session)
+    return r
+
+
+@app.post("/api/team/local-signin")
+def team_local_signin(request: Request) -> JSONResponse:
+    """Desktop app only, from the computer it runs on: sign in as the (first) owner without a link. Whoever sits at
+    this computer can open the deals folder anyway; people on the network can't use this."""
+    _changing(request)
+    if not _desktop_here(request):
+        raise HTTPException(404, "Only on the computer running the desktop app.")
+    team = _team_or_404()
+    owner = next((m for m in team.members() if m["role"] == "owner"), None)
+    if owner is None:
+        raise HTTPException(422, "This team has no owner.")
+    me, session = _team_call(lambda: team.sign_in(owner["id"], "on the desktop app's computer"))
+    r = JSONResponse({"me": me})
+    _set_session(request, r, session)
+    return r
+
+
+@app.post("/api/team/create")
+def team_create(request: Request, owner: str = Form(""), firm: str = Form(""), email: str = Form("")) -> JSONResponse:
+    """Desktop app only, from its own computer, with saved deals on and no team yet: make the team with you as owner
+    and sign you in. No command line needed."""
+    from .team import Team
+
+    _changing(request)
+    if not _desktop_here(request):
+        raise HTTPException(404, "Make a team from the desktop app, or with oyu-team init on a server (docs/TEAMS.md).")
+    ws = _workspace()
+    if _team() is not None:
+        raise HTTPException(422, "This deals folder already has a team.")
+    team = Team(ws.root)
+    m, tok = _team_call(lambda: team.init(owner, firm, email))
+    me, session = _team_call(lambda: team.redeem(tok))
+    r = JSONResponse({"me": me})
+    _set_session(request, r, session)
+    return r
+
+
+@app.post("/api/team/share")
+def team_share(request: Request, on: str = Form("")) -> JSONResponse:
+    """Desktop app only, owner, from its own computer: share on the office network from the next start (or stop)."""
+    from .deals import update_settings
+
+    _changing(request)
+    _allow(request, "manage")
+    if not _desktop_here(request) or _team() is None:
+        raise HTTPException(404, "Only the desktop app, with a team, can share on the network.")
+    want = on in ("1", "true", "on", "yes")
+    update_settings(share=want)
+    return JSONResponse({"share_saved": want, **_share_state()})
+
+
+def _share_state() -> dict:
+    from .deals import read_settings
+
+    return {"desktop": _desktop(), "share_saved": bool(read_settings().get("share")) if _desktop() else False,
+            "sharing_now": os.environ.get("OYU_SHARING") == "1", "address": os.environ.get("OYU_SHARE_ADDRESS", "")}
+
+
+@app.get("/auth/{provider}/start")
+def sso_start(provider: str) -> Response:
+    from .sso import COOKIE, STATE_SECONDS, SSOError, start
+
+    team = _team()
+    if team is None:
+        return RedirectResponse("/signin", 303)
+    try:
+        url, cookie = start(provider, team.secret())
+    except SSOError as e:
+        return RedirectResponse("/signin?e=" + _q(str(e)), 303)
+    r = RedirectResponse(url, 303)
+    from .sso import public_url
+
+    r.set_cookie(COOKIE, cookie, max_age=STATE_SECONDS, httponly=True, samesite="lax",
+                 secure=public_url().startswith("https://"), path="/auth/")
+    return r
+
+
+@app.get("/auth/{provider}/callback")
+def sso_callback(request: Request, provider: str, state: str = "", code: str = "", error: str = "") -> Response:
+    from .sso import COOKIE, SSOError, finish
+
+    team = _team()
+    if team is None:
+        return RedirectResponse("/signin", 303)
+    try:
+        if error:
+            raise SSOError("Sign-in was cancelled." if error == "access_denied" else "The sign-in service said no. Try again.")
+        email = finish(provider, team.secret(), request.cookies.get(COOKIE), state, code)
+        m = team.by_email(email)
+        if m is None:
+            raise SSOError(f"{email} isn't on this team. Ask your team's owner to add you with that email.")
+        me, session = team.sign_in(m["id"], "with " + provider.title())
+    except SSOError as e:
+        r = RedirectResponse("/signin?e=" + _q(str(e)), 303)
+        r.delete_cookie(COOKIE, path="/auth/")
+        return r
+    r = RedirectResponse("/deals", 303)
+    r.delete_cookie(COOKIE, path="/auth/")
+    _set_session(request, r, session)
+    return r
+
+
+def _q(s: str) -> str:
+    from urllib.parse import quote
+
+    return quote(s[:200])
+
+
+@app.post("/api/team/signout")
+def team_signout(request: Request) -> JSONResponse:
+    _changing(request)
+    team = _team_or_404()
+    team.sign_out(request.cookies.get(TEAM_COOKIE))
+    r = JSONResponse({"signed_out": True})
+    r.delete_cookie(TEAM_COOKIE, path="/")
+    return r
+
+
+@app.get("/api/team")
+def team_info(request: Request) -> JSONResponse:
+    from .team import ROLES, can
+
+    team = _team_or_404()
+    me = _me(request)
+    info = _team_call(team.info)
+    from .alerts import configured as email_on
+    from .sso import enabled
+
+    return JSONResponse({**info, "me": me, "manage": can(me, "manage"), "roles": [{"key": k, "name": n} for k, n in ROLES],
+                         "activity": _workspace().activity(limit=50), "share": _share_state(), "local": _desktop_here(request),
+                         "sso": enabled(), "email_alerts": email_on()})
+
+
+@app.get("/api/inbox")
+def inbox_list(request: Request) -> JSONResponse:
+    """What's for you: comments that @mention you and deals you were made lead on. Needs a team."""
+    from .deals import inbox
+
+    team = _team_or_404()
+    me = _me(request)
+    if me is None:
+        raise HTTPException(401, "Sign in first.")
+    return JSONResponse(inbox(_workspace().root, me["id"], team.inbox_seen(me["id"])))
+
+
+@app.post("/api/inbox/seen")
+def inbox_seen(request: Request) -> JSONResponse:
+    _changing(request)
+    team = _team_or_404()
+    me = _me(request)
+    if me is None:
+        raise HTTPException(401, "Sign in first.")
+    return JSONResponse({"seen_at": team.mark_seen(me["id"])})
+
+
+@app.post("/api/team/invite")
+def team_invite(request: Request, name: str = Form(""), role: str = Form("viewer"), email: str = Form("")) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    m, token = _team_call(lambda: team.invite(me, name, role, email))
+    return JSONResponse({"member": m, "link": _link_url(request, token)})
+
+
+@app.post("/api/team/members/{member_id}")
+def team_role(request: Request, member_id: str, role: str = Form("")) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    return JSONResponse(_team_call(lambda: team.set_role(me, member_id, role)))
+
+
+@app.post("/api/team/members/{member_id}/email")
+def team_email(request: Request, member_id: str, email: str = Form("")) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    return JSONResponse(_team_call(lambda: team.set_email(me, member_id, email)))
+
+
+@app.post("/api/team/members/{member_id}/link")
+def team_link(request: Request, member_id: str) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    return JSONResponse({"link": _link_url(request, _team_call(lambda: team.new_link(me, member_id)))})
+
+
+@app.post("/api/team/members/{member_id}/remove")
+def team_remove(request: Request, member_id: str) -> JSONResponse:
+    _changing(request)
+    me = _allow(request, "manage")
+    team = _team_or_404()
+    if me and me.get("id") == member_id:
+        raise HTTPException(422, "You can't remove yourself. Ask another owner, or use oyu-team remove.")
+    _team_call(lambda: team.remove(me, member_id))
+    return JSONResponse({"removed": member_id})
+
+
+@app.get("/team", response_class=HTMLResponse)
+def team_page() -> str:
+    if _team() is None:
+        return _page("""<h1>Team</h1><p class="lead">This workspace has no team yet. To share your saved deals with your firm, run the
+app on one computer or server everyone can reach, then make the team from a command line on it:</p>
+<pre>oyu-team --workspace YOUR-DEALS-FOLDER --url https://your-server init --owner "Your Name" --firm "Your Firm"</pre>
+<p class="muted">It prints your sign-in link. After that you add people from this page. See docs/TEAMS.md.</p>""", "Team")
+    return TEAM_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__)
+
+
+SIMPLE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>{title} · Own Your Underwriting</title>
+{style}</head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span></span></div>
+{body}
+<footer>Open source under AGPLv3, v{version}.</footer></main></body></html>"""
+
+
+TEAM_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Team · Own Your Underwriting</title>
+{style}<style>
+.linkbox{display:flex;gap:8px;align-items:center} .linkbox input{flex:1;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+.feed{list-style:none;padding:0;margin:0} .feed li{padding:8px 0;border-bottom:1px solid var(--line)} .feed small{color:var(--ink-2)}
+button:disabled{opacity:.55;cursor:not-allowed}
+</style></head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><a href="/deals">Your team's deals</a> &middot; <a href="/">Underwrite files</a> &middot; <button type="button" class="link" id="signout">Sign out</button></span></div>
+<h1 id="firm">Team</h1>
+<p class="lead" id="me"></p>
+<p class="muted">Owners invite people, change roles and delete deals. Editors save deals and versions and change stage, name, notes and lead.
+Viewers see everything, download and compare, and comment. Everyone's changes show in the history with their name.</p>
+<div class="table-scroll"><table id="members"></table></div>
+<form class="card hidden" id="invite"><h2 style="margin:0">Add someone</h2>
+<p class="muted" style="margin:0">You get a sign-in link to send them yourself (email, Teams, Slack). It works once, for 7 days. Links aren't emailed by the app.</p>
+<div class="grid2"><label>Name<input type="text" name="name" required maxlength="80"></label>
+<label>Work email <small>optional; for alerts and Google / Microsoft sign-in</small><input type="email" name="email" maxlength="80"></label></div>
+<label>Role<select name="role" id="invite-role"></select></label>
+<div class="actions" style="margin:0"><button type="submit">Add and make a link</button></div>
+<div id="invite-status" class="muted"></div></form>
+<div id="link-out" class="card hidden"><b id="link-for"></b><div class="linkbox"><input type="text" id="link" readonly><button type="button" class="secondary" id="copy">Copy</button></div>
+<p class="muted" style="margin:0">Anyone who opens this link and presses Sign in becomes this person, so send it only to them.</p></div>
+<div id="share" class="card hidden"><h2 style="margin:0">Let your team connect</h2><p class="muted" style="margin:0" id="share-text"></p>
+<div class="actions" style="margin:0"><button type="button" id="share-btn"></button></div><div id="share-status" class="muted"></div></div>
+<div id="ways" class="card hidden"><h2 style="margin:0">How people sign in</h2><ul style="margin:0;padding-left:20px" id="ways-list"></ul>
+<p class="muted" style="margin:0">Google / Microsoft sign-in and email alerts are switched on by whoever runs the server; steps in docs/TEAMS.md.</p></div>
+<h2>History</h2><p class="muted">The latest 50 changes across the team: deals saved, moved, renamed, commented on and deleted, and people added or removed.</p>
+<ul class="feed" id="feed"></ul>
+<footer>Open source under AGPLv3, v{version}.</footer></main>
+<script>
+const H = {'X-OYU-Deals': '1'};
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+async function api(url, body) {
+  const r = await fetch(url, body ? {method: 'POST', body, headers: H} : {});
+  if (r.status === 401) { location.href = '/signin'; throw new Error('Sign in first.'); }
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} throw new Error(m); }
+  return r.json();
+}
+const when = s => s ? s.slice(0, 16).replace('T', ' ') + ' UTC' : '';
+function showLink(name, link) {
+  document.getElementById('link-for').textContent = `Sign-in link for ${name}`; document.getElementById('link').value = link;
+  const o = document.getElementById('link-out'); o.classList.remove('hidden'); o.scrollIntoView({behavior: 'smooth'});
+}
+document.getElementById('copy').onclick = async () => { const i = document.getElementById('link'); i.select(); try { await navigator.clipboard.writeText(i.value); } catch (e) { document.execCommand('copy'); } };
+async function load() {
+  const d = await api('/api/team');
+  document.getElementById('firm').textContent = d.firm ? d.firm + ' team' : 'Team';
+  document.getElementById('me').textContent = d.me ? `You're signed in as ${d.me.name} (${d.me.role_name.toLowerCase()}).` : '';
+  const t = document.getElementById('members'); t.replaceChildren();
+  const h = el('tr'); ['Name', 'Email', 'Role', 'Status', ...(d.manage ? [''] : [])].forEach(x => h.append(el('th', x))); t.append(h);
+  d.members.forEach(m => {
+    const tr = el('tr'), ec = el('td', m.email || ''); tr.append(el('td', m.name + (d.me && m.id === d.me.id ? ' (you)' : '')), ec);
+    if (d.manage) { const eb = el('button', m.email ? 'Edit' : 'Add email', 'link'); eb.type = 'button';
+      eb.onclick = async () => { const v = prompt(`Work email for ${m.name} (for alerts and Google / Microsoft sign-in). Leave blank to clear.`, m.email || ''); if (v === null) return;
+        try { await api(`/api/team/members/${m.id}/email`, (() => { const f = new FormData(); f.append('email', v); return f; })()); } catch (e) { alert(e.message); } load(); };
+      ec.append(document.createTextNode(' '), eb); }
+    const rc = el('td');
+    if (d.manage) { const s = document.createElement('select'); d.roles.forEach(r => { const o = el('option', r.name); o.value = r.key; s.append(o); }); s.value = m.role;
+      s.onchange = async () => { try { await api(`/api/team/members/${m.id}`, (() => { const f = new FormData(); f.append('role', s.value); return f; })()); } catch (e) { alert(e.message); } load(); }; rc.append(s); }
+    else rc.textContent = m.role_name;
+    tr.append(rc, el('td', m.joined ? `Last seen ${when(m.last_seen)}` : 'Hasn\\'t signed in yet'));
+    if (d.manage) { const c = el('td'); const lk = el('button', 'New sign-in link', 'secondary'); lk.type = 'button';
+      lk.onclick = async () => { try { const r = await api(`/api/team/members/${m.id}/link`, new FormData()); showLink(m.name, r.link); } catch (e) { alert(e.message); } };
+      const rm = el('button', 'Remove', 'secondary'); rm.type = 'button'; rm.disabled = !!(d.me && m.id === d.me.id);
+      rm.onclick = async () => { if (!confirm(`Remove ${m.name} from the team? They're signed out at once. Their comments and history stay.`)) return;
+        try { await api(`/api/team/members/${m.id}/remove`, new FormData()); } catch (e) { alert(e.message); } load(); };
+      c.append(lk, document.createTextNode(' '), rm); tr.append(c); }
+    t.append(tr);
+  });
+  const inv = document.getElementById('invite'); inv.classList.toggle('hidden', !d.manage);
+  const rs = document.getElementById('invite-role'); if (!rs.options.length) { d.roles.forEach(r => { const o = el('option', r.name); o.value = r.key; rs.append(o); }); rs.value = 'viewer'; }
+  const sh = d.share || {}, sc = document.getElementById('share'); sc.classList.toggle('hidden', !(d.manage && d.local && sh.desktop));
+  if (d.manage && d.local && sh.desktop) {
+    const t = document.getElementById('share-text'), b = document.getElementById('share-btn');
+    if (sh.sharing_now) t.textContent = `Shared on your office network. Teammates open ${sh.address || 'the address of this computer'} (this computer must be on, with the app running). Sign-in links you make use that address.`;
+    else if (sh.share_saved) t.textContent = 'Set to share. Close the app and start it again to share it on your network. When Windows asks, allow it on private networks only.';
+    else t.textContent = 'Right now only this computer can open the app. Share it on your office network so teammates can sign in from their own computers. This computer stays the one that holds the deals, so it must be on while they work. Use it on a trusted office network, not public Wi-Fi.';
+    b.textContent = sh.share_saved ? 'Stop sharing on the network' : 'Share on my office network';
+    b.onclick = async () => { const f = new FormData(); f.append('on', sh.share_saved ? '' : '1');
+      try { const r = await api('/api/team/share', f); document.getElementById('share-status').textContent = r.share_saved ? 'Saved. Restart the app to start sharing.' : 'Saved. Restart the app to stop sharing.'; } catch (e) { alert(e.message); } load(); };
+  }
+  const wl = document.getElementById('ways-list'); wl.replaceChildren(el('li', 'One-time sign-in links (always on)'));
+  wl.append(el('li', d.sso.length ? `Sign in with ${d.sso.map(x => x === 'google' ? 'Google' : 'Microsoft').join(' or ')}: on (people need their work email on this page)` : 'Sign in with Google or Microsoft: off'));
+  wl.append(el('li', d.email_alerts ? 'Email alerts for @mentions and new leads: on (people need an email on this page)' : 'Email alerts: off (the For you list on the deals page still shows mentions)'));
+  document.getElementById('ways').classList.toggle('hidden', !d.manage);
+  const f = document.getElementById('feed'); f.replaceChildren();
+  if (!d.activity.length) f.append(el('li', 'Nothing yet.'));
+  d.activity.forEach(a => { const li = el('li'); li.append(el('b', a.who || 'Someone (before the team)'), document.createTextNode(' ' + a.detail + (a.deal_name ? ` (${a.deal_name})` : '') + ' '), el('small', when(a.at))); f.append(li); });
+}
+document.getElementById('invite').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('invite-status'); st.textContent = 'Adding...';
+  try { const r = await api('/api/team/invite', new FormData(e.target)); st.textContent = `Added ${r.member.name}.`; e.target.reset(); document.getElementById('invite-role').value = 'viewer'; showLink(r.member.name, r.link); load(); }
+  catch (err) { st.textContent = err.message; }
+});
+document.getElementById('signout').onclick = async () => { await api('/api/team/signout', new FormData()); location.href = '/signin'; };
+load().catch(err => { document.getElementById('me').textContent = err.message; });
+</script></body></html>"""
 
 
 DEALS_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -859,13 +1517,20 @@ td [data-ref]{cursor:help;border-bottom:1px dotted var(--field)}
 details.deal{margin:6px 0} details.deal summary{cursor:pointer;color:var(--teal);font-weight:650}
 .vers td,.vers th{font-size:13px;padding:6px 8px}
 button:disabled{opacity:.55;cursor:not-allowed} button:disabled:hover{background:var(--gold)}
+.comments{list-style:none;padding:0;margin:8px 0} .comments li{padding:8px 10px;background:var(--surface);border:1px solid var(--line);border-radius:10px;margin:6px 0;white-space:pre-wrap}
+.comments small,.feed small{color:var(--ink-2)} .feed{list-style:none;padding:0;margin:0} .feed li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.deal-body{max-width:min(980px,calc(100vw - 72px))} .deal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px} .deal-grid h3{margin:8px 0 4px;font-size:15px}
 </style></head><body><main class="app">
-<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><span class="mode">Workspace on</span> <a href="/">Underwrite files</a></span></div>
-<h1>Your deals</h1>
-<p class="lead">Every deal you saved, by stage. Numbers are read from each deal's saved workbook (Deal Summary, by row label) and keep
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span id="who"><span class="mode">Workspace on</span> <a href="/">Underwrite files</a></span></div>
+<h1 id="title">Your deals</h1>
+<p class="lead" id="lead">Every deal you saved, by stage. Numbers are read from each deal's saved workbook (Deal Summary, by row label) and keep
 their cell: hover a number to see it. A dash means that cell is blank in the workbook. Saved in <code>{folder}</code> on this computer.</p>
 <div class="stages" id="stages"></div>
+<div id="inbox" class="card hidden"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 style="margin:0">For you</h2>
+<button type="button" class="secondary" id="inbox-seen">Mark all read</button></div>
+<p class="muted" style="margin:0">Comments that mention you and deals you were made lead on. New ones are marked.</p><ul class="feed" id="inbox-list"></ul></div>
 <p class="muted" id="rollup"></p>
+<label class="hidden" id="mine-wrap" style="display:inline-flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" id="mine"> Only deals I lead</label>
 <div class="table-scroll"><table id="deals"></table></div>
 <div class="actions"><button type="button" id="compare-btn" disabled>Compare selected</button><a href="/api/deals.csv"><button type="button" class="secondary">Download pipeline (.csv)</button></a></div>
 <div id="compare-out" class="hidden"><h2>Side by side</h2>
@@ -880,6 +1545,14 @@ under "New version of": the old version is kept and you can download it any time
 <label>New version of <small>optional</small><select name="deal_id" id="add-deal"><option value="">-- a new deal --</option></select></label></div>
 <label>Stage <small>a new deal starts at Screening unless you pick another; a new version keeps its stage unless you pick one</small><select name="stage" id="add-stage"><option value="">-- default --</option></select></label>
 <div class="actions" style="margin:0"><button type="submit">Save deal</button></div><div id="add-status" class="muted"></div></form>
+<form class="card hidden" id="make-team"><h2 style="margin:0">Share these deals with your team</h2>
+<p class="muted" style="margin:0">Make a team: you become its owner, then add people on the Team page. Each person signs in with a link you send them,
+and sees only what their role allows (owner, editor, viewer). You can then let them connect over your office network.</p>
+<div class="grid2"><label>Your name<input type="text" name="owner" required maxlength="80"></label>
+<label>Firm name <small>optional</small><input type="text" name="firm" maxlength="80"></label></div>
+<label>Your work email <small>optional; for alerts and Google / Microsoft sign-in</small><input type="email" name="email" maxlength="80"></label>
+<div class="actions" style="margin:0"><button type="submit">Make the team</button></div><div id="make-team-status" class="muted"></div></form>
+<div id="feed-wrap" class="hidden"><h2>Recent activity</h2><p class="muted">The latest 20 changes. Everything is on the <a href="/team">Team</a> page.</p><ul class="feed" id="feed"></ul></div>
 <footer>Saved deals hold only the workbooks you chose to save, in the folder above, never your rent roll, T-12 or OM files.
 Delete is real: the deal and every saved version are removed from the folder.<span id="off-wrap" class="hidden"> <button type="button" class="link" id="turn-off">Turn saved deals off</button> (your deals stay in the folder).</span> Open source under AGPLv3, v{version}.</footer></main>
 <script>
@@ -890,6 +1563,7 @@ const picked = new Set();
 const MAX_COMPARE = 4;
 async function api(url, body) {
   const r = await fetch(url, body ? {method: 'POST', body, headers: H} : {});
+  if (r.status === 401) { location.href = '/signin'; throw new Error('Sign in first.'); }
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} throw new Error(m); }
   return r.json();
 }
@@ -901,7 +1575,29 @@ function cell(f, cls) {
   td.append(s); return td;
 }
 async function load() { data = await api('/api/deals'); draw(); }
+const can = a => data.can.includes(a);
+const when = s => s ? s.slice(0, 16).replace('T', ' ') + ' UTC' : '';
+const whoName = w => w || (data.team ? 'Someone (before the team)' : 'You');
+const form = obj => { const f = new FormData(); Object.entries(obj).forEach(([k, v]) => f.append(k, v)); return f; };
+async function act(fn) { try { await fn(); } catch (e) { alert(e.message); } load(); }
+function feedItems(list, withDeal) {
+  const ul = el('ul', null, 'feed');
+  if (!list.length) ul.append(el('li', 'Nothing yet.'));
+  list.forEach(a => { const li = el('li'); li.append(el('b', whoName(a.who)), document.createTextNode(' ' + a.detail + (withDeal && a.deal_name ? ` (${a.deal_name})` : '') + ' '), el('small', when(a.at))); ul.append(li); });
+  return ul;
+}
+function header() {
+  const w = document.getElementById('who'); if (!data.me) return;
+  w.replaceChildren(el('span', `${data.me.name} (${data.me.role_name.toLowerCase()})`, 'muted'), document.createTextNode(' \u00b7 '));
+  [['For you', '#inbox', 'team-link'], ['Team', '/team'], ['Underwrite files', '/']].forEach(([t, h, id]) => { const a = el('a', t); a.href = h; if (id) a.id = id; w.append(a, document.createTextNode(' \u00b7 ')); });
+  const so = el('button', 'Sign out', 'link'); so.type = 'button'; so.onclick = async () => { await api('/api/team/signout', new FormData()); location.href = '/signin'; }; w.append(so);
+  document.getElementById('title').textContent = (data.team.firm ? data.team.firm + ': ' : '') + 'team deals';
+  const ld = document.getElementById('lead'); if (!ld.dataset.done) { ld.dataset.done = '1';
+    ld.firstChild.textContent = ld.firstChild.textContent.replace('Every deal you saved', 'Every deal your team saved');
+    ld.lastChild.textContent = ld.lastChild.textContent.replace('on this computer', 'on this server'); }
+}
 function draw() {
+  header();
   const st = document.getElementById('stages'); st.replaceChildren();
   const all = el('button', null, 'stage' + (filter ? '' : ' on')); all.type = 'button'; all.append(el('span', 'All deals'), el('b', String(data.rollup.total))); all.onclick = () => { filter = ''; draw(); }; st.append(all);
   data.stages.forEach(s => { const b = el('button', null, 'stage' + (filter === s.key ? ' on' : '')); b.type = 'button';
@@ -915,22 +1611,50 @@ function draw() {
   const labels = data.columns.map(k => { const f = first && fig(first, k); return f ? f.label : k; });
   const h = el('tr'); ['Compare', 'Deal', 'Stage', ...labels, ''].forEach(x => h.append(el('th', x))); t.append(h);
   [...picked].forEach(id => { if (!data.deals.some(d => d.id === id)) picked.delete(id); });
-  const rows = data.deals.filter(d => !filter || d.stage === filter);
+  const mine = data.me && document.getElementById('mine').checked;
+  const rows = data.deals.filter(d => (!filter || d.stage === filter) && (!mine || d.lead === data.me.id));
   if (!rows.length) { const tr = el('tr'); const td = el('td', data.deals.length ? 'No deals at this stage.' : 'No saved deals yet. Save one below, or press "Save to my deals" after a review.'); td.colSpan = labels.length + 4; tr.append(td); t.append(tr); }
   rows.forEach(d => {
-    const tr = el('tr', null, 'main'), n = el('td', null, 'name'); n.append(el('b', d.name), el('small', `v${d.latest ? d.latest.n : 0}, saved ${(d.updated_at || '').slice(0, 10)}`, 'muted'));
-    const det = document.createElement('details'); det.className = 'deal'; det.append(el('summary', 'Versions and notes'));
+    const tr = el('tr', null, 'main'), n = el('td', null, 'name'); n.append(el('b', d.name), el('small', `v${d.latest ? d.latest.n : 0}, saved ${(d.updated_at || '').slice(0, 10)}` +
+      (d.latest && d.latest.saved_by ? ` by ${d.latest.saved_by}` : '') + (data.team ? (d.lead_name ? ` \u00b7 Lead: ${d.lead_name}` : ' \u00b7 No lead') : '') +
+      (d.comments.length ? ` \u00b7 ${d.comments.length} comment${d.comments.length > 1 ? 's' : ''}` : ''), 'muted'));
+    const det = document.createElement('details'); det.className = 'deal'; det.open = openDeals.has(d.id);
+    det.append(el('summary', data.team ? 'Versions, notes, comments and history' : 'Versions, notes and history'));
+    det.ontoggle = () => { if (det.open) { openDeals.add(d.id); loadHistory(d, hist); } else openDeals.delete(d.id); };
     const vt = el('table', null, 'vers'); const vh = el('tr'); ['Version', 'Saved', 'From file', ''].forEach(x => vh.append(el('th', x))); vt.append(vh);
     d.versions.slice().reverse().forEach(v => { const r = el('tr'); const a = el('a', 'Download'); a.href = `/api/deals/${d.id}/workbook?v=${v.n}`;
-      const c = el('td'); c.append(a); r.append(el('td', 'v' + v.n), el('td', v.saved_at.slice(0, 16).replace('T', ' ') + ' UTC'), el('td', v.source_name), c); vt.append(r); });
-    const notes = document.createElement('textarea'); notes.value = d.notes || ''; notes.rows = 3; notes.style.width = '100%'; notes.placeholder = 'Notes (yours; kept with the deal)';
-    const save = el('button', 'Save notes', 'secondary'); save.type = 'button'; save.onclick = async () => { const f = new FormData(); f.append('notes', notes.value); await api(`/api/deals/${d.id}`, f); load(); };
-    const del = el('button', 'Delete deal', 'secondary'); del.type = 'button'; del.onclick = async () => {
-      if (!confirm(`Delete ${d.name} and all ${d.versions.length} saved version(s)? This can't be undone.`)) return; await api(`/api/deals/${d.id}/delete`, new FormData()); load(); };
-    const acts = el('div', null, 'actions'); acts.append(save, del); det.append(vt, notes, acts);
+      const c = el('td'); c.append(a); r.append(el('td', 'v' + v.n), el('td', when(v.saved_at) + (v.saved_by ? ` by ${v.saved_by}` : '')), el('td', v.source_name), c); vt.append(r); });
+    const notes = document.createElement('textarea'); notes.value = d.notes || ''; notes.rows = 3; notes.style.width = '100%';
+    notes.placeholder = data.team ? 'Notes (shared with the team; kept with the deal)' : 'Notes (yours; kept with the deal)'; notes.readOnly = !can('edit');
+    const acts = el('div', null, 'actions');
+    if (can('edit')) { const save = el('button', 'Save notes', 'secondary'); save.type = 'button'; save.onclick = () => act(() => api(`/api/deals/${d.id}`, form({notes: notes.value}))); acts.append(save); }
+    if (can('delete')) { const del = el('button', 'Delete deal', 'secondary'); del.type = 'button'; del.onclick = async () => {
+      if (!confirm(`Delete ${d.name} and all ${d.versions.length} saved version(s)? This can't be undone.`)) return; act(() => api(`/api/deals/${d.id}/delete`, new FormData())); }; acts.append(del); }
+    const body = el('div', null, 'deal-body'); det.append(body); body.append(vt, notes, acts);
+    const grid = el('div', null, 'deal-grid'), left = el('div'), right = el('div'), hist = el('div');
+    if (data.team) {
+      left.append(el('h3', 'Lead'));
+      const ls = document.createElement('select'); ls.append(Object.assign(el('option', 'Nobody yet'), {value: ''}));
+      data.team.members.forEach(m => ls.append(Object.assign(el('option', m.name), {value: m.id}))); ls.value = d.lead || ''; ls.disabled = !can('edit');
+      ls.onchange = () => act(() => api(`/api/deals/${d.id}`, form({lead: ls.value}))); left.append(ls);
+      left.append(el('h3', 'Comments'));
+      const ul = el('ul', null, 'comments');
+      if (!d.comments.length) ul.append(el('li', 'No comments yet.'));
+      d.comments.forEach(c => { const li = el('li'); li.append(el('b', whoName(c.who)), el('small', ' ' + when(c.at)), document.createElement('br'), document.createTextNode(c.text));
+        if (can('manage') || (data.me && c.who_id === data.me.id)) { const x = el('button', 'Delete', 'link'); x.type = 'button';
+          x.onclick = () => { if (confirm('Delete this comment?')) act(() => api(`/api/deals/${d.id}/comments/${c.id}/delete`, new FormData())); }; li.append(document.createTextNode(' '), x); }
+        ul.append(li); });
+      const box = document.createElement('textarea'); box.rows = 2; box.style.width = '100%'; box.placeholder = 'Add a comment. Type @ and a name (like @' + ((data.team.members.find(m => !data.me || m.id !== data.me.id) || data.team.members[0]).name.split(' ')[0]) + ') to alert someone'; box.maxLength = 2000;
+      const post = el('button', 'Comment', 'secondary'); post.type = 'button';
+      post.onclick = () => { if (box.value.trim()) act(() => api(`/api/deals/${d.id}/comments`, form({text: box.value}))); };
+      const pa = el('div', null, 'actions'); pa.append(post); left.append(ul, box, pa);
+    }
+    right.append(el('h3', 'History'), hist); hist.append(el('p', 'Loading...', 'muted'));
+    if (data.team) { grid.append(left, right); body.append(grid); } else body.append(right);
+    if (det.open) loadHistory(d, hist);
     const sub = el('tr', null, 'sub'), sd = el('td'); sd.colSpan = labels.length + 4; sd.append(det); sub.append(sd);
     const sel = document.createElement('select'); data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; sel.append(o); }); sel.value = d.stage;
-    sel.onchange = async () => { const f = new FormData(); f.append('stage', sel.value); await api(`/api/deals/${d.id}`, f); load(); };
+    sel.disabled = !can('edit'); sel.onchange = () => act(() => api(`/api/deals/${d.id}`, form({stage: sel.value})));
     const sc = el('td'); sc.append(sel);
     const dl = el('td'); const a = el('a', 'Workbook'); a.href = `/api/deals/${d.id}/workbook`; dl.append(a);
     const pc = el('td'), box = document.createElement('input'); box.type = 'checkbox'; box.checked = picked.has(d.id);
@@ -942,7 +1666,13 @@ function draw() {
   const ad = document.getElementById('add-deal'), keep = ad.value; ad.replaceChildren(el('option', '-- a new deal --')); ad.firstChild.value = '';
   data.deals.forEach(d => { const o = el('option', d.name); o.value = d.id; ad.append(o); }); ad.value = keep;
   pickState();
-  document.getElementById('off-wrap').classList.toggle('hidden', !data.desktop);
+  document.getElementById('off-wrap').classList.toggle('hidden', !data.desktop || !can('manage'));
+  document.getElementById('add').classList.toggle('hidden', !can('edit'));
+  document.getElementById('mine-wrap').classList.toggle('hidden', !data.me);
+  const fw = document.getElementById('feed-wrap'); fw.classList.toggle('hidden', !data.team);
+  document.getElementById('make-team').classList.toggle('hidden', !data.can_make_team);
+  if (data.me) loadInbox();
+  if (data.team) document.getElementById('feed').replaceWith(Object.assign(feedItems(data.activity, true), {id: 'feed'}));
   const as = document.getElementById('add-stage'); if (as.options.length === 1) data.stages.forEach(s => { const o = el('option', s.name); o.value = s.key; as.append(o); });
 }
 document.getElementById('add').addEventListener('submit', async e => {
@@ -950,6 +1680,28 @@ document.getElementById('add').addEventListener('submit', async e => {
   try { const d = await api('/api/deals', new FormData(e.target)); st.textContent = `Saved ${d.name}, version ${d.latest.n}.`; e.target.reset(); load(); }
   catch (err) { st.textContent = err.message; }
 });
+const openDeals = new Set();
+async function loadInbox() {
+  const box = document.getElementById('inbox'); let r;
+  try { r = await api('/api/inbox'); } catch (e) { return; }
+  box.classList.toggle('hidden', !r.items.length);
+  const ul = document.getElementById('inbox-list'); ul.replaceChildren();
+  r.items.slice(0, 10).forEach((a, i) => { const li = el('li'); if (i < r.unread) li.append(el('span', 'New ', 'mode'), document.createTextNode(' '));
+    li.append(el('b', whoName(a.who)), document.createTextNode(a.what === 'comment' ? ` mentioned you on ${a.deal_name}: ` : ` made you the lead on ${a.deal_name} `));
+    if (a.what === 'comment') li.append(el('q', a.text || ''), document.createTextNode(' '));
+    li.append(el('small', when(a.at))); ul.append(li); });
+  const t = document.getElementById('team-link'); if (t) t.textContent = r.unread ? `For you (${r.unread})` : 'For you';
+}
+document.getElementById('inbox-seen').onclick = async () => { await api('/api/inbox/seen', new FormData()); loadInbox(); };
+document.getElementById('make-team').addEventListener('submit', async e => {
+  e.preventDefault(); const st = document.getElementById('make-team-status'); st.textContent = 'Making the team...';
+  try { await api('/api/team/create', new FormData(e.target)); location.href = '/team'; } catch (err) { st.textContent = err.message; }
+});
+async function loadHistory(d, box) {
+  try { const r = await api(`/api/deals/${d.id}/activity`); box.replaceChildren(feedItems(r.activity, false)); }
+  catch (e) { box.replaceChildren(el('p', e.message, 'muted')); }
+}
+document.getElementById('mine').onchange = () => draw();
 function pickState() {
   const b = document.getElementById('compare-btn'); b.disabled = picked.size < 2;
   b.textContent = picked.size >= 2 ? `Compare ${picked.size} deals` : 'Compare selected (pick 2 to 4)';
@@ -995,4 +1747,139 @@ document.getElementById('on').addEventListener('submit', async e => {
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (x) {} st.textContent = m; return; }
   location.href = '/deals';
 });
+</script></body></html>"""
+
+
+# ---------------------------------------------------------------- portfolio (self-host only)
+
+
+async def _portfolio(rent_rolls: list[UploadFile], t12s: list[UploadFile], as_of: str | None, mapping: UploadFile | None,
+                     thresholds: UploadFile | None, name: str | None):
+    from .coa import DEFAULT_MAPPING, load_mapping
+    from .portfolio import process_portfolio
+
+    files = [f for f in (rent_rolls or []) + (t12s or []) if f is not None and f.filename]
+    if len(files) > MAX_PORTFOLIO_FILES:
+        raise HTTPException(422, f"Up to {MAX_PORTFOLIO_FILES} files at once. A file can hold several properties.")
+    rr = [x for x in [await _read(f) for f in rent_rolls or []] if x]
+    tt = [x for x in [await _read(f) for f in t12s or []] if x]
+    mf = await _read(mapping)
+    thf = await _read(thresholds)
+    try:
+        m = load_mapping(mf[0], mf[1]) if mf else DEFAULT_MAPPING
+        th = load_thresholds(thf[0]) if thf else None
+        return process_portfolio(rent_rolls=rr, t12s=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, thresholds=th,
+                                 name=(name or "")[:120])
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/portfolio", response_class=HTMLResponse)
+def portfolio_page() -> str:
+    from .deals import workspace_from_env
+
+    on = workspace_from_env() is not None
+    return (PORTFOLIO_PAGE.replace("{style}", APP_CSS).replace("{version}", __version__)
+            .replace("{save_deal}", '<button class="secondary" id="save-deal" type="button">Save to my deals</button>' if on else ""))
+
+
+@app.post("/api/portfolio/review")
+async def portfolio_review(rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                           as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                           thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> JSONResponse:
+    """What the files hold, before the download: each property, where its rows came from, its headline numbers and the flags."""
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    props = []
+    for p in pf.properties:
+        mv = {m.name: m.value for _, m in p.report.metrics}
+        noi = next((v for k, v in mv.items() if k.startswith("NOI (T-") and "T-3" not in k), None)
+        props.append({"name": p.name, "rent_roll": p.rr_from, "t12": p.t12_from, "units": mv.get("Total units"),
+                      "occupancy": mv.get("Physical occupancy"), "noi": noi,
+                      "errors": sum(f.severity == "error" for f in p.report.flags), "warnings": sum(f.severity == "warning" for f in p.report.flags)})
+    flags = [{"property": prop, "severity": f.severity, "message": f.message, "ref": f.ref} for prop, f in pf.all_flags if f.severity != "info"]
+    flags += [{"property": "Portfolio", "severity": f.severity, "message": f.message, "ref": f.ref} for f in pf.flags if f.severity == "info"]
+    return JSONResponse({"properties": props, "flags": flags, "errors": len(pf.errors)})
+
+
+@app.post("/api/portfolio")
+async def portfolio_download(rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                             as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                             thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> Response:
+    """A zip: the portfolio workbook, and each property's own workbook under properties/. Nothing is kept."""
+    from .portfolio_cli import portfolio_zip
+
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    data, fname = portfolio_zip(pf)
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+@app.post("/api/deals/from-portfolio")
+async def deals_save_from_portfolio(request: Request, rent_roll: list[UploadFile] = File(default=[]), t12: list[UploadFile] = File(default=[]),
+                                    as_of: str | None = Form(None), mapping: UploadFile | None = File(None),
+                                    thresholds: UploadFile | None = File(None), name: str | None = Form(None)) -> JSONResponse:
+    """Save the portfolio workbook these files make as a new Screening deal (the workbook only, never the files)."""
+    from .portfolio_book import to_portfolio_workbook
+
+    _changing(request)
+    me = _allow(request, "edit")
+    ws = _workspace()
+    pf = await _portfolio(rent_roll, t12, as_of, mapping, thresholds, name)
+    data = to_portfolio_workbook(pf)
+    return JSONResponse(_deal_call(lambda: ws.save(data, "portfolio underwriting.xlsx", name=name or None, stage="screening", actor=me)))
+
+
+PORTFOLIO_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portfolio · Own Your Underwriting</title>
+{style}</head><body><main class="app">
+<div class="topbar"><a class="brand" href="/" style="margin:0"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a><span><a href="/">One property</a></span></div>
+<h1>Underwrite a portfolio</h1>
+<p class="lead">Several properties bought together. Add every rent roll and T-12: one file per property, or a file that holds several
+(a multi-property export with a heading or a Property column for each, or one sheet per property). Each rent roll is paired with its
+T-12 by the property name the files print. You get one portfolio workbook (each property side by side, the totals, the price and loan
+split across them, and a combined pro forma) plus each property's own full workbook.</p>
+<form id="f" action="/api/portfolio" method="post" enctype="multipart/form-data">
+<label>Rent rolls <small>.xlsx, .csv or PDF; pick several at once</small><input type="file" name="rent_roll" multiple accept=".xlsx,.csv,.pdf"></label>
+<label>T-12s <small>.xlsx, .csv or PDF; pick several at once</small><input type="file" name="t12" multiple accept=".xlsx,.csv,.pdf"></label>
+<label>Portfolio name <small>optional; blank = the property names as the files print them</small><input type="text" name="name" maxlength="120"></label>
+<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
+<label>Rent roll as-of date <small>optional; if blank, the date printed on each rent roll is used</small><input type="date" name="as_of"></label>
+<label>Your mapping file <small>optional .csv</small><input type="file" name="mapping" accept=".csv"></label>
+<label>Your thresholds file <small>optional .csv</small><input type="file" name="thresholds" accept=".csv"></label>
+</div></details>
+<div class="actions"><button type="button" id="review-btn">Review</button><button type="submit" class="secondary">Download workbooks (.zip)</button>{save_deal}</div>
+</form>
+<div id="status" class="muted"></div>
+<div id="out" class="hidden">
+<h2>Properties</h2><p class="muted">Check each rent roll found its T-12. A property with only one of the two is flagged below.</p>
+<div class="table-scroll"><table id="props"></table></div>
+<h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet (for example, a file's grand total that doesn't match its properties). Warnings need a human look.</p>
+<div class="table-scroll"><table id="flags"></table></div>
+</div>
+<footer>Files are read in memory and never kept. Open source under AGPLv3, v{version}.</footer></main>
+<script>
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
+const f = document.getElementById('f'), st = document.getElementById('status');
+const money = v => v === null || v === undefined ? '-' : '$' + Math.round(v).toLocaleString();
+const row = (cells, head) => { const tr = el('tr'); cells.forEach(c => tr.append(el(head ? 'th' : 'td', c))); return tr; };
+async function send(url, headers) {
+  st.textContent = 'Reading the files...';
+  const r = await fetch(url, {method: 'POST', body: new FormData(f), headers: headers || {}});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return null; }
+  st.textContent = ''; return r.json();
+}
+document.getElementById('review-btn').onclick = async () => {
+  const d = await send('/api/portfolio/review'); if (!d) return;
+  const p = document.getElementById('props'); p.replaceChildren(row(['Property', 'Units', 'Occupancy', 'NOI', 'Rent roll from', 'T-12 from', 'Flags'], true));
+  d.properties.forEach(x => p.append(row([x.name || 'Not printed', x.units ?? '-', x.occupancy == null ? '-' : (x.occupancy * 100).toFixed(1) + '%',
+    money(x.noi), x.rent_roll || 'None', x.t12 || 'None', `${x.errors} error(s), ${x.warnings} warning(s)`])));
+  const fl = document.getElementById('flags'); fl.replaceChildren(row(['', 'Property', 'What to check', 'Cell'], true));
+  d.flags.forEach(x => { const tr = row([x.severity, x.property, x.message, x.ref]); tr.firstChild.className = 'sev-' + x.severity; fl.append(tr); });
+  document.getElementById('out').classList.remove('hidden');
+};
+const save = document.getElementById('save-deal');
+if (save) save.onclick = async () => {
+  const d = await send('/api/deals/from-portfolio', {'X-OYU-Deals': '1'}); if (!d) return;
+  st.replaceChildren(el('span', `Saved ${d.name} as a Screening deal (the portfolio workbook only, not your files). `));
+  const a = el('a', 'See your deals'); a.href = '/deals'; st.append(a);
+};
 </script></body></html>"""

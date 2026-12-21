@@ -1,0 +1,99 @@
+{
+ "address": "100 Example Way, Riverbend, EX 99001",
+ "place": {
+  "state": "99",
+  "county": "001",
+  "county_name": "Riverbend County",
+  "tract": "020401",
+  "zip": "99001"
+ },
+ "acs": {
+  "year": 2024,
+  "vintage": "2020-2024 (5-year estimates)",
+  "pop": 412000,
+  "households": 161000,
+  "income": 71250,
+  "occupied": 158000,
+  "renters": 63200,
+  "rent": 1385,
+  "for_rent": 3100,
+  "rented_vacant": 620,
+  "renter_share": 0.4,
+  "rent_vac": 0.04632396891811118,
+  "pop_chg": 0.08421052631578951,
+  "rent_chg": 0.27064220183486243,
+  "tract_income_missing": true
+ },
+ "bls": {
+  "unemp": 0.039,
+  "unemp_year_ago": 0.035,
+  "employed": 208400,
+  "employed_year_ago": 204300,
+  "jobs_chg": 0.0200685266764562,
+  "month": "October 2026"
+ },
+ "permits": {
+  "years": [
+   2021,
+   2022,
+   2023,
+   2024,
+   2025
+  ],
+  "5plus": {
+   "2025": 2380,
+   "2024": 1620,
+   "2023": 2950,
+   "2022": 3310,
+   "2021": 1840
+  },
+  "total": {
+   "2025": 2812,
+   "2024": 2037,
+   "2023": 3374,
+   "2022": 3720,
+   "2021": 2282
+  },
+  "5plus_sum": 12100,
+  "per_1000_hh": 75.15527950310559
+ },
+ "fmr": {
+  "year": "FY 2027",
+  "studio": 1102,
+  "1": 1214,
+  "2": 1437,
+  "3": 1880,
+  "4": 2150
+ },
+ "fred": {
+  "DGS10": 0.0431,
+  "DGS10_date": "2026-12-14",
+  "DGS5": 0.0398
+ },
+ "quarterly": {
+  "geography": "Riverbend Metro - Multifamily",
+  "rows": 6,
+  "forecast_rows": 1,
+  "latest_period": "2025 Q3",
+  "asking_rent": 1551,
+  "vacancy": 0.075,
+  "rent_growth": 0.02,
+  "under_construction": 1730,
+  "unread": [
+   "Cap Rate"
+  ],
+  "year_change": 0.020394736842105354
+ },
+ "annual": {
+  "geography": "Riverbend North",
+  "rows": 6,
+  "forecast_rows": 2,
+  "latest_period": "2025",
+  "effective_rent": 1468,
+  "occupancy": 0.93,
+  "eff_rent_growth": 0.019,
+  "unread": [
+   "Notes"
+  ]
+ }
+}

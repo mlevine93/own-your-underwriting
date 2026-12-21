@@ -38,9 +38,10 @@ def _payload():
 
 
 def test_review_names_the_property_from_the_file():
+    # Printed as "Wrenfield Commons (wrnfld)": the Yardi property code is left off what we show (Dec 17 QA fix).
     name = _printed_name()
-    assert name.startswith(EXP["property"])
-    assert _payload()["property"] == name
+    assert name.startswith(EXP["property"]) and name != EXP["property"]
+    assert _payload()["property"] == EXP["property"]
 
 
 def test_ar_tie_outs_are_labeled_ar_not_t12():
@@ -66,7 +67,7 @@ def test_workbook_download_is_named_for_the_property():
     data, name = wren("rent-roll.xlsx")
     r = c.post("/process", files={"rent_roll": (name, data)})
     assert r.status_code == 200
-    assert f'filename="{_printed_name()} underwriting.xlsx"' in r.headers["content-disposition"]
+    assert f'filename="{EXP["property"]} underwriting.xlsx"' in r.headers["content-disposition"]
     # A file with no title rows prints no name: the generic name, never a made-up one.
     csv = EDGE / "juniper-future-residents.csv"
     r = c.post("/process", files={"rent_roll": (csv.name, csv.read_bytes())})

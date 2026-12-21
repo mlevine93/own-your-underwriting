@@ -54,6 +54,9 @@ def test_rent_roll(ext):
     assert r.metric("Non-revenue units (model/down)") == RR["non_revenue"]
     assert r.metric("Market rent, all units (monthly)") == pytest.approx(RR["market_rent_monthly"], abs=0.01)
     assert r.metric("In-place rent, occupied units (monthly)") == pytest.approx(RR["inplace_rent_occupied"], abs=0.01)
+    # No rent column here (rent is a charge code), so the Sources basis names the charge column, never "None" (QA pass, Dec 16).
+    basis = next(m.basis for m in r.metrics if m.name == "In-place rent, occupied units (monthly)")
+    assert "None" not in basis and "rent charges" in basis
     assert r.metric("Total rentable sq ft") == pytest.approx(RR["total_sqft"])
     assert r.metric("Units with a concession (occupied)") == RR["concession_units"]
     assert r.metric("Concessions, occupied units (monthly)") == pytest.approx(RR["concessions_monthly"], abs=0.01)

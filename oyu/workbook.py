@@ -32,6 +32,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 
+from .header import split_code
 from . import __version__
 from .coa import CATEGORIES, CATEGORY_NAMES, DEDUCTIONS, OTHER_TYPE_NAMES, other_income_type
 from .thresholds import fmt_value
@@ -203,6 +204,7 @@ class Ctx:
         self.bed_cells: dict[str, tuple[int, dict]] = {}  # bedroom group label -> (row on Unit Mix, its bed_mix row)
         self.ob_expense_row = 0  # total operating expenses row on the Operating Build tab
         self.reno_cell = ""  # Unit Mix cell with the weighted renovation premium proven on the rent roll ("" = none)
+        self.mix_total_row = 0  # Unit Mix "Total / average" row (C = occupied units, G = avg in-place rent, occupied)
 
 
 def _title_block(book: Book, ws, ctx: Ctx, title: str, cols: int) -> None:
@@ -231,10 +233,11 @@ def _property(rep: Report) -> tuple[str | None, str]:
     """(name, where it came from). Rent roll first, then the T-12; None when neither prints one."""
     rr_name = rep.rent_roll.property_name if rep.rent_roll else None
     t_name = rep.t12.property_name if rep.t12 else None
-    if rr_name:
-        return rr_name[0], f"Read from the rent roll, cell {rr_name[1]}"
-    if t_name:
-        return t_name[0], f"Read from the T-12, cell {t_name[1]}"
+    for got, file in ((rr_name, "rent roll"), (t_name, "T-12")):
+        if got:
+            shown, code = split_code(got[0])
+            where = f"Read from the {file}, cell {got[1]}"
+            return shown, where + (f" (printed as '{got[0]}'; the property code '{code}' is left off)" if code else "")
     return None, "Not printed in the files. Type the property name here."
 
 
@@ -510,6 +513,7 @@ def _unit_mix_tab(book: Book, ctx: Ctx) -> None:
     # Total / average row: same definitions as the Summary metrics
     rrm = {m.name: m.value for m in rr.result.metrics}
     ws.cell(row=r, column=1, value="Total / average").font = _font(bold=True)
+    ctx.mix_total_row = r
     book.formula(ws, r, 2, f"SUM(B{first}:B{last})", len(rr.units), COUNT, bold=True)
     book.formula(ws, r, 3, f"SUM(C{first}:C{last})", rrm["Occupied units"], COUNT, bold=True)
     book.formula(ws, r, 4, f'IFERROR(C{r}/B{r},"")', rrm["Physical occupancy"], PCT, bold=True)
@@ -2177,7 +2181,7 @@ def _flags_tab(book: Book, ctx: Ctx) -> None:
     ws = book.sheet("Flags")
     _header_row(ws, 1, ["Severity", "File", "What to check", "Cell"])
     for r, f in enumerate(ctx.report.flags, start=2):
-        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}.get(f.source, "T-12"), f.message, f.ref], start=1):
+        for c, v in enumerate([f.severity, {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging", "market": "Market data"}.get(f.source, "T-12"), f.message, f.ref], start=1):
             cell = book.value(ws, r, c, v, color=BLACK)
             cell.fill = SEV_FILL.get(f.severity, PatternFill())
             cell.alignment = Alignment(wrap_text=c == 3, vertical="top")
@@ -2398,11 +2402,19 @@ def build(report: Report) -> Book:
         from .ar_tab import ar_tab  # the A/R aging tab
 
         ar_tab(book, ctx)
+    if getattr(report, "market", None) is not None:
+        from .market_tab import market_tab  # public market data and the firm's own market file
+
+        market_tab(book, ctx)
+    if report.rent_roll:
+        from .analytics_tab import analytics_tab  # leasing, loss-to-lease, rollover, concessions, delinquency
+
+        analytics_tab(book, ctx)
     _fill_summary_metrics(book, ctx)
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Unit Mix", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Market", "Unit Mix", "Rent Roll Analytics", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it

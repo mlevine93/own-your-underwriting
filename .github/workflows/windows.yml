@@ -27,6 +27,9 @@ jobs:
           python-version: "3.12"
       - name: Install (the optional AI reader's library is bundled; the hosted version's database and billing code is left out)
         run: pip install ".[dev,ai]" "pyinstaller==6.22.3"
+      # Latest build, not pinned: every Windows build from 5.0 to 5.5.3 reads the rough Wrenfield scans about the same
+      # (and a little worse than Ubuntu's 5.3.4), so an older pin gains nothing. tests/test_scanfix.py checks what must
+      # hold on any build (nothing wrong left unflagged); the Ubuntu quality numbers run only on Linux CI. docs/SCANNED.md
       - name: Tesseract (UB Mannheim build), bundled into the app by build.py so scanned PDFs work after install
         run: choco install tesseract -y --no-progress
       - name: Tests on Windows (LibreOffice formula checks skip here; they run on Linux)

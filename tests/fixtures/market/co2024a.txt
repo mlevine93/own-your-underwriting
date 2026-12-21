@@ -1,0 +1,6 @@
+Survey,FIPS,FIPS,Region,Division,County,1-unit,,,2-units,,,3-4 units,,,5+ units,,,1-unit rep,,,2-units rep,,,3-4 units rep,,,5+ units rep,,
+Date,State,County,Code,Code,Name,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value,Bldgs,Units,Value
+
+2024,98,003,3,7,Other County,1,90,22500000,1,10,2500000,1,12,3000000,1,12,3000000,0,0,0,0,0,0,0,0,0,0,0,0
+2024,99,001,3,7,Riverbend County,1,395,98750000,1,10,2500000,1,12,3000000,1,1620,405000000,0,0,0,0,0,0,0,0,0,0,0,0
+2024,99,003,3,7,Lakeshore County,1,55,13750000,1,10,2500000,1,12,3000000,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0

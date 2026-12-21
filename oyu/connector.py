@@ -425,7 +425,7 @@ def build_server(conn: Connector, chatgpt: bool = False):
     writes = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
     reads = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
-    @server.tool(annotations=writes, description=(
+    @server.tool(title="Underwrite a deal", annotations=writes, description=(
         "Underwrite a multifamily deal from files on this computer: rent roll and/or T-12 (.xlsx, .csv, text or scanned "
         ".pdf), plus optional offering memo, A/R aging, tax bill, insurance quote and loan quote. Writes a live Excel "
         "model next to the files (never overwrites) and returns every number with the cells it came from. Errors "
@@ -439,14 +439,14 @@ def build_server(conn: Connector, chatgpt: bool = False):
         return conn.underwrite_deal(rent_roll, t12, offering_memo, ar_aging, tax_bill, insurance_quote, loan_quote,
                                     mapping_csv, as_of, out_dir)
 
-    @server.tool(annotations=reads, description=(
+    @server.tool(title="Review flags", annotations=reads, description=(
         "Every error and warning for a deal (with its cell), the T-12 lines the rules weren't sure about, rent roll "
         "units with a status it couldn't read, and the category keys remap_lines accepts."))
     @plain
     def review_flags(deal_id: str, include_info: Annotated[bool, Field(description="Also list info notes and tie-outs")] = False) -> dict[str, Any]:
         return conn.review_flags(deal_id, include_info)
 
-    @server.tool(annotations=writes, description=(
+    @server.tool(title="Remap T-12 lines", annotations=writes, description=(
         "Put T-12 lines in the category the user chose and/or set rent roll unit statuses, then rerun the deal and "
         "rewrite its workbook. Only on the user's say-so. Returns the new results and the headline numbers that changed."))
     @plain
@@ -455,14 +455,14 @@ def build_server(conn: Connector, chatgpt: bool = False):
                     unit_status: Annotated[dict[str, str] | None, Field(description="Unit -> occupied, vacant or non_revenue")] = None) -> dict[str, Any]:
         return conn.remap_lines(deal_id, lines, unit_status)
 
-    @server.tool(annotations=writes, description=(
+    @server.tool(title="Save mapping", annotations=writes, description=(
         "Save the mapping in use for a deal (built-in rules plus the user's line choices) as a CSV, to reuse on the "
         "next deal from the same manager or software."))
     @plain
     def save_mapping(deal_id: str, path: Annotated[str | None, Field(description="Where to save the .csv. Default: next to the workbook")] = None) -> dict[str, Any]:
         return conn.save_mapping(deal_id, path)
 
-    @server.tool(annotations=writes, description=(
+    @server.tool(title="Make IC memo and deck", annotations=writes, description=(
         "Write an IC memo (Word and Markdown) and a deck (PowerPoint) from a finished workbook: every figure read from "
         "the workbook with its cell, blanks shown as a dash, thesis and market left for the deal team. Best after the "
         "user typed their inputs in Excel and saved."))
@@ -474,7 +474,7 @@ def build_server(conn: Connector, chatgpt: bool = False):
     if chatgpt:
         roles = ["rent_roll", "t12", "offering_memo", "ar_aging", "tax_bill", "insurance_quote", "loan_quote"]
 
-        @server.tool(annotations=writes, meta={"openai/fileParams": roles}, description=(
+        @server.tool(title="Underwrite attached files", annotations=writes, meta={"openai/fileParams": roles}, description=(
             "Underwrite a deal from files attached in this chat: rent roll and/or T-12, plus optional offering memo, "
             "A/R aging, tax bill, insurance quote and loan quote. Files are read in memory and never saved; the "
             "workbook is written to the user's output folder. Errors come first. Quote numbers only as returned."))

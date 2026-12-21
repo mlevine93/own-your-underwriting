@@ -65,6 +65,10 @@ def test_tools_and_rules_are_listed():
     by = {t.name: t for t in tools}
     assert by["review_flags"].annotations.read_only_hint is True
     assert by["underwrite_deal"].annotations.read_only_hint is False  # writes a workbook
+    # The Claude directory needs a title and read-only / destructive hints on every tool.
+    for t in tools:
+        assert t.title, t.name
+        assert t.annotations.read_only_hint is not None and t.annotations.destructive_hint is not None, t.name
 
 
 def test_larkspur_numbers_come_back_with_their_cells(deal_dir):
@@ -238,9 +242,9 @@ def test_stdio_server_starts_like_claude_code_starts_it(deal_dir):
 
 
 def test_plugin_files_point_at_the_server():
-    plugin = ROOT / "plugin" / "own-your-underwriting"
+    plugin = ROOT / "plugin" / "own-your-underwriting-mcp"
     manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
-    assert manifest["name"] == "own-your-underwriting" and manifest["version"]
+    assert manifest["name"] == "own-your-underwriting-mcp" and manifest["version"]
     servers = json.loads((plugin / ".mcp.json").read_text())["mcpServers"]
     assert servers["own-your-underwriting"]["command"] == "oyu-mcp"
     skill = (plugin / "skills" / "underwrite-deal" / "SKILL.md").read_text()
@@ -248,4 +252,36 @@ def test_plugin_files_point_at_the_server():
     for tool in ("underwrite_deal", "review_flags", "remap_lines", "save_mapping", "make_ic_memo"):
         assert tool in skill
     market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
-    assert market["plugins"][0]["source"] == "./plugin/own-your-underwriting"
+    assert [(p["name"], p["source"]) for p in market["plugins"]] == [
+        ("own-your-underwriting", "./plugin/own-your-underwriting"),
+        ("own-your-underwriting-mcp", "./plugin/own-your-underwriting-mcp")]
+
+
+def test_directory_plugin_is_skills_only_and_uses_real_cli_flags():
+    """The Claude directory takes local MCP servers and command hooks only from Verified organizations,
+    so the listed plugin is one skill that runs the oyu command. Its flags and category keys must exist."""
+    import re
+    from oyu import coa, cli
+    plugin = ROOT / "plugin" / "own-your-underwriting"
+    manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
+    assert manifest["name"] == "own-your-underwriting" and manifest["license"]
+    assert not (plugin / ".mcp.json").exists() and not (plugin / "hooks").exists()
+    # Fields outside the directory's allowed list (e.g. "network") are accepted only from Verified organizations.
+    assert set(manifest) <= {"name", "displayName", "version", "description", "author", "license", "keywords"}
+    assert sorted(p.name for p in (plugin / "skills").iterdir()) == ["underwrite-deal"]
+    assert (plugin / "LICENSE").exists() and len((plugin / "README.md").read_text().split()) >= 40
+    skill = (plugin / "skills" / "underwrite-deal" / "SKILL.md").read_text()
+    assert skill.startswith("---\nname: underwrite-deal\ndescription:")
+    import contextlib, io
+    help_text = io.StringIO()
+    with contextlib.redirect_stdout(help_text), pytest.raises(SystemExit):
+        cli.main(["--help"])
+    for flag in set(re.findall(r"`?(--[a-z][a-z0-9-]*)", skill)) - {"--market-"}:
+        assert flag in help_text.getvalue(), flag
+    # The directory's policy check refuses a skill that installs the code itself or an unpinned install.
+    assert "pip install" not in skill and "uvx" not in skill and "npx" not in skill
+    readme = (plugin / "README.md").read_text()
+    pins = re.findall(r'pip install "own-your-underwriting @ git\+https://github\.com/mlevine93/own-your-underwriting@([0-9a-f]+)"', readme)
+    assert pins and all(len(p) == 40 for p in pins)
+    keys = re.search(r"The category keys are: (.*)\.", skill).group(1)
+    assert {k.strip("` ") for k in keys.split(",")} <= set(coa.CATEGORY_NAMES)

@@ -181,6 +181,8 @@ def test_recheck_and_download_of_the_same_deal_count_once(app):
     assert r2.status_code == 200
     d = run(c, RR, T12_CSV, ticket=r2.headers["X-OYU-Run"], path="/process")
     assert d.status_code == 200 and d.content[:2] == b"PK"  # an xlsx
+    # Same download name as the self-host page: the property name the files print (QA pass, Dec 16).
+    assert d.headers["Content-Disposition"] == 'attachment; filename="Larkspur Flats (sample data) underwriting.xlsx"'
     assert d.headers["X-OYU-Usage"] == "1 of 3 free deals used this month"
     # The ticket only covers the same files: new files count as a new deal.
     r3 = run(c, T12_XLSX, ticket=t)

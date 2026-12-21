@@ -6,7 +6,9 @@ from __future__ import annotations
 import json
 import re
 
+from .header import display_name
 from .coa import CATEGORIES, DEFAULT_MAPPING, Mapping, load_mapping
+from .analytics_tab import key_figures as analytics_key_figures
 from .pipeline import Report
 
 
@@ -80,6 +82,7 @@ def review_payload(report: Report) -> dict:
     return {
         "property": _property_name(report),
         "summary": summary,
+        "analytics": [a for a in analytics_key_figures(report) if a["key"] != "leased"],  # Leased % is in the summary already
         "units": units,
         "flags": [{"severity": f.severity, "file": _file_name(f.source), "message": _for_web(f.message), "ref": f.ref}
                   for f in report.flags if f.severity != "info"],
@@ -106,7 +109,7 @@ def _property_name(report: Report) -> str | None:
     """The property name printed in the files (rent roll first, then the T-12), or None. Never made up."""
     for part in (report.rent_roll, report.t12):
         if part is not None and part.property_name:
-            return part.property_name[0]
+            return display_name(part.property_name[0])
     return None
 
 

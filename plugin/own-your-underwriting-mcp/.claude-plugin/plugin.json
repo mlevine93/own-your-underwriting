@@ -1,0 +1,17 @@
+{
+  "name": "own-your-underwriting-mcp",
+  "displayName": "Own Your Underwriting (MCP server)",
+  "version": "0.3.0",
+  "description": "Own Your Underwriting with its local MCP server (oyu-mcp): underwrite multifamily deals from a rent roll and T-12, flags, tie-outs and an IC memo. The math is never AI.",
+  "author": {
+    "name": "Own Your Underwriting"
+  },
+  "license": "AGPL-3.0-only",
+  "keywords": [
+    "real estate",
+    "multifamily",
+    "underwriting",
+    "rent roll",
+    "T-12"
+  ]
+}

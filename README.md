@@ -165,7 +165,7 @@ There are good paid tools for this (Radix Underwriting, formerly redIQ; CleanRol
 
 ## What's not in v1
 
-Checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), multi-property files. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Checked values from scanned OMs, the AI readers on the hosted version or the web page (command line only for now), portfolio deals on the hosted app. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Tests
 
