@@ -188,6 +188,8 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 [AGPLv3](LICENSE). Use it, change it and self-host it for free. If you offer a modified version to others over a network, you must publish your changes. A commercial license is available for teams that want to embed it or keep changes private: see [COMMERCIAL.md](COMMERCIAL.md).
 
+Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md). Outside pull requests will need a signed [Contributor License Agreement](CLA.md) (draft, not in effect yet).
+
 ## Who built it
 
 Built by [Mack Levine](https://mackloganlevine.com), who spent about a decade in institutional multifamily (acquisitions, JVs, preferred equity, asset management and dispositions). He builds with AI and doesn't hand-code.

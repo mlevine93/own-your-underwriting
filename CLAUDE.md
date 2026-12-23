@@ -88,4 +88,4 @@ Open-source rent roll + T-12 standardization for multifamily underwriting. Owner
 
 ## License
 
-AGPL-3.0-only for the core. Commercial license terms are in COMMERCIAL.md (draft; needs a lawyer before launch).
+AGPL-3.0-only for the core. Commercial license terms are in COMMERCIAL.md (draft; needs a lawyer before launch). Contributor License Agreement: `CLA.md` (draft, adapted from the Apache ICLA v2.2; not in effect). The CLA check workflow is an inert template in `docs/cla/`; don't move it into `.github/workflows/` without Mack's go.
