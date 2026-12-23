@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from oyu.om import read_om
-from oyu.om_ai import SCHEMA, OmAiError, add_ai, check, page_lines, page_texts
+from oyu.om_ai import MODEL, SCHEMA, OmAiError, add_ai, check, page_lines, page_texts
 from oyu.pdf import PdfError
 from oyu.pipeline import process
 
@@ -29,14 +29,14 @@ SAMPLES = Path(__file__).parent.parent / "samples"
 class FakeClient:
     """Answers like the API would: one text block holding JSON. Records what it was sent."""
 
-    def __init__(self, answer: dict | str, stop_reason: str = "end_turn"):
-        self.answer, self.stop_reason, self.calls = answer, stop_reason, []
+    def __init__(self, answer: dict | str, stop_reason: str = "end_turn", model: str = MODEL):
+        self.answer, self.stop_reason, self.model, self.calls = answer, stop_reason, model, []
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
 
     def _create(self, **kw):
         self.calls.append(kw)
         text = self.answer if isinstance(self.answer, str) else json.dumps(self.answer)
-        return SimpleNamespace(stop_reason=self.stop_reason, content=[SimpleNamespace(type="text", text=text)])
+        return SimpleNamespace(model=self.model, stop_reason=self.stop_reason, content=[SimpleNamespace(type="text", text=text)])
 
 
 def fact(key, value, page, quote):
@@ -65,6 +65,14 @@ def test_verified_facts_fill_the_blanks():
     assert sent["output_config"]["format"]["schema"] == SCHEMA
     doc = sent["messages"][0]["content"][0]
     assert doc["type"] == "document" and doc["source"]["media_type"] == "application/pdf"
+
+
+def test_the_note_names_the_model_that_answered():
+    # The API can hand a declined request to a backup model; its reply's `model` says which one answered.
+    om = add_ai(None, NARR, "narrative.pdf", FakeClient({"facts": GOOD, "lines": []}, model="backup-model"))
+    assert "AI reader (backup-model) added" in om.flags[-1].message and MODEL not in om.flags[-1].message
+    om = add_ai(None, NARR, "narrative.pdf", FakeClient({"facts": GOOD, "lines": []}))
+    assert f"AI reader ({MODEL}) added" in om.flags[-1].message
 
 
 def test_made_up_quote_wrong_page_or_wrong_number_is_not_used():
