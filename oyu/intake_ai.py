@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from .intake import _FLOATING, FIELDS, KINDS, DocFact, Document, read_document, show
 from .model import Flag
-from .om_ai import MODEL, _ai_ref, _short, ask_claude, check, page_texts
+from .om_ai import _ai_ref, _short, ask_claude, check, page_texts
 from .pdf import PdfError
 
 PCT_KINDS = {"pct", "rate", "pct_or_bps", "money_or_pct"}
@@ -102,7 +102,7 @@ def read_with_ai(data: bytes, name: str, kind: str, client=None) -> Document:
     pages = page_texts(data)  # a damaged or password PDF raises PdfError with a plain message
     if doc is None:
         doc = Document(kind, name, len(pages))
-    answer = ask_claude(data, client, schema(kind), prompt(kind))
+    answer, model = ask_claude(data, client, schema(kind), prompt(kind))
     fields = {k: (lab, vk) for k, lab, vk in numeric_fields(kind)}
     unchecked: list[Flag] = []
     seen: dict[str, list[DocFact]] = {}
@@ -139,7 +139,7 @@ def read_with_ai(data: bytes, name: str, kind: str, client=None) -> Document:
     if used:  # the rules reader's "found nothing" no longer holds
         doc.flags = [f for f in doc.flags if not f.message.startswith("Found nothing to read in")]
     doc.flags.extend(unchecked)
-    doc.flags.append(Flag("info", "docs", f"AI reader ({MODEL}) added {used} value(s) from {name} that the rules reader left blank; "
+    doc.flags.append(Flag("info", "docs", f"AI reader ({model}) added {used} value(s) from {name} that the rules reader left blank; "
                           f"{len(unchecked)} more couldn't be checked against the page and weren't used. The PDF was sent to "
                           "Anthropic's API under your own API account.", ""))
     return doc

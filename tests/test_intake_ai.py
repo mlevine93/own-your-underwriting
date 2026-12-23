@@ -51,6 +51,11 @@ def test_checked_values_fill_the_blanks():
     assert "added 5 value(s)" in doc.flags[-1].message and "your own API account" in doc.flags[-1].message
 
 
+def test_the_note_names_the_model_that_answered():
+    doc = read_with_ai(LETTER, "letter.pdf", "loan", FakeClient({"facts": GOOD}, model="backup-model"))
+    assert "AI reader (backup-model) added" in doc.flags[-1].message
+
+
 def test_one_request_with_the_pdf_and_a_numbers_only_schema():
     client = FakeClient({"facts": []})
     read_with_ai(LETTER, "letter.pdf", "loan", client)

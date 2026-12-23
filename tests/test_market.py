@@ -241,6 +241,21 @@ def test_annual_export_points_converted_and_forecast_heading():
     assert all(u in " ".join(f.message for f in mf.flags) for u in a["unread"])
 
 
+@pytest.mark.parametrize("header", ["Under Constr % of Inventory", "Under Construction (% of stock)", "Percent Under Construction",
+                                    "Inventory Growth", "Deliveries as Share of Inventory", "Absorption Pct", "Inventory YoY"])
+def test_a_share_or_growth_of_units_is_never_a_unit_count(header):
+    mf = read_market_file(f"Period,Vacancy,{header}\n2026 Q3,5.0%,4.1\n".encode(), "m.csv")
+    assert set(mf.rows[0].values) == {"vacancy"}
+    assert any("not read" in f.message and header in f.message for f in mf.flags)
+
+
+def test_the_unit_count_is_read_when_its_share_comes_first():
+    csv = b"Period,Under Constr % of Inventory,Under Constr Units,Inventory Units,12 Mo Delivered Units,12 Mo Absorption Units,Net Deliveries\n2026 Q3,4.1,820,20000,300,250,310\n"
+    row = read_market_file(csv, "m.csv").rows[0]
+    assert row.values["under_construction"][0] == 820 and row.values["inventory"][0] == 20000
+    assert row.values["deliveries"][0] == 300 and row.values["absorption"][0] == 250
+
+
 def test_a_file_with_no_market_table_is_refused_plainly():
     with pytest.raises(ValueError, match="no table with a Period column"):
         read_market_file(b"Name,Value\nfoo,1\n", "notes.csv")

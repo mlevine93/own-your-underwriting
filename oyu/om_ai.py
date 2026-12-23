@@ -208,8 +208,9 @@ def _heading_row(above: list[_Line], col: str, num: _Seg) -> list[_Seg] | None:
     return None
 
 
-def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str | None = None) -> dict:
-    """One request: the PDF plus the prompt; JSON back in the schema (the OM's unless another is given)."""
+def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str | None = None) -> tuple[dict, str]:
+    """One request: the PDF plus the prompt; JSON back in the schema (the OM's unless another is given), and the model
+    that answered, which isn't always MODEL: the API can hand a declined request to a backup."""
     if client is None:
         try:
             import anthropic
@@ -251,7 +252,7 @@ def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str
         raise OmAiError("Claude's answer wasn't readable, so nothing was added.") from e
     if not isinstance(out, dict):
         raise OmAiError("Claude's answer wasn't readable, so nothing was added.")
-    return out
+    return out, resp.model
 
 
 def add_ai(om: OfferingMemo | None, data: bytes, name: str, client=None) -> OfferingMemo:
@@ -260,7 +261,7 @@ def add_ai(om: OfferingMemo | None, data: bytes, name: str, client=None) -> Offe
     pages = [_page_text(ls) for ls in lines]
     if om is None:  # scanned: the rules reader refused it
         om = OfferingMemo(name, len(pages))
-    answer = ask_claude(data, client)
+    answer, model = ask_claude(data, client)
     used = 0
     unchecked: list[Flag] = []
     seen: dict[str, list[tuple[float, str, str]]] = {}
@@ -319,7 +320,7 @@ def add_ai(om: OfferingMemo | None, data: bytes, name: str, client=None) -> Offe
         used += 1
     om.flags.extend(unchecked)
     _foot_ai(om)
-    om.flags.append(Flag("info", "om", f"AI reader ({MODEL}) added {used} value(s) from {name} that the rules reader left blank; "
+    om.flags.append(Flag("info", "om", f"AI reader ({model}) added {used} value(s) from {name} that the rules reader left blank; "
                          f"{len(unchecked)} more couldn't be checked against the page and weren't used. The PDF was sent to "
                          "Anthropic's API under your own API account.", ""))
     return om

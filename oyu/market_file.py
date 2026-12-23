@@ -6,7 +6,8 @@ absorption and rent growth. Columns are found by their header words, like the re
 as a forecast stay labeled "Forecast (your file)": the forecast is the vendor's, never ours, and we make none.
 
 Rules: a header we don't recognize is listed (info), never guessed into a field. A "%" column whose numbers are
-printed as points (5.2 for 5.2%) is divided by 100, and the conversion is said in a flag. A row whose period can't be
+printed as points (5.2 for 5.2%) is divided by 100, and the conversion is said in a flag. A share or a growth rate
+of a unit count ("Under Constr % of Inventory") is not that count, so it goes on the not-read list. A row whose period can't be
 read is kept, with the period text as printed, and a warning.
 """
 
@@ -40,10 +41,18 @@ FIELDS: list[tuple[str, str, str]] = [
 LABEL = {k: lab for k, lab in [(f, lab) for f, lab, _ in FIELDS]}
 FMT = {f: fmt for f, _, fmt in FIELDS}
 PCT = {"eff_rent_growth", "rent_growth", "vacancy", "occupancy", "concessions"}
+UNITS = {"inventory", "under_construction", "deliveries", "absorption"}
 
 
 def _field(header: str) -> str | None:
     h = re.sub(r"\s+", " ", header.lower()).strip()
+    f = _name(h)
+    if f in UNITS and re.search(r"%|\b(percent|percentage|pct|share|ratio|rate|growth|change|chg|yoy)\b|y/y", h):
+        return None  # a share or a growth rate of the count, not the count
+    return f
+
+
+def _name(h: str) -> str | None:
     if not h:
         return None
     sf = bool(re.search(r"\b(psf|per sf|/ ?sf|per sq\.? ?ft|/ ?sq\.? ?ft|sq ft)\b", h))
