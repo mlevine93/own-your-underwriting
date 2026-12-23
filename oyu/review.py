@@ -29,6 +29,18 @@ def build_mapping(mf: tuple[bytes, str] | None, overrides: str | None, saved_lin
 UNITS_KEY = "__units__"  # inside the overrides JSON: rent roll statuses set on the review screen, unit -> status
 
 
+LABELS_KEY = "__labels__"  # inside the overrides JSON, self-host only: words Claude sorted (oyu/labels_ai.py)
+
+
+def split_labels(overrides: str | None) -> tuple[str | None, dict]:
+    """(the overrides without it, {"ask": bool, "key": the API key typed on the page, "answers": [...]})."""
+    if not overrides or LABELS_KEY not in overrides:
+        return overrides, {}
+    ov = json.loads(overrides)
+    got = ov.pop(LABELS_KEY, None) if isinstance(ov, dict) else None
+    return json.dumps(ov), got if isinstance(got, dict) else {}
+
+
 def split_overrides(overrides: str | None) -> tuple[str | None, dict[str, str] | None]:
     """(T-12 line overrides as JSON, unit statuses). Unit statuses ride in the same form field so every endpoint gets them."""
     if not overrides:
@@ -93,8 +105,18 @@ def review_payload(report: Report) -> dict:
                   + [{"name": c.name, "result": c.result.upper(), "detail": _check_detail(c)} for c in report.checks],
         "lines": lines,
         "period": P,
+        **({"labels": _labels(report.labels)} if report.labels is not None else {}),
         "categories": [{"key": k, "name": n, "group": g} for k, n, g in CATEGORIES],
     }
+
+
+def _labels(answers: list[dict]) -> dict:
+    """The words Claude sorted, for the browser to send back, and the ones it wasn't sure of, in plain words."""
+    from .labels_ai import CHOICES, KINDS, name
+
+    ask = [{"i": i, "kind": a["kind"], "what": KINDS[a["kind"]], "label": a["label"], "section": a["section"], "ref": a["ref"],
+            "rules": name(a["kind"], a["rule"]), "guess": name(a["kind"], a["guess"]), "guess_key": a["guess"]} for i, a in enumerate(answers) if a["ask"]]
+    return {"answers": answers, "ask": ask, "choices": {k: [[c, name(k, c)] for c in CHOICES[k]] for k in KINDS}}
 
 
 FILE_NAMES = {"rent_roll": "Rent roll", "om": "Offering memo", "docs": "Quotes and bills", "ar": "A/R aging"}

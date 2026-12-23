@@ -1,0 +1,288 @@
+kind,group,label,accepted,source
+t12,income,Rent Revenue - Gross Potential,gpr,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Tenant Assistance Payments,gpr,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Rent Revenue - Stores and Commercial,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Garage and Parking Spaces,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Flexible Subsidy Revenue,other_income gpr,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Miscellaneous Rent Revenue,other_income gpr,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Excess Rent,other_income gpr,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Special Claims Revenue,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Vacancies - Apartments,vacancy,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Vacancies - Stores and Commercial,vacancy,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Vacancies - Rental Concessions,concessions,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Vacancies - Rents Loss To Lease,loss_to_lease,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Vacancies - Garage and Parking Spaces,vacancy,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Interest Revenue - Project Operations,other_income below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Revenue from Investments - Residual Receipts,other_income below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Laundry and Vending Revenue,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Tenant Charges,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Cable TV / Internet Access Revenue,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Miscellaneous Revenue,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,NSF and Late Charges,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Damages and Cleaning Fees,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Forfeited Tenant Security Deposits,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Rent Revenue - Furniture and Equipment,other_income,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,"Conventions, Meetings & Training",general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Management Consultants,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Advertising and Marketing,marketing,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Other Renting Expense,marketing,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Office Salaries,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Office Expenses,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Office Supplies,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Office or Model Apartment Rent,general_admin marketing non_revenue_units,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Leased Furniture,general_admin marketing,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Management Fee/Bookkeeping/Accounting Services,management_fee,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Manager or Superintendent Salaries,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Administrative Rent Free Unit,payroll general_admin non_revenue_units,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Manager or Superintendent Rent Free Unit,payroll non_revenue_units,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Legal Expense - Project,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Audit Expense,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Bookkeeping Fees/Accounting Services,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Telephone and Answering Service,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Bad Debts,bad_debt,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Miscellaneous Administrative Expenses,general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Fuel Oil/Coal,utilities,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Electricity,utilities,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Water,utilities,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Gas,utilities,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Sewer,utilities,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Cable TV / Internet Access,utilities contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Operating & Maintenance - Payroll,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Operating & Maintenance - Supplies,repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Operating & Maintenance - Contracts,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Janitor and Cleaning Payroll,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Janitor and Cleaning Supplies,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Janitor and Cleaning Contract,contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Exterminating,contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Exterminating Supplies,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Garbage and Trash Removal,utilities contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Security Payroll/Contract,payroll contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Security Rent Free Unit,payroll contract_services non_revenue_units,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Grounds Payroll,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Grounds Supplies,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Grounds Contract,contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Repairs Payroll,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Repairs Material,repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Repairs Contract,repairs contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Elevator Maintenance/Contract,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Heating/Cooling Repairs and Maintenance,repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Swim Pool Maintenance/Contract,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Snow Removal,contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Decorating Payroll/Contract,turnover payroll repairs contract_services,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Decorating Supplies,turnover repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Vehicle and Maintenance Equipment Operation and Repairs,repairs general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Maintenance Tools and Equipment,repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Pool Supplies and Pool Maintenance / Contracts,contract_services repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Vacant Unit Preparation,turnover,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Miscellaneous Operating and Maintenance Expenses,repairs,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Real Estate Taxes,taxes,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Payroll Taxes (Project's Share),payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,"Miscellaneous Taxes, Licenses, and Permits",general_admin taxes,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Property & Liability Insurance (Hazard),insurance,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Fidelity Bond Insurance,insurance,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Workmen's Compensation,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Health Insurance and Other Employee Benefits,payroll,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Other Insurance,insurance,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Interest on Mortgage Payable,below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Interest on Bonds Payable,below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Interest on Notes Payable (Long Term),below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Mortgage Insurance Premium / Service Charge,below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,Miscellaneous Financial Expenses,below_line general_admin,HUD handbook 4370.2 / Missouri housing agency chart
+t12,expense,"Asset Mgmt, Partnership, and Incentive Fees",below_line,HUD handbook 4370.2 / Missouri housing agency chart
+t12,income,Market rent at 100% occupancy,gpr,Fairfax County apartment survey
+t12,income,Income loss due to vacancy,vacancy,Fairfax County apartment survey
+t12,income,Income loss due to collection loss,bad_debt,Fairfax County apartment survey
+t12,income,Income loss due to concessions,concessions,Fairfax County apartment survey
+t12,income,Income loss due to employee quarters,non_revenue_units,Fairfax County apartment survey
+t12,income,Residential Rental Income,gpr,Fairfax County apartment survey
+t12,income,Commercial Tenant Income received,other_income,Fairfax County apartment survey
+t12,income,Laundry Income,other_income,Fairfax County apartment survey
+t12,income,Insurance Reimbursements,other_income,Fairfax County apartment survey
+t12,income,Parking/Garage Income,other_income,Fairfax County apartment survey
+t12,income,"Special Fees, Clubhouse Rental, Vending",other_income,Fairfax County apartment survey
+t12,income,Furniture Rental (Net of Expenses),other_income,Fairfax County apartment survey
+t12,income,"NSF, Late Fees, Damages",other_income,Fairfax County apartment survey
+t12,income,Excess Rent Attributable to Corporate Suites,other_income gpr,Fairfax County apartment survey
+t12,income,HUD Interest Subsidy Reimbursements,other_income below_line gpr,Fairfax County apartment survey
+t12,income,Antenna/Miscellaneous Income,other_income,Fairfax County apartment survey
+t12,expense,Water and Sewer,utilities,Fairfax County apartment survey
+t12,expense,Other Utilities,utilities,Fairfax County apartment survey
+t12,expense,Maintenance Payroll/Supplies,payroll repairs,Fairfax County apartment survey
+t12,expense,HVAC Repairs,repairs,Fairfax County apartment survey
+t12,expense,Electric/Plumbing Repairs,repairs,Fairfax County apartment survey
+t12,expense,Elevator Repairs,repairs contract_services,Fairfax County apartment survey
+t12,expense,Roof Repairs,repairs,Fairfax County apartment survey
+t12,expense,Pool/Recreational Repairs,repairs contract_services,Fairfax County apartment survey
+t12,expense,Common Area/Exterior Repairs,repairs,Fairfax County apartment survey
+t12,expense,"Decorating (carpet, paint, etc.)",turnover repairs,Fairfax County apartment survey
+t12,expense,Management Fees,management_fee,Fairfax County apartment survey
+t12,expense,Other Administrative/Payroll,payroll general_admin,Fairfax County apartment survey
+t12,expense,Janitorial/Cleaning,contract_services,Fairfax County apartment survey
+t12,expense,Landscape (grounds maintenance),contract_services,Fairfax County apartment survey
+t12,expense,Trash,utilities contract_services,Fairfax County apartment survey
+t12,expense,Security/Pool Service,contract_services,Fairfax County apartment survey
+t12,expense,Extermination,contract_services,Fairfax County apartment survey
+t12,expense,Fire and Casualty Insurance (One Year),insurance,Fairfax County apartment survey
+t12,expense,Association Dues,general_admin,Fairfax County apartment survey
+t12,income,CAM Reimbursement,other_income,"public spreadsheet, author unknown"
+t12,income,Commercial Income,other_income,"public spreadsheet, author unknown"
+t12,income,Concessions,concessions,"public spreadsheet, author unknown"
+t12,income,Base Rent,gpr,"public spreadsheet, author unknown"
+t12,income,GPR Bad Debts,bad_debt,"public spreadsheet, author unknown"
+t12,income,Cable Or Pet Or Misc Monthly Charges,other_income,"public spreadsheet, author unknown"
+t12,income,Late Fees,other_income,"public spreadsheet, author unknown"
+t12,expense,Commissions,marketing,"public spreadsheet, author unknown"
+t12,expense,Auto And Travel,general_admin,"public spreadsheet, author unknown"
+t12,expense,Bank Charges,general_admin,"public spreadsheet, author unknown"
+t12,expense,Corporate Units,general_admin marketing,"public spreadsheet, author unknown"
+t12,expense,License Or Permits,general_admin,"public spreadsheet, author unknown"
+t12,expense,Meals And Entertainment,general_admin,"public spreadsheet, author unknown"
+t12,expense,Office Or Model Or Down Units,general_admin non_revenue_units,"public spreadsheet, author unknown"
+t12,expense,Other Taxes or Assmnts,taxes general_admin,"public spreadsheet, author unknown"
+t12,expense,Security,contract_services,"public spreadsheet, author unknown"
+t12,expense,Shipping,general_admin,"public spreadsheet, author unknown"
+t12,expense,Software,general_admin,"public spreadsheet, author unknown"
+t12,expense,Subscription Fees,general_admin,"public spreadsheet, author unknown"
+t12,expense,Technology,general_admin,"public spreadsheet, author unknown"
+t12,expense,Travel And Entertainment,general_admin,"public spreadsheet, author unknown"
+t12,expense,Ground Rent,below_line general_admin taxes,"public spreadsheet, author unknown"
+t12,expense,Auto Insurance,insurance general_admin,"public spreadsheet, author unknown"
+t12,expense,Health Insurance,payroll,"public spreadsheet, author unknown"
+t12,expense,Property Insurance,insurance,"public spreadsheet, author unknown"
+t12,expense,Leasing Expense,marketing,"public spreadsheet, author unknown"
+t12,expense,Apt Allowance,payroll,"public spreadsheet, author unknown"
+t12,expense,Contract Services,contract_services,"public spreadsheet, author unknown"
+t12,expense,Employee Discounts Or Allowance,payroll,"public spreadsheet, author unknown"
+t12,expense,Payroll Taxes And Benefits,payroll,"public spreadsheet, author unknown"
+t12,expense,Processing Fees,general_admin payroll,"public spreadsheet, author unknown"
+t12,expense,Legal And Audit,general_admin,"public spreadsheet, author unknown"
+t12,expense,Professional Fees,general_admin,"public spreadsheet, author unknown"
+t12,expense,Building Maintenance And Repair,repairs,"public spreadsheet, author unknown"
+t12,expense,Cleaning Or Turnover,turnover,"public spreadsheet, author unknown"
+t12,expense,Common Area Maintenance,repairs contract_services,"public spreadsheet, author unknown"
+t12,expense,Elevator Maintenance,contract_services repairs,"public spreadsheet, author unknown"
+t12,expense,Extermination Or Pest Control,contract_services,"public spreadsheet, author unknown"
+t12,expense,Interior Or Exterior Decorating,turnover repairs,"public spreadsheet, author unknown"
+t12,expense,Landscaping and Grounds,contract_services,"public spreadsheet, author unknown"
+t12,expense,Parking Maintenance,repairs contract_services,"public spreadsheet, author unknown"
+t12,expense,Recreation Amenities,contract_services marketing repairs,"public spreadsheet, author unknown"
+t12,expense,Safety,contract_services general_admin repairs,"public spreadsheet, author unknown"
+t12,expense,Signage,marketing repairs,"public spreadsheet, author unknown"
+t12,expense,Fuel,utilities,"public spreadsheet, author unknown"
+t12,expense,Internet,utilities general_admin contract_services,"public spreadsheet, author unknown"
+t12,expense,Telephone,general_admin,"public spreadsheet, author unknown"
+t12,expense,Trash Removal,utilities contract_services,"public spreadsheet, author unknown"
+status,,Occupied No Notice,occupied,written by Claude
+status,,Vacant Unrented Ready,vacant,written by Claude
+status,,Vacant Leased Not Ready,vacant,written by Claude
+status,,Notice Rented,occupied,written by Claude
+status,,On Notice,occupied,written by Claude
+status,,Under Eviction,occupied,written by Claude
+status,,Skip,vacant,written by Claude
+status,,Moved Out,vacant,written by Claude
+status,,Renewed,occupied,written by Claude
+status,,Pending Renewal,occupied,written by Claude
+status,,Month-to-Month,occupied,written by Claude
+status,,MTM,occupied,written by Claude
+status,,Resident,occupied,written by Claude
+status,,Rented,occupied,written by Claude
+status,,Vacant - Down,non_revenue vacant,written by Claude
+status,,Down - Fire,non_revenue,written by Claude
+status,,Model,non_revenue,written by Claude
+status,,Corporate,occupied,written by Claude
+status,,Holdover,occupied,written by Claude
+status,,Evicted,vacant,written by Claude
+status,,Current - Employee,non_revenue occupied,written by Claude
+status,,Occupied - Employee,non_revenue occupied,written by Claude
+status,,Occupied Model Apt 3,non_revenue,written by Claude
+status,,NTV,occupied,written by Claude
+status,,Vacant Admin Hold,vacant non_revenue,written by Claude
+status,,Move-In Pending,vacant,written by Claude
+status,,UE,occupied,written by Claude
+status,,OC,occupied,written by Claude
+status,,NR,occupied,written by Claude
+status,,VU,vacant,written by Claude
+status,,VR,vacant,written by Claude
+status,,NU,occupied,written by Claude
+status,,VL,vacant,written by Claude
+charge,,rent,rent,written by Claude
+charge,,RNT,rent,written by Claude
+charge,,rentapt,rent,written by Claude
+charge,,Resident Rent,rent,written by Claude
+charge,,Base,rent,written by Claude
+charge,,rentres,rent,written by Claude
+charge,,Apartment Rental,rent,written by Claude
+charge,,RENT-AFF,rent,written by Claude
+charge,,Sec8 HAP,rent,written by Claude
+charge,,affrent,rent,written by Claude
+charge,,HAP,rent,written by Claude
+charge,,conc-up,concession,written by Claude
+charge,,RENTCR,concession,written by Claude
+charge,,empdisc,concession,written by Claude
+charge,,mktgdisc,concession,written by Claude
+charge,,Concession,concession,written by Claude
+charge,,petrent,other,written by Claude
+charge,,garagerent,other,written by Claude
+charge,,Storage Rent,other,written by Claude
+charge,,Furniture Rent,other,written by Claude
+charge,,W/D Rental,other,written by Claude
+charge,,Renters Ins,other,written by Claude
+charge,,mtmfee,other,written by Claude
+charge,,Carport,other,written by Claude
+charge,,Trash,other,written by Claude
+charge,,Pest,other,written by Claude
+charge,,Utility Reimb,other,written by Claude
+charge,,Amenity Fee,other,written by Claude
+charge,,latefee,other,written by Claude
+header,rent roll 1,Unit,unit,written by Claude
+header,rent roll 1,Type,floorplan,written by Claude
+header,rent roll 1,Sq Ft,sqft,written by Claude
+header,rent roll 1,Market,market_rent,written by Claude
+header,rent roll 1,Actual Rent,rent,written by Claude
+header,rent roll 1,Status,status,written by Claude
+header,rent roll 1,Lease From,lease_start,written by Claude
+header,rent roll 1,Lease To,lease_end,written by Claude
+header,rent roll 2,Apt,unit,written by Claude
+header,rent roll 2,Style,floorplan,written by Claude
+header,rent roll 2,SF,sqft,written by Claude
+header,rent roll 2,Street Rate,market_rent,written by Claude
+header,rent roll 2,Charged,rent,written by Claude
+header,rent roll 2,Occ,status,written by Claude
+header,rent roll 2,Start,lease_start,written by Claude
+header,rent roll 2,End,lease_end,written by Claude
+header,rent roll 3,Space,unit,written by Claude
+header,rent roll 3,Layout,floorplan,written by Claude
+header,rent roll 3,GLA,sqft,written by Claude
+header,rent roll 3,Asking,market_rent,written by Claude
+header,rent roll 3,Scheduled Charges,rent none,written by Claude
+header,rent roll 3,State,status,written by Claude
+header,rent roll 3,Commence,lease_start,written by Claude
+header,rent roll 3,Expire,lease_end,written by Claude
+header,rent roll 4,Unit,unit,written by Claude
+header,rent roll 4,BD/BA,floorplan,written by Claude
+header,rent roll 4,Net SF,sqft,written by Claude
+header,rent roll 4,GPR,market_rent,written by Claude
+header,rent roll 4,Total Billing,rent none,written by Claude
+header,rent roll 4,Unit Status,status,written by Claude
+header,rent roll 4,Lease Begins,lease_start,written by Claude
+header,rent roll 4,Lease Ends,lease_end,written by Claude
+header,rent roll 5,Unit,unit,written by Claude
+header,rent roll 5,Floorplan,floorplan,written by Claude
+header,rent roll 5,SqFt,sqft,written by Claude
+header,rent roll 5,Gross Rent,rent,written by Claude
+header,rent roll 5,Net Effective,none rent,written by Claude
+header,rent roll 5,Status,status,written by Claude
+header,rent roll 5,MI,move_in,written by Claude
+header,rent roll 5,Lease End,lease_end,written by Claude
+header,rent roll 6,Unit Number,unit,written by Claude
+header,rent roll 6,Unit Designation,floorplan none,written by Claude
+header,rent roll 6,Unit/Lease Status,status,written by Claude
+header,rent roll 6,Name,tenant,written by Claude
+header,rent roll 6,Move-In,move_in,written by Claude
+header,rent roll 6,Move-Out,none,written by Claude
+header,rent roll 6,Lease Start,lease_start,written by Claude
+header,rent roll 6,Lease End,lease_end,written by Claude
+header,rent roll 6,Market + Addl.,market_rent,written by Claude
+header,rent roll 6,Dep On Hand,none,written by Claude
+header,rent roll 6,Balance,balance,written by Claude
+header,rent roll 6,Total Billing,rent none,written by Claude

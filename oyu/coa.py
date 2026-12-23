@@ -194,10 +194,18 @@ def classify(label: str, section: str | None) -> tuple[str | None, str]:
 
 import csv
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 MAPPING_HEADER = ["type", "match", "category"]
 _TYPES = ("line", "account", "keyword", "below_line")
+# A line name that means one thing under income and another under expenses ("Utilities").
+_SECTION_TYPES = {"income_line": "income", "expense_line": "expense"}
+# Rent roll words: what a status, a charge code or a column header means. "none" = a column we don't use.
+UNIT_STATUSES = ("occupied", "vacant", "non_revenue")
+CHARGE_KINDS = ("rent", "subsidy", "concession", "other")
+HEADER_FIELDS = ("unit", "building", "floorplan", "sqft", "market_rent", "rent", "status", "tenant", "lease_start", "lease_end", "balance",
+                 "concession", "beds", "baths", "prior_rent", "move_in", "lease_type", "finish", "charge_code", "charge_amount", "subsidy", "none")
+WORD_TYPES = {"status": UNIT_STATUSES, "charge": CHARGE_KINDS, "header": HEADER_FIELDS}
 
 
 @dataclass
@@ -208,11 +216,16 @@ class Mapping:
     expense_rules: list[tuple[str, list[str]]] = field(default_factory=lambda: [(k, list(p)) for k, p in EXPENSE_RULES])
     below_line: list[str] = field(default_factory=lambda: list(BELOW_LINE))
     source: str = "built-in rules"
+    section_lines: dict[tuple[str, str], str] = field(default_factory=dict)  # (section, normalized label) -> category
+    words: dict[str, dict[str, str]] = field(default_factory=lambda: {t: {} for t in WORD_TYPES})  # type -> normalized word -> meaning
+    reasons: dict[tuple[str, str], str] = field(default_factory=dict)  # why a section line is there, when a file didn't say it
 
     def classify(self, label: str, section: str | None, account: str = "") -> tuple[str | None, str]:
         n = normalize_label(label)
         if n in self.lines:
             return self.lines[n], f"your mapping ({self.source}): this line item"
+        if (section, n) in self.section_lines:
+            return self.section_lines[section, n], self.reasons.get((section, n), f"your mapping ({self.source}): this line item")
         a = account.strip()
         if a and a in self.accounts:
             return self.accounts[a], f"your mapping ({self.source}): account {a}"
@@ -232,12 +245,16 @@ class Mapping:
             return exp, "expense rule (no section header)"
         return None, "ambiguous without a section header" if inc and exp else "no rule matched"
 
+    def copy(self) -> "Mapping":
+        return replace(self, lines=dict(self.lines), accounts=dict(self.accounts), section_lines=dict(self.section_lines),
+                       words={t: dict(w) for t, w in self.words.items()}, reasons=dict(self.reasons))
+
     def with_lines(self, overrides: dict[str, str]) -> "Mapping":
         """A copy with extra line-item overrides (from the review screen)."""
         for cat in overrides.values():
             if cat not in CATEGORY_NAMES:
                 raise ValueError(f"Unknown category '{cat}'.")
-        m = Mapping(dict(self.lines), dict(self.accounts), self.income_rules, self.expense_rules, self.below_line, self.source)
+        m = self.copy()
         m.lines.update({normalize_label(k): v for k, v in overrides.items()})
         return m
 
@@ -247,6 +264,11 @@ class Mapping:
         w.writerow(MAPPING_HEADER)
         for label, cat in self.lines.items():
             w.writerow(["line", label, cat])
+        for (section, label), cat in self.section_lines.items():
+            w.writerow([f"{section}_line", label, cat])
+        for typ, known in self.words.items():
+            for word, meaning in known.items():
+                w.writerow([typ, word, meaning])
         for acct, cat in self.accounts.items():
             w.writerow(["account", acct, cat])
         for kw in self.below_line:
@@ -274,14 +296,21 @@ def load_mapping(data: bytes | str, name: str = "mapping file") -> Mapping:
             raise ValueError(f"{name} row {i}: needs type, match and category.")
         typ, match, cat = (c.strip() for c in row[:3])
         typ = typ.lower()
-        if typ not in _TYPES:
-            raise ValueError(f"{name} row {i}: type '{typ}' should be one of {', '.join(_TYPES)}.")
+        if typ not in (*_TYPES, *_SECTION_TYPES, *WORD_TYPES):
+            raise ValueError(f"{name} row {i}: type '{typ}' should be one of {', '.join((*_TYPES, *_SECTION_TYPES, *WORD_TYPES))}.")
         if not match:
             raise ValueError(f"{name} row {i}: 'match' is blank.")
+        if typ in WORD_TYPES:
+            if cat.lower() not in WORD_TYPES[typ]:
+                raise ValueError(f"{name} row {i}: a {typ} should be one of: {', '.join(WORD_TYPES[typ])} (it says '{cat}').")
+            m.words[typ][normalize_label(match)] = cat.lower()
+            continue
         if cat not in CATEGORY_NAMES:
             raise ValueError(f"{name} row {i}: unknown category '{cat}'. Use one of: {', '.join(CATEGORY_NAMES)}.")
         if typ == "line":
             m.lines[normalize_label(match)] = cat
+        elif typ in _SECTION_TYPES:
+            m.section_lines[_SECTION_TYPES[typ], normalize_label(match)] = cat
         elif typ == "account":
             m.accounts[match] = cat
         elif typ == "below_line" or cat == "below_line":

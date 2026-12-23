@@ -12,6 +12,7 @@ import html
 import json
 import os
 import re
+from contextvars import ContextVar
 from datetime import date
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -25,7 +26,7 @@ from .offer_page import OFFER_BUTTON, OFFER_BUTTON_2, OFFER_CSS, OFFER_JS, OFFER
 from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
-from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_overrides, workbook_name  # noqa: F401  (re-exported)
+from .review import UNITS_KEY, _check_detail, _for_web, build_mapping, review_payload, split_labels, split_overrides, workbook_name  # noqa: F401  (re-exported)
 
 MAX_BYTES = int(os.environ.get("OYU_MAX_UPLOAD_MB", "15")) * 1024 * 1024
 # A request carries at most a rent roll, a T-12 and a mapping file, plus small form fields.
@@ -113,6 +114,7 @@ def _team():
 
 @app.middleware("http")
 async def team_gate(request: Request, call_next):
+    _on_this_computer.set(_local(request))
     team = _team()
     request.state.member = None
     if team is None:
@@ -173,7 +175,7 @@ and a Sources tab that traces every number to its cell.{offer_lead}</p>
 <h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
 <label>T-12 <small>.xlsx, .csv or {pdf_kind}, line items with month columns</small><input type="file" name="t12" accept=".xlsx,.csv,.pdf"></label>
-{om_field}{market_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
+{om_field}{market_field}{labels_field}<details class="more"><summary>Options: as-of date, your mapping file, your thresholds</summary><div class="stack">
 <label>Rent roll as-of date <small>optional; if blank, the date printed on the rent roll is used</small><input type="date" name="as_of"></label>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
@@ -187,7 +189,7 @@ and a Sources tab that traces every number to its cell.{offer_lead}</p>
 <div id="analytics-block" class="hidden"><h2>Rent roll analytics</h2><p class="muted">Leasing, rollover, concessions and balances owed, from the Rent Roll Analytics tab in the workbook (by floorplan and month there). Hover a figure to see how it's worked out. Anything your files don't show is left out.</p><div class="kpis" id="analytics"></div></div>
 <h2>Flags</h2><p class="muted">Errors mean a number can't be trusted yet. Warnings need a human look.</p><div class="table-scroll"><table id="flags"></table></div>
 <h2>Checks</h2><p class="muted">Tie-outs to the files' own totals, and the rent roll vs T-12 cross-checks.</p><div class="table-scroll"><table id="checks"></table></div>
-<div id="t12-block">
+{labels_block}<div id="t12-block">
 <h2>T-12 line items</h2>
 <p class="muted">Highlighted lines weren't mapped with confidence. Pick a category, press Recheck to see the new tie-outs, then download.</p>
 <label class="check"><input type="checkbox" id="show-all"> Show all lines, not just the ones to review</label>
@@ -234,25 +236,40 @@ const f = document.getElementById('f'), out = document.getElementById('out'), st
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = text; if (cls) e.className = cls; return e; };
 const money = v => v === null || v === undefined ? '' : Math.round(v).toLocaleString('en-US');
-function form(extra) { const d = new FormData(f); if (extra) extra(d);
-  const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : overrides; d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
+// Words Claude sorted for these files (null = not asked yet). The browser keeps them, so a deal is asked about once.
+let words = null;
+const labelsOn = () => { const b = document.getElementById('labels-on'); return !!b && b.checked; };
+function form(extra, ask) { const d = new FormData(f); if (extra) extra(d);
+  const ov = Object.keys(unitOverrides).length ? {...overrides, __units__: unitOverrides} : {...overrides};
+  if (labelsOn()) ov.__labels__ = {answers: words || [], ...(ask ? {ask: true, key: document.getElementById('labels-key').value} : {})};
+  d.append('overrides', JSON.stringify(ov)); if (runTicket) d.append('run_ticket', runTicket); return d; }
 function hasPdf() { return [...f.querySelectorAll('input[type=file]')].some(i => i.files[0] && /\\.pdf$/i.test(i.files[0].name)); }
+// Only a review asks Claude. Anything else first makes sure the words are sorted, then reuses them.
+async function sortWords(note) {
+  if (!labelsOn() || words) return;
+  note.textContent = 'Claude is sorting the words...';
+  const r = await fetch('/api/review', {method: 'POST', body: form(null, true)});
+  if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} note.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
+  keepWords(await r.json());
+}
+function keepWords(d) { if (d.labels) words = d.labels.answers; }
 async function call(url, extra) {
+  const review = url === '/api/review'; if (!review) await sortWords(statusEl);
   const mkt = url !== '/api/review' && f.elements.market_consent && f.elements.market_consent.checked && (f.elements.market_address.value.trim() || f.elements.market_county.value.trim());
-  const t0 = Date.now(), slow = (hasPdf() ? '{pdf_wait}' : '') + (mkt ? ' Fetching public market data (Census, BLS, HUD, FRED) can take up to a minute.' : '');
+  const t0 = Date.now(), slow = (review && labelsOn() ? ' Claude is sorting the words.' : '') + (hasPdf() ? '{pdf_wait}' : '') + (mkt ? ' Fetching public market data (Census, BLS, HUD, FRED) can take up to a minute.' : '');
   const tick = () => { const s = Math.round((Date.now() - t0) / 1000); statusEl.textContent = 'Reading your files' + (s >= 2 ? ` (${s}s)` : '') + '...' + slow; };
   tick(); const timer = setInterval(tick, 1000);
-  let r; try { r = await fetch(url, {method: 'POST', body: form(extra)}); } finally { clearInterval(timer); }
+  let r; try { r = await fetch(url, {method: 'POST', body: form(extra, review)}); } finally { clearInterval(timer); }
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} statusEl.textContent = 'Couldn\\'t read that: ' + m; throw new Error(m); }
   const t = r.headers.get('X-OYU-Run'); if (t) runTicket = t;
   const u = r.headers.get('X-OYU-Usage'), ue = document.getElementById('usage'); if (u && ue) ue.textContent = u;
   statusEl.textContent = ''; return r;
 }
 // The review on screen always belongs to the files in the form: a new file or a failed review clears it.
-function clearResults() { lastData = null; out.classList.add('hidden'); }
+function clearResults() { lastData = null; words = null; out.classList.add('hidden'); }
 f.addEventListener('change', e => { if (e.target.type === 'file') clearResults(); });
 function render(d, scroll) {
-  lastData = d; out.classList.remove('hidden');
+  lastData = d; keepWords(d); drawWords(); out.classList.remove('hidden');
   document.getElementById('summary-title').textContent = d.property ? 'Summary: ' + d.property : 'Summary';
   const errs = d.flags.filter(x => x.severity === 'error').length, eb = document.getElementById('error-banner');
   eb.textContent = errs ? `${errs} error(s): something in these files doesn't tie out (see Flags). The workbook still downloads, with every error on its Flags tab and a red note on each summary tab. Check them before you rely on any number.` : '';
@@ -274,6 +291,18 @@ function render(d, scroll) {
   document.getElementById('units-block').classList.toggle('hidden', !(d.units || []).length);
   drawLines(); drawUnits();
   if (scroll) document.getElementById('summary-title').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+function drawWords() {
+  const box = document.getElementById('words-block'); if (!box) return;
+  const L = lastData.labels, t = document.getElementById('words'); t.replaceChildren(); box.classList.toggle('hidden', !L || !L.ask.length); if (!L) return;
+  const h = el('tr'); ['Word in your file', 'What it is', 'Our rules say', "Claude's guess", 'You say', 'Cell'].forEach(x => h.append(el('th', x))); t.append(h);
+  L.ask.forEach(w => {
+    const tr = el('tr', null, 'review'), sel = document.createElement('select'), none = el('option', '-- pick one --'); none.value = ''; sel.append(none);
+    L.choices[w.kind].forEach(([k, n]) => { const o = el('option', n); o.value = k; sel.append(o); });
+    sel.onchange = () => { Object.assign(words[w.i], sel.value ? {answer: sel.value, by: 'you', ask: false} : {answer: words[w.i].rule, by: 'rules', ask: true}); };
+    const c = el('td'); c.append(sel);
+    tr.append(el('td', w.label), el('td', w.what + (w.section ? ' (' + w.section + ')' : '')), el('td', w.rules), el('td', w.guess), c, el('td', w.ref)); t.append(tr);
+  });
 }
 const GROUPS = {income: 'Income', expense: 'Operating expenses', one_time: 'One-time (left out of NOI)', below_line: 'Below NOI'};
 const STATUSES = [['occupied', 'Occupied'], ['vacant', 'Vacant'], ['non_revenue', 'Non-revenue (model, down, staff)']];
@@ -427,7 +456,7 @@ OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optio
 <label>Loan quote or term sheet <small>optional text PDF; amount, rate, amortization, IO, LTV / DSCR / debt yield limits and fee go on the same tab</small><input type="file" name="loan_quote" accept=".pdf"></label>
 """
 
-MARKET_FIELD = """<h3 class="group">3. Market data <small>optional; the only step that goes online</small></h3>
+MARKET_FIELD = """<h3 class="group">3. Market data <small>optional; goes online only if you tick the box</small></h3>
 <p class="muted">Free public data for the property's area (Census, BLS, HUD, FRED) and your own market export go on a Market tab, with
 your rents next to HUD's Fair Market Rents and the Census median rent. Nothing on it feeds the model, and nothing is a forecast.
 Fetched when you build your offer or download the workbook, not on Review.</p>
@@ -450,6 +479,25 @@ def market_keys_line() -> str:
     tail = (" Without " + ", ".join(KEY_ENV[k] for k in missing) + " those figures are listed as missing, with how to get the free key "
             "(see docs/MARKET.md); everything else still comes through.") if missing else ""
     return "Keys on this computer: " + ", ".join(parts) + "." + tail
+
+
+LABELS_FIELD = """<h3 class="group">4. Let Claude sort the words <small>optional; off unless you tick it</small></h3>
+<p class="muted">Claude reads line names, statuses, charge codes and column headers the way a person would, and asks you when it isn't sure.
+Our code still does every number and tie-out. Answers go in your mapping file, so the same word isn't asked twice.</p>
+<label class="check"><input type="checkbox" id="labels-on"{labels_off}> Let Claude sort the words. {labels_sent}</label>
+<label>Your Claude API key <small>{labels_key}</small><input type="password" id="labels-key" autocomplete="off"{labels_off}></label>
+"""
+
+
+def labels_key_line() -> str:
+    """Whether Claude can run here (never the key itself)."""
+    from .labels_ai import installed
+
+    if not installed():
+        return "not set up on this computer: run pip install \"own-your-underwriting[ai]\", then restart the app"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return "found on this computer, so leave this blank to use it"
+    return "from platform.claude.com; used for this page only and never saved. Leave it blank if you signed in with ant auth login"
 
 
 REPORT_SECTION = """<div class="card" style="margin-top:28px"><h2 style="margin-top:0">Make an IC memo and deck</h2>
@@ -478,6 +526,7 @@ and the tool checks that by reading the file before and after. Runs on this comp
 SAVE_DEAL_JS = r"""const saveDeal = document.getElementById('save-deal');
 if (saveDeal) saveDeal.onclick = async () => {
   const st = document.getElementById('save-deal-status'); st.textContent = 'Saving...';
+  await sortWords(document.getElementById('save-deal-status'));
   const r = await fetch('/api/deals/from-files', {method: 'POST', body: form(), headers: {'X-OYU-Deals': '1'}});
   if (!r.ok) { const t = await r.text(); let m = t; try { m = JSON.parse(t).detail } catch (e) {} st.textContent = m; return; }
   const d = await r.json(); st.replaceChildren(el('span', `Saved ${d.name} as a Screening deal (the workbook only, not your files). `)); const a = el('a', 'See your deals'); a.href = '/deals'; st.append(a);
@@ -494,8 +543,23 @@ SCAN_WAIT = " PDFs take longer: a scanned report is read page by page on this co
 SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes longer)"
 
 
+def _labels_field() -> str:
+    from .labels_ai import SENT, installed
+
+    return (LABELS_FIELD.replace("{labels_off}", "" if installed() else " disabled").replace("{labels_sent}", html.escape(SENT))
+            .replace("{labels_key}", html.escape(labels_key_line())))
+
+
+LABELS_BLOCK = """<div id="words-block" class="hidden">
+<h2>Words that need you</h2>
+<p class="muted">Claude wasn't sure about these, or its answer would change NOI. Until you pick, our rules' reading stays. Pick what each one means, then press Recheck.</p>
+<div class="table-scroll"><table id="words"></table></div>
+</div>
+"""
+
+
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
-                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None, offer: bool | None = None) -> str:
+                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None, offer: bool | None = None, labels: bool = False) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
@@ -515,6 +579,7 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
             .replace("{offer_css}", OFFER_CSS if offer else "").replace("{offer_lead}", OFFER_LEAD if offer else "").replace("{offer}", OFFER_SECTION.replace("{offer_save}", OFFER_SAVE if deals else "") if offer else "")
             .replace("{offer_js}", OFFER_JS.replace("{offer_save_js}", OFFER_SAVE_JS if deals else "") if offer else "").replace("{offer_btn}", OFFER_BUTTON if offer else "").replace("{offer_btn2}", OFFER_BUTTON_2 if offer else "")
             .replace("{review_cls}", ' class="secondary"' if offer else "")
+            .replace("{labels_field}", _labels_field() if labels else "").replace("{labels_block}", LABELS_BLOCK if labels else "")
             .replace("{market_field}", MARKET_FIELD.replace("{market_keys}", html.escape(market_keys_line())) if market else ""))
 
 
@@ -543,7 +608,7 @@ def index(request: Request) -> str:
     me = _me(request)
     topbar = (f'<div class="topbar"><span class="muted">Signed in as {html.escape(me["name"])} ({html.escape(me["role_name"])})</span>'
               '<span><a href="/deals">Your team\'s deals</a> &middot; <a href="/team">Team</a></span></div>') if me else ""
-    return render_page(topbar=topbar, deals=on, deals_offer=is_desktop() and not on)
+    return render_page(topbar=topbar, deals=on, deals_offer=is_desktop() and not on, labels=_local(request))
 
 
 @app.get("/health")
@@ -564,14 +629,16 @@ async def _read(f: UploadFile | None) -> tuple[bytes, str] | None:
 
 def run(rr, tt, mf, as_of, overrides, saved_lines: dict[str, str] | None = None, thf: tuple[bytes, str] | None = None,
         om: tuple[bytes, str] | None = None, docs: list[tuple[bytes, str, str]] | None = None,
-        ar: tuple[bytes, str] | None = None, market=None, market_file: tuple[bytes, str] | None = None) -> tuple[Report, Mapping]:
-    """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV."""
+        ar: tuple[bytes, str] | None = None, market=None, market_file: tuple[bytes, str] | None = None, labels: dict | None = None) -> tuple[Report, Mapping]:
+    """Build the mapping and run the pipeline on uploads already read into memory. thf = an optional thresholds CSV.
+    labels (self-host only) = {"ask", "client", "answers"} for oyu/labels_ai.py."""
+    labels = labels or {}
     try:
         overrides, unit_status = split_overrides(overrides)
         m = build_mapping(mf, overrides, saved_lines)
         th = load_thresholds(thf[0]) if thf else None
         report = process(rent_roll=rr, t12=tt, as_of=date.fromisoformat(as_of) if as_of else None, mapping=m, unit_status=unit_status, thresholds=th, om=om, docs=docs, ar=ar,
-                         market=market, market_file=market_file)
+                         market=market, market_file=market_file, labels_ai=bool(labels.get("ask")), label_answers=labels.get("answers"), ai_client=labels.get("client"))
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return report, m
@@ -598,8 +665,39 @@ async def _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds=None, om
             raise HTTPException(422, f"The {label} has to be a text PDF.")
         docs.append((got[0], got[1], kind))
     mk, mkf = await _market(*market) if market else (None, None)
-    return run(rr, tt, mf, as_of, overrides, thf=await _read(thresholds), om=o, docs=docs or None, ar=await _read(ar),
-               market=mk, market_file=mkf)
+    overrides, labels = _labels(overrides)
+    th, aging = await _read(thresholds), await _read(ar)
+    return await run_in_threadpool(run, rr, tt, mf, as_of, overrides, thf=th, om=o, docs=docs or None, ar=aging,
+                                   market=mk, market_file=mkf, labels=labels)
+
+
+_on_this_computer: ContextVar[bool] = ContextVar("oyu_on_this_computer", default=False)
+
+
+def _labels(overrides: str | None) -> tuple[str | None, dict]:
+    """Self-host only: what the page said about letting Claude sort the words. Asking spends the API key's money and
+    sends words out, so only a browser on the computer this app runs on may do it. The key is used and dropped."""
+    from .labels_ai import read_answers
+
+    try:
+        overrides, got = split_labels(overrides)
+        out: dict = {"answers": read_answers(got.get("answers") or [])}
+    except (ValueError, json.JSONDecodeError) as e:
+        raise HTTPException(422, str(e)) from e
+    if got.get("ask") is True:
+        if not _on_this_computer.get():
+            raise HTTPException(403, "Claude can only sort words from a browser on the computer this app runs on. Untick it and try again.")
+        out |= {"ask": True, "client": _label_client(str(got.get("key") or "").strip())}
+    return overrides, out
+
+
+def _label_client(key: str):
+    from .labels_ai import LabelsAiError, make_client
+
+    try:
+        return make_client(key or None)
+    except LabelsAiError:
+        return None  # not installed: the run says so in a warning and uses our rules
 
 
 async def _market(address: str | None, county: str | None, consent: str | None, file: UploadFile | None):
@@ -972,10 +1070,13 @@ async def mapping_file(
     t12: UploadFile | None = File(None),
     as_of: str | None = Form(None),
 ):
-    """The mapping in use (uploaded file or built-in rules) plus on-screen overrides, as a CSV."""
+    """The mapping in use (uploaded file or built-in rules) plus on-screen overrides and any words Claude sorted, as a CSV."""
+    from .labels_ai import learn
+
     mf = await _read(mapping)
     try:
-        m = build_mapping(mf, split_overrides(overrides)[0])
+        overrides, labels = _labels(overrides)
+        m = learn(build_mapping(mf, split_overrides(overrides)[0]), labels["answers"])
     except (ValueError, json.JSONDecodeError) as e:
         raise HTTPException(422, str(e)) from e
     return Response(content=m.to_csv(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="oyu-mapping.csv"'})
