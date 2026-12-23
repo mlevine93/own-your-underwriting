@@ -36,12 +36,14 @@ Don't add `--om-ai`, `--docs-ai` or any `--market-*` option unless the user asks
 - **Headline numbers**: units, occupancy, in-place and market rent, loss-to-lease, T-12 total income, operating expenses and NOI, each exactly as printed.
 - **The workbook path** from the last line ("Wrote ...").
 
-## 5. Fix T-12 categories, only on the user's say-so
+## 5. Suggest T-12 categories, change them only on the user's say-so
 
-If the user wants a T-12 line in a different category:
+The rules match keywords, so a line can land in the wrong category with no warning. If you can open the workbook, read every line on its `T-12 (mapped)` tab (each has its category); otherwise work from the unmapped lines in the warnings. Then show the user one short table: line, amount, category now, your suggestion, and why in a few words. Suggest a category for every unmapped line, plus any other line whose category looks wrong for what its name says. If the name alone doesn't tell you, ask instead of picking. Say these are your suggestions, not the tool's, and ask which to apply.
+
+For the lines the user approves:
 
 1. Run `oyu --export-mapping "<folder>/mapping.csv"` (pick a new name if it exists). It writes the built-in rules as `type,match,category`.
-2. Add one row per line the user chose: `line,<exact line label>,<category key>`. `line` rows win over everything. The category keys are: `gpr`, `loss_to_lease`, `vacancy`, `concessions`, `bad_debt`, `non_revenue_units`, `other_income`, `payroll`, `repairs`, `turnover`, `contract_services`, `utilities`, `marketing`, `general_admin`, `management_fee`, `taxes`, `insurance`, `one_time`, `below_line`.
+2. Add one row per line the user approved: `line,<exact line label>,<category key>`. `line` rows win over everything. The category keys are: `gpr`, `loss_to_lease`, `vacancy`, `concessions`, `bad_debt`, `non_revenue_units`, `other_income`, `payroll`, `repairs`, `turnover`, `contract_services`, `utilities`, `marketing`, `general_admin`, `management_fee`, `taxes`, `insurance`, `one_time`, `below_line`.
 3. Run step 3 again with `--mapping` and a new output name, and show which numbers changed, as printed.
 
 Tell the user to keep the mapping file for the next deal from the same manager or software.

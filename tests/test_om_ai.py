@@ -7,6 +7,7 @@ names and the value is one of the numbers in that quote. Expected values come fr
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from oyu.om import read_om
-from oyu.om_ai import SCHEMA, OmAiError, add_ai, check, page_texts
+from oyu.om_ai import SCHEMA, OmAiError, add_ai, check, page_lines, page_texts
 from oyu.pdf import PdfError
 from oyu.pipeline import process
 
@@ -118,6 +119,99 @@ def test_check_rules():
     assert check(fact("occupancy", 0.917, 2, "91.7%   OCCUPIED"), pages, pct=True) is None  # spacing and case ignored
     assert check(fact("occupancy", 91.7, 2, "91.7% occupied"), pages, pct=True)  # 91.7 is not 91.7%
     assert check(fact("units", 48, 2, ""), pages)
+
+
+def text_pdf(*rows) -> bytes:
+    """A one-page PDF: each row is a sentence, or a list of (x, text) pieces."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    buf = io.BytesIO()
+    c = Canvas(buf)
+    for i, row in enumerate(rows):
+        for x, text in ([(60, row)] if isinstance(row, str) else row):
+            c.drawString(x, 740 - 22 * i, text)
+    c.save()
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("printed,right,wrong", [
+    ("coverage of 1.25x", 1.25, (1.5, 1.0, 1.2, 1.251)),
+    ("a 7.5 year term", 7.5, (7, 8, 7.4)),
+    ("millage of 18.45", 18.45, (18, 18.9, 18.5)),
+    ("price of $10,250,000", 10250000, (10250000.4, 10250001)),
+])
+def test_the_number_must_match_exactly(printed, right, wrong):
+    # A 1.50x answer for a printed 1.25x used to pass: anything within 0.5 was accepted.
+    pages = page_texts(text_pdf(printed))
+    assert check(fact("x", right, 1, printed), pages) is None
+    for v in wrong:
+        assert "isn't one of the numbers" in check(fact("x", v, 1, printed), pages), v
+    assert check(fact("x", 0.0615, 1, "6.15"), page_texts(text_pdf("rate 6.15")), pct=True) is None  # percent sign not printed
+    assert check(fact("x", 0.0640, 1, "6.15"), page_texts(text_pdf("rate 6.15")), pct=True)
+
+
+HEAD = [(60, "Financial Summary"), (300, "T-12"), (420, "Year 1 Pro Forma")]
+NOI_ROW = [(60, "Net Oper. Inc."), (300, "1,800,000"), (420, "2,400,000")]
+NOI_QUOTE = "Net Oper. Inc. 1,800,000 2,400,000"
+
+
+def noi(column, value, quote=NOI_QUOTE):
+    return {"key": "noi", "column": column, "value": value, "page": 1, "quote": quote}
+
+
+def ai_lines(data, *lines):
+    return add_ai(None, data, "om.pdf", FakeClient({"facts": [], "lines": list(lines)}))
+
+
+def test_broker_numbers_have_to_sit_under_the_column_named():
+    data = text_pdf(HEAD, NOI_ROW)
+    om = ai_lines(data, noi("T-12", 1800000), noi("Year 1 Pro Forma", 2400000))
+    assert {c: v for c, (v, _) in om.lines["noi"].values.items()} == {"T-12": 1800000, "Year 1 Pro Forma": 2400000}
+    # Swapped: both numbers are printed on the line and both headings on the page, but not over each other.
+    om = ai_lines(data, noi("T-12", 2400000), noi("Year 1 Pro Forma", 1800000))
+    assert om.lines == {}
+    warns = [f.message for f in om.flags if f.severity == "warning"]
+    assert any('lines up under "Year 1 Pro Forma", not "T-12"' in w and "Not used" in w for w in warns)
+    assert any('lines up under "T-12", not "Year 1 Pro Forma"' in w for w in warns)
+
+
+def test_the_closest_heading_row_decides():
+    # Two tables on one page with the columns the other way round, a title and a row label that also say "T-12".
+    data = text_pdf("T-12 Summary", HEAD, [(60, "Vacancy (T-12)"), (300, "50,000"), (420, "40,000")],
+                    [(60, "Per plan"), (300, "Year 1 Pro Forma"), (420, "T-12")], [(60, "Taxes (T-12)"), (300, "9,000"), (420, "8,000")], NOI_ROW)
+    om = ai_lines(data, noi("T-12", 2400000), noi("Year 1 Pro Forma", 1800000))
+    assert {c: v for c, (v, _) in om.lines["noi"].values.items()} == {"T-12": 2400000, "Year 1 Pro Forma": 1800000}
+    assert ai_lines(data, noi("T-12", 1800000)).lines == {}
+
+
+def test_a_per_unit_number_is_not_the_t12_number():
+    data = text_pdf([(300, "T-12"), (420, "Per Unit")], [(60, "Net Oper. Inc."), (300, "1,800,000"), (420, "8,333")])
+    om = ai_lines(data, noi("T-12", 8333, "Net Oper. Inc. 1,800,000 8,333"))
+    assert om.lines == {} and any('lines up under "Per Unit"' in f.message for f in om.flags)
+
+
+def test_a_heading_that_is_only_in_a_sentence_does_not_count():
+    data = text_pdf("Figures below are T-12 unless a different period is noted in the text.", NOI_ROW)
+    om = ai_lines(data, noi("T-12", 1800000))
+    assert om.lines == {} and any("couldn't be confirmed" in f.message for f in om.flags)
+
+
+def test_every_line_of_the_sample_memo_passes_in_its_own_column():
+    # Expected values from scripts/make_om_samples.py. Each number is accepted in its column and refused in the other.
+    from oyu.om_ai import check_column
+    from oyu.om import LINES
+
+    page = page_lines(LARK)[2]
+    t12, y1 = "T-12 (as reported)", "Year 1 Pro Forma"
+    rows = {k: next(ln.text for ln in page if any(s.text.replace(",", "").strip("()-$") == str(abs(int(v[t12]))) for s in ln.segs))
+            for k, v in EXP["larkspur-flats-om.pdf"]["lines"].items()}
+    assert len(rows) >= 6 and set(rows) <= {k for k, _, _ in LINES}
+    for key, quote in rows.items():
+        want = EXP["larkspur-flats-om.pdf"]["lines"][key]
+        for col, other in ((t12, y1), (y1, t12)):
+            item = {"key": key, "column": col, "value": want[col], "page": 3, "quote": quote}
+            assert check_column(item, page) is None, (key, col)
+            assert "lines up under" in check_column({**item, "column": other}, page), (key, col)
 
 
 def test_refusal_cut_off_and_junk_raise_plain_errors():

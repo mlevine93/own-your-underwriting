@@ -37,8 +37,10 @@ INSTRUCTIONS = (
     "2. If `errors` is not empty, show every error to the user before anything else. An error means a number didn't "
     "tie to the file's own total and shouldn't be trusted yet.\n"
     "3. Warnings need a human look: list them, don't explain them away.\n"
-    "4. Only remap a T-12 line or change a unit status when the user asks or agrees; say what changed and show the "
-    "new NOI from the tool's result.\n"
+    "4. T-12 categories: read every line `review_flags` returns, suggest a category for each unmapped line "
+    "and for any other line that looks misfiled, with a short reason, and say it's your suggestion. "
+    "Only remap a line or change a unit status after the user agrees; then say what changed and show the new NOI "
+    "from the tool's result.\n"
     "5. Purchase price, loan terms and other inputs are typed by the user in the workbook's yellow cells. Never "
     "suggest a value as if it came from the files."
 )
@@ -136,13 +138,14 @@ class Connector:
         out = {"deal_id": deal_id, **_flag_lists(r, include_info)}
         if r.t12:
             flagged = {f.ref for f in r.flags if f.severity in ("error", "warning") and f.ref}
-            out["t12_lines_to_check"] = [
+            # Every line, not just the unsure ones: a keyword rule that picked the wrong category never knew it was wrong.
+            out["t12_lines"] = [
                 {"label": it.label, "section": it.section or "", "category": it.category,
                  "category_name": CATEGORY_NAMES.get(it.category or "", "not mapped"), "why": it.reason,
-                 "total": it.total, "text": _money(it.total), "cell": it.row_ref}
-                for it in r.t12.items
-                if it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged
-                or (it.total_ref and it.total_ref in flagged)]
+                 "total": it.total, "text": _money(it.total), "cell": it.row_ref,
+                 "needs_check": bool(it.category is None or it.category.startswith("unmapped") or it.row_ref in flagged
+                                     or (it.total_ref and it.total_ref in flagged))}
+                for it in r.t12.items]
         if r.rent_roll:
             out["units_to_check"] = [
                 {"unit": u.unit, "status": u.status, "status_as_printed": u.raw_status, "cell": u.row_ref}
@@ -440,8 +443,9 @@ def build_server(conn: Connector, chatgpt: bool = False):
                                     mapping_csv, as_of, out_dir)
 
     @server.tool(title="Review flags", annotations=reads, description=(
-        "Every error and warning for a deal (with its cell), the T-12 lines the rules weren't sure about, rent roll "
-        "units with a status it couldn't read, and the category keys remap_lines accepts."))
+        "Every error and warning for a deal (with its cell), every T-12 line with the category the rules gave it "
+        "(`needs_check` marks the ones they weren't sure about), rent roll units with a status it couldn't read, and "
+        "the category keys remap_lines accepts. Suggest better categories to the user; don't change any until they agree."))
     @plain
     def review_flags(deal_id: str, include_info: Annotated[bool, Field(description="Also list info notes and tie-outs")] = False) -> dict[str, Any]:
         return conn.review_flags(deal_id, include_info)

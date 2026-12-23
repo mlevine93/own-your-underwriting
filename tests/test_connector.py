@@ -142,6 +142,36 @@ def test_wrenfield_package_remap_and_saved_mapping(deal_dir):
     assert metric(again.structured_content, "NOI (T-12)") == pytest.approx(WEXP["t12"]["noi"] - CLAIM)
 
 
+def test_review_flags_returns_every_t12_line_so_claude_can_suggest(tmp_path):
+    # "Management Consultants" holds the keyword "management", so the rules file it under the management fee with no
+    # warning. Claude can only catch that if it sees the line; "Exterminating" matches no rule and is marked.
+    months = [f"{m} 2026" for m in "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()]
+    rows = [["", *months, "Total"], ["Income"], ["Gross Potential Rent", *[10000] * 12, 120000], ["Total Income", *[10000] * 12, 120000],
+            ["Expenses"], ["Management Consultants", *[200] * 12, 2400], ["Exterminating", *[100] * 12, 1200],
+            ["Total Expenses", *[300] * 12, 3600], ["Net Operating Income", *[9700] * 12, 116400]]
+    p = tmp_path / "t12.csv"
+    p.write_text("\n".join(",".join(map(str, r)) for r in rows))
+    c = Connector()
+    c.underwrite_deal(t12=str(p))
+    lines = {x["label"]: x for x in c.review_flags("deal-1")["t12_lines"]}
+    assert list(lines) == ["Gross Potential Rent", "Management Consultants", "Exterminating"]
+    assert lines["Exterminating"]["needs_check"] is True
+    assert lines["Management Consultants"]["needs_check"] is False
+    assert lines["Management Consultants"]["category"] == "management_fee" and lines["Management Consultants"]["cell"]
+    # Looking changes nothing; approved suggestions go through remap_lines and NOI holds (both stay expenses).
+    d = c.remap_lines("deal-1", {"Management Consultants": "general_admin", "Exterminating": "contract_services"})
+    assert metric(d, "NOI (T-12)") == 116400
+    after = {x["label"]: x["category"] for x in c.review_flags("deal-1")["t12_lines"]}
+    assert after == {"Gross Potential Rent": "gpr", "Management Consultants": "general_admin", "Exterminating": "contract_services"}
+
+
+def test_claude_is_told_to_suggest_and_to_wait_for_approval():
+    for plugin in ("own-your-underwriting-mcp", "own-your-underwriting"):
+        skill = (ROOT / "plugin" / plugin / "skills" / "underwrite-deal" / "SKILL.md").read_text()
+        assert "your suggestion" in skill and "approve" in skill and "Don't decide for them" not in skill, plugin
+    assert "suggest a category" in connector.INSTRUCTIONS and "after the user agrees" in connector.INSTRUCTIONS
+
+
 def test_unit_status_change(deal_dir):
     c = Connector()
     d = c.underwrite_deal(rent_roll=str(deal_dir / "larkspur-flats-rent-roll.xlsx"))

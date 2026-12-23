@@ -6,7 +6,8 @@ Underwrite a multifamily deal from its rent roll and T-12 (plus the offering mem
 
 - A live Excel model written next to your files (never over an existing file), with formulas back to the source data and a Sources tab.
 - Errors first, then warnings, each with its cell.
-- Help re-mapping T-12 lines and unit statuses, and saving that mapping for the next deal from the same property manager.
+- Suggested categories for T-12 lines that weren't recognized or look misfiled. Nothing changes until you approve it.
+- Help fixing unit statuses, and saving that mapping for the next deal from the same property manager.
 - An IC memo and deck from the workbook once you fill in price, loan terms and growth.
 
 ## Install

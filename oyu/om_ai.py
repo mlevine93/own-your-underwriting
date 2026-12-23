@@ -5,8 +5,10 @@ Self-host only, with your own Anthropic API key (or `ant auth login`). Off unles
 How it stays honest:
   - Claude must return, for every value, the page it's on and the exact words printed there.
   - Code then checks both: the quote has to appear on that page of the PDF's own text layer (spaces, case and
-    dash styles ignored), and the value has to be one of the numbers in the quote. A value that fails either
-    check is not used; it becomes a warning that tells you which page to look at.
+    dash styles ignored), and the value has to be exactly one of the numbers in the quote. A value that fails
+    either check is not used; it becomes a warning that tells you which page to look at.
+  - A number from the broker's table also has to sit under the column heading Claude named, by its position on the
+    page, so a Year 1 number can't come in as T-12.
   - The rules reader (oyu/om.py) runs first and wins. Claude only fills facts and broker lines the rules left
     blank. Where Claude and the rules disagree, the rules value stays and you get a warning.
   - Claude never does math here and never fills an input in your model. Its numbers are the broker's numbers,
@@ -22,12 +24,13 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import unicodedata
 
 from .model import Flag
-from .om import _NUM, FACTS, LINES, OfferingMemo, OmFact, OmLine, _show
-from .pdf import _lines, _page_chars
+from .om import _NUM, FACTS, LINES, OfferingMemo, OmFact, OmLine, _nearest, _show
+from .pdf import _Line, _lines, _page_chars, _Seg
 from .readers import parse_number
 
 MODEL = "claude-opus-5-5"
@@ -98,12 +101,18 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", "", s)
 
 
+def page_lines(data: bytes) -> list[list[_Line]]:
+    """Each page's printed lines with their positions. An empty list for a scanned page."""
+    return [_lines(p, height, chars) for p, (height, chars, _) in enumerate(_page_chars(data), start=1)]
+
+
+def _page_text(lines: list[_Line]) -> str:
+    return "".join(_norm(s.text) for ln in lines for s in ln.segs)
+
+
 def page_texts(data: bytes) -> list[str]:
     """Each page's text layer, normalized for matching. Empty strings for a scanned page."""
-    out = []
-    for p, (height, chars, _) in enumerate(_page_chars(data), start=1):
-        out.append(_norm(" ".join(ln.text for ln in _lines(p, height, chars))))
-    return out
+    return [_page_text(lines) for lines in page_lines(data)]
 
 
 def _numbers(quote: str) -> list[float]:
@@ -113,6 +122,11 @@ def _numbers(quote: str) -> list[float]:
         if v is not None:
             vals.append(v)
     return vals
+
+
+def _same(a: float, b: float) -> bool:
+    """The same number, allowing only for how a computer stores decimals. 1.25 and 1.5 are different numbers."""
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
 
 def check(item: dict, pages: list[str], pct: bool = False) -> str | None:
@@ -129,8 +143,68 @@ def check(item: dict, pages: list[str], pct: bool = False) -> str | None:
         return "no number given"
     nums = _numbers(quote)
     want = [value] + ([value * 100] if pct else [])  # "4.86%" parses to 0.0486; "4.86" alone to 4.86
-    if not any(abs(n - w) <= max(0.5, abs(w) * 1e-6) if abs(w) >= 1 else abs(n - w) <= 1e-6 for n in nums for w in want):
+    if not any(_same(n, w) for n in nums for w in want):
         return f"{value:,} isn't one of the numbers in the quote"
+    return None
+
+
+def check_column(item: dict, lines: list[_Line]) -> str | None:
+    """None when the number sits under the heading Claude named; otherwise why not, in plain words.
+
+    `lines` is the page. The number is found inside the quote, then the closest heading row above it that prints the
+    column name decides: the number has to line up with that heading better than with any other on the row."""
+    col, quote, value = str(item["column"]).strip(), _norm(str(item["quote"])), float(item["value"])
+    text = _page_text(lines)
+    spans: list[tuple[int, int]] = []
+    at = text.find(quote)
+    while at >= 0:
+        spans.append((at, at + len(quote)))
+        at = text.find(quote, at + 1)
+    under = ""
+    pos = 0
+    for i, ln in enumerate(lines):
+        for seg in ln.segs:
+            start, pos = pos, pos + len(_norm(seg.text))
+            if not any(start < b and pos > a for a, b in spans):
+                continue
+            for num in _number_segs(seg, value):
+                heads = _heading_row(lines[:i], col, num)
+                if heads is None:
+                    continue
+                near = _nearest(num, heads)
+                if _norm(col) in _norm(near.text):
+                    return None
+                under = near.text.strip()
+    if under:
+        return f'it lines up under "{under}", not "{col}"'
+    return f'its position under the "{col}" heading couldn\'t be confirmed'
+
+
+def _number_segs(seg: _Seg, value: float) -> list[_Seg]:
+    """Where `value` is printed inside a piece of text (a label and its number can be one piece)."""
+    out = []
+    width = (seg.x1 - seg.x0) / max(len(seg.text), 1)
+    for m in _NUM.finditer(seg.text):
+        v = parse_number(m.group(0).strip().replace(" ", ""))
+        if v is not None and _same(v, value):
+            out.append(_Seg(m.group(0), seg.x0 + width * m.start(), seg.x0 + width * m.end()))
+    return out
+
+
+def _heading_row(above: list[_Line], col: str, num: _Seg) -> list[_Seg] | None:
+    """The closest row above that is a row of headings and prints `col`. Skipped: sentences, rows holding amounts
+    ("Vacancy (T-12)  50,000"), and a title on its own that isn't right over the number."""
+    want = _norm(col)
+    for ln in reversed(above):
+        segs = [s for s in ln.segs if s.text.strip()]
+        if not any(want in _norm(s.text) for s in segs) or any(len(s.text) > 40 for s in segs):
+            continue
+        amounts = [v for s in segs if (v := parse_number(s.text.strip().replace(" ", ""))) is not None]
+        if any(not 1900 <= v <= 2100 for v in amounts):  # a year can be a heading
+            continue
+        if len(segs) == 1 and (_norm(segs[0].text) != want or min(segs[0].x1, num.x1) <= max(segs[0].x0, num.x0)):
+            continue
+        return segs
     return None
 
 
@@ -182,7 +256,8 @@ def ask_claude(data: bytes, client=None, schema: dict | None = None, prompt: str
 
 def add_ai(om: OfferingMemo | None, data: bytes, name: str, client=None) -> OfferingMemo:
     """Run the AI reader and merge what checks out into `om` (the rules result). Returns the memo."""
-    pages = page_texts(data)  # a damaged or password PDF raises PdfError with a plain message
+    lines = page_lines(data)  # a damaged or password PDF raises PdfError with a plain message
+    pages = [_page_text(ls) for ls in lines]
     if om is None:  # scanned: the rules reader refused it
         om = OfferingMemo(name, len(pages))
     answer = ask_claude(data, client)
@@ -225,6 +300,7 @@ def add_ai(om: OfferingMemo | None, data: bytes, name: str, client=None) -> Offe
         p = it.get("page")
         if not why and _norm(col) not in pages[p - 1]:
             why = f"the column \"{col}\" isn't printed on page {p}"
+        why = why or check_column(it, lines[p - 1])
         if why:
             unchecked.append(Flag("warning", "om", f"AI read {LINE_LABEL[key].lower()} ({col}) = {_fmt(it.get('value'), key)} on page {p} "
                                   f"(\"{_short(it.get('quote'))}\"), but {why}. Not used; check page {p}.", f"{name} p{p}"))

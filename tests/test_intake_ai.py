@@ -78,6 +78,17 @@ def test_unchecked_values_are_warnings_not_numbers(bad, why):
     assert why in msg and "Not used" in msg
 
 
+def test_a_coverage_ratio_close_to_the_printed_one_is_not_used():
+    # Found in the Dec 23 rules vs. AI audit: 1.50x was accepted for a printed 1.25x and marked "quote checked".
+    from test_om_ai import text_pdf
+
+    q = "The loan requires a debt coverage ratio of no less than 1.25x at closing."
+    doc = read_with_ai(text_pdf("Term sheet", q), "loan.pdf", "loan", FakeClient({"facts": [fact("min_dscr", 1.5, 1, q)]}))
+    assert "min_dscr" not in doc.facts and any("Not used" in f.message for f in doc.flags)
+    doc = read_with_ai(text_pdf("Term sheet", q), "loan.pdf", "loan", FakeClient({"facts": [fact("min_dscr", 1.25, 1, q)]}))
+    assert doc.facts["min_dscr"].value == 1.25
+
+
 def test_a_floating_rate_is_never_a_fixed_rate():
     data = (FIX / "larkspur-floating-term-sheet.pdf").read_bytes()
     doc = read_with_ai(data, "ts.pdf", "loan", FakeClient({"facts": [fact("rate", 0.0275, 1, "SOFR + 2.75%")]}))

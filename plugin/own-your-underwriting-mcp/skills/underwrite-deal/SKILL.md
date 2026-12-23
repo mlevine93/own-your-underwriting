@@ -16,8 +16,12 @@ The `own-your-underwriting` MCP server runs our rules-based tool on the user's o
    - Warnings, as a short list with cells. Don't explain them away.
    - The headline numbers (`headline`), each as the tool's `text` with its `basis`.
    - The workbook path.
-4. If lines need a look, call `review_flags` and show the T-12 lines to check with their category and cell. Ask the user which category each belongs in. Don't decide for them.
-5. When the user picks categories or unit statuses, call `remap_lines`, then show `changed` (before and after, as returned).
+4. When there's a T-12, call `review_flags` and read every line in `t12_lines`, not just the ones marked `needs_check`. The rules match keywords, so a line can land in the wrong category with no warning. Then show the user one short table: line, amount (`text`), cell, category now, your suggestion, and why in a few words.
+   - Suggest a category from `categories` for every line that isn't mapped.
+   - Add any other line whose category looks wrong for what its name says.
+   - Leave out lines that look right. If the name alone doesn't tell you, say so and ask instead of picking.
+   - Say these are your suggestions, not the tool's, and ask which to apply (all, some or none).
+5. Call `remap_lines` only with the lines and unit statuses the user approved, then show `changed` (before and after, as returned).
 6. Offer `save_mapping` so the next deal from the same manager or software maps the same way (pass it back as `mapping_csv`).
 7. For an IC memo and deck: the user types price, loan terms and growth in the workbook's yellow cells and saves it in Excel first. Then call `make_ic_memo` with the workbook path. Blank numbers come back as a dash: say which inputs they need. The thesis and market sections are for the deal team to write.
 
