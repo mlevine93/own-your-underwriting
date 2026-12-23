@@ -19,6 +19,7 @@ from .report import (
     _ref_span,
     analytics_figs,
     market_figs,
+    offer_figs,
     analytics_section,
     broker_tables,
     deal_figs,
@@ -230,6 +231,18 @@ def to_pptx(m: Model) -> bytes:
     kpis(s, g2, Inches(4.8))
     footer(s, refs_of(*g, *g2), "Deal at a glance")
 
+    # 2b. Offer price (only when return targets were typed)
+    of, oft, warn = offer_figs(m)
+    if of:
+        s = new_slide("Offer price", "The most this deal supports with every return target met, on the inputs typed in the model")
+        kpis(s, of[:4], Inches(2.0), highlight=0)
+        kpis(s, of[4:8], Inches(3.35))
+        if oft:
+            table(s, oft, Inches(0.5), Inches(4.75), Inches(12.33), row_h=min(Inches(0.3), int(Inches(1.8) / (len(oft.rows) + 1))), size=10, first_w=Inches(3.6))
+        if warn:
+            text(s, Inches(0.5), Inches(6.62), Inches(12.3), Inches(0.3), warn, 10, True)
+        footer(s, refs_of(*of, *([oft] if oft else [])), "Offer price")
+
     # 3. Property and rent roll (a portfolio: the properties side by side)
     rr = {f.label: f for f in rent_roll_figs(m)}
     pt = portfolio_table(m) if port else None
@@ -318,7 +331,7 @@ def to_pptx(m: Model) -> bytes:
     pf = pro_forma_table(m)
     n = len(pf.header) - 1 if pf else 0
     pf_title = f"{n}-year pro forma" if n else "Pro forma"
-    s = new_slide(pf_title, "Year 1 is the underwritten T-12; later years grow at the rates typed on the Pro Forma tab. "
+    s = new_slide(pf_title, "Year 1 starts from the T-12 and the inputs typed in the model; later years grow at the rates typed. "
                   "The sale is at the end of the hold")
     if pf:
         table(s, pf, Inches(0.5), Inches(2.0), Inches(12.33), row_h=Inches(0.34), size=10 if n <= 6 else 8,

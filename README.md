@@ -119,6 +119,10 @@ Add `--ar` with an A/R aging / delinquency report (.xlsx, .csv or text PDF) and 
 
 Add `--docs-ai` and Claude also reads them (your own API key, same setup and same page + quote check as `--om-ai`): terms written only in sentences, like a lender's quote letter, and scanned bills, which give warnings with pages to look at, never values. Each PDF is sent to Anthropic's API under your account.
 
+### Your offer price and a 10-year forecast
+
+In the web app, press "Build my offer". Type the returns you need and your assumptions, and it works backwards to the most you can pay, next to the asking price, with a 10-year forecast that changes as you type. Then one click for the workbook, memo or deck with those inputs in. Nothing is assumed for you, and it isn't a prediction: it shows what your inputs imply. On the command line: `oyu --export-inputs in.csv`, fill it in, then add `--inputs in.csv`. See [docs/OFFER.md](docs/OFFER.md).
+
 ## IC memo and deck
 
 Fill in the yellow cells (price, loan, growth, exit cap) and save the workbook in Excel. Then `oyu-report underwriting.xlsx` writes an investment committee memo (Word and Markdown) and a PowerPoint deck next to it. Also on the web page. Every number is read from the saved workbook and shown with the cell it came from; a blank cell shows as a dash. The thesis, business plan and market sections are left for you to write: the tool adds no market data.

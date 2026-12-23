@@ -21,6 +21,7 @@ from starlette.formparsers import MultiPartParser
 
 from . import __version__
 from .coa import Mapping
+from .offer_page import OFFER_BUTTON, OFFER_BUTTON_2, OFFER_CSS, OFFER_JS, OFFER_LEAD, OFFER_SAVE, OFFER_SAVE_JS, OFFER_SECTION
 from .theme import APP_CSS
 from .thresholds import export_thresholds, load_thresholds
 from .pipeline import Report, process, to_workbook
@@ -163,11 +164,11 @@ def _allow(request: Request, action: str) -> dict | None:
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Own Your Underwriting</title>
-{style}</head><body><main class="app">
+{style}{offer_css}</head><body><main class="app">
 {topbar}<h1 class="brand"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</h1>
 <p class="lead">Upload a rent roll and a T-12. Review anything the tool wasn't sure about, then download one clean workbook:
 unit mix, occupancy, loss-to-lease, a T-12 mapped to a standard chart of accounts, NOI, a rent roll vs T-12 reconciliation,
-and a Sources tab that traces every number to its cell.</p>
+and a Sources tab that traces every number to its cell.{offer_lead}</p>
 {portfolio_link}<form id="f" action="/process" method="post" enctype="multipart/form-data">
 <h3 class="group">{step1}The rent roll and T-12 <small>either one works on its own</small></h3>
 <label>Rent roll <small>.xlsx, .csv or {pdf_kind}</small><input type="file" name="rent_roll" accept=".xlsx,.csv,.pdf"></label>
@@ -177,7 +178,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label>Your mapping file <small>optional .csv from a previous review, to map line items your way</small><input type="file" name="mapping" accept=".csv"></label>
 <label>Your thresholds file <small>optional .csv (key,value) to change when checks warn; <a href="/api/thresholds">download ours</a> with the source for each</small><input type="file" name="thresholds" accept=".csv"></label>
 </div></details>
-{extra_form}<div class="actions"><button type="submit" id="review-btn">Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
+{extra_form}<div class="actions">{offer_btn}<button type="submit" id="review-btn"{review_cls}>Review</button><button type="submit" class="secondary" formaction="/process">Skip review, download workbook</button></div>
 </form>
 <div id="status"></div>
 <div id="out" class="hidden">
@@ -198,7 +199,7 @@ and a Sources tab that traces every number to its cell.</p>
 <label class="check"><input type="checkbox" id="show-all-units"> Show all units</label>
 <div class="table-scroll"><table id="units"></table></div>
 </div>
-<div class="actions"><button class="secondary" id="recheck">Recheck</button><button id="download">Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button>{save_deal}</div>{save_deal_status}
+<div class="actions"><button class="secondary" id="recheck">Recheck</button>{offer_btn2}<button id="download"{review_cls}>Download workbook</button><button class="secondary" id="download-map">Download my mapping file</button>{save_deal}</div>{save_deal_status}
 <div class="next"><b>What to do next</b><ol>
 <li>Download the workbook and open it in Excel. Start on the Flags tab: it lists everything above, each with its cell.</li>
 <li>Type your price, loan, rate and amortization in the yellow cells on Quick Underwrite, and your growth, exit cap and hold on Pro Forma. Blank inputs stay blank: nothing is assumed for you.{om_tip}</li>
@@ -227,7 +228,7 @@ inside the template on a sheet called <code>OYU Map</code>, or name single input
 </div>
 <div class="actions"><button id="fill">Download my filled model</button></div><div id="fill-status" class="muted"></div>
 </div>
-{report}{scrub}<footer>Your files are processed in memory and never stored.{deals_note} Open source under AGPLv3, v{version}.</footer></main>
+{offer}{report}{scrub}<footer>Your files are processed in memory and never stored.{deals_note} Open source under AGPLv3, v{version}.</footer></main>
 <script>
 const f = document.getElementById('f'), out = document.getElementById('out'), statusEl = document.getElementById('status');
 let overrides = {}, unitOverrides = {}, lastData = null, runTicket = '';
@@ -414,7 +415,7 @@ if (scrubBtn) scrubBtn.onclick = async () => {
   st.append(el('div', 'Open the scrubbed file and look it over before you send it: no tool catches every name.'));
 };
 document.getElementById('download-map').onclick = () => download('/api/mapping', 'oyu-mapping.csv');
-{save_deal_js}</script>
+{save_deal_js}{offer_js}</script>
 </body></html>"""
 
 
@@ -429,7 +430,7 @@ OM_FIELD = """<h3 class="group">2. The rest of the deal package <small>all optio
 MARKET_FIELD = """<h3 class="group">3. Market data <small>optional; the only step that goes online</small></h3>
 <p class="muted">Free public data for the property's area (Census, BLS, HUD, FRED) and your own market export go on a Market tab, with
 your rents next to HUD's Fair Market Rents and the Census median rent. Nothing on it feeds the model, and nothing is a forecast.
-Fetched when you download the workbook, not on Review.</p>
+Fetched when you build your offer or download the workbook, not on Review.</p>
 <label>Property address <small>street, city, state and ZIP; or leave blank and give the county code below</small><input type="text" name="market_address" autocomplete="off"></label>
 <label>Or the county code <small>5-digit FIPS (2-digit state + 3-digit county), e.g. 06075; only this code leaves this computer, no address</small><input type="text" name="market_county" inputmode="numeric" maxlength="5" autocomplete="off"></label>
 <label class="check"><input type="checkbox" name="market_consent" value="1"> Fetch public data. The address goes to the U.S. Census geocoder to find the county and tract; then only those codes go to Census, BLS, HUD and FRED. Your rent roll, T-12 and other files never leave this computer.</label>
@@ -494,7 +495,7 @@ SCAN_PDF = "PDF (text or scanned; a scan is read on this computer and takes long
 
 
 def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, report: bool | None = None, deals: bool = False, scans: bool = True,
-                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None) -> str:
+                deals_offer: bool = False, portfolio: bool | None = None, market: bool | None = None, offer: bool | None = None) -> str:
     """The tool page. The hosted app adds a top bar (account, usage) and extra form fields, and leaves out the scrub
     tool: the point of scrubbing is that the real file never leaves the user's computer. The IC memo / deck section
     shows where /api/report exists (here; by default not on the hosted app). deals=True (self-host with a workspace
@@ -502,6 +503,7 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
     report = scrub if report is None else report
     portfolio = scrub if portfolio is None else portfolio  # self-host only, like the scrub tool
     market = report if market is None else market  # self-host only: an address leaving the server needs Mack's go on hosted
+    offer = report if offer is None else offer  # self-host only until Mack says otherwise
     if deals and not topbar:
         topbar = DEALS_TOPBAR
     elif deals_offer and not topbar:  # the desktop app with saved deals off: a link to the on switch, nothing else
@@ -510,6 +512,9 @@ def render_page(topbar: str = "", extra_form: str = "", scrub: bool = True, repo
             .replace("{report}", REPORT_SECTION if report else "").replace("{om_field}", OM_FIELD if report else "").replace("{scrub}", SCRUB_SECTION if scrub else "").replace("{pdf_kind}", SCAN_PDF if scans else "text PDF")
             .replace("{pdf_wait}", SCAN_WAIT if scans else " PDFs take a little longer.").replace("{step1}", "1. " if report else "").replace("{om_tip}", OM_TIP if report else "").replace("{next_after}", _next_after(report, deals))
             .replace("{portfolio_link}", PORTFOLIO_LINK if portfolio else "")
+            .replace("{offer_css}", OFFER_CSS if offer else "").replace("{offer_lead}", OFFER_LEAD if offer else "").replace("{offer}", OFFER_SECTION.replace("{offer_save}", OFFER_SAVE if deals else "") if offer else "")
+            .replace("{offer_js}", OFFER_JS.replace("{offer_save_js}", OFFER_SAVE_JS if deals else "") if offer else "").replace("{offer_btn}", OFFER_BUTTON if offer else "").replace("{offer_btn2}", OFFER_BUTTON_2 if offer else "")
+            .replace("{review_cls}", ' class="secondary"' if offer else "")
             .replace("{market_field}", MARKET_FIELD.replace("{market_keys}", html.escape(market_keys_line())) if market else ""))
 
 
@@ -754,11 +759,22 @@ REPORT_TYPES = {
 }
 
 
+def _report_file(data: bytes, name: str, kind: str) -> bytes:
+    """The memo (docx or md) or deck from a saved workbook."""
+    from .report import build_memo, load_model, to_docx, to_markdown
+
+    m = load_model(data, name, recalc=False)  # recalculating would write the file to disk
+    if kind == "deck":
+        from .deck import to_pptx
+
+        return to_pptx(m)
+    memo = build_memo(m)
+    return to_docx(memo) if kind == "memo" else to_markdown(memo).encode("utf-8")
+
+
 @app.post("/api/report")
 async def report_upload(model: UploadFile | None = File(None), kind: str = Form("deck")) -> Response:
     """IC memo or deck from a finished workbook (oyu/report.py, oyu/deck.py). In memory only; nothing is stored."""
-    from .report import build_memo, load_model, to_docx, to_markdown
-
     if kind not in REPORT_TYPES:
         raise HTTPException(422, "Pick memo, md or deck.")
     up = await _read(model)
@@ -767,20 +783,161 @@ async def report_upload(model: UploadFile | None = File(None), kind: str = Form(
     if not up[1].lower().endswith(".xlsx"):
         raise HTTPException(422, "Pick the .xlsx workbook this tool made (after you filled it in and saved it).")
     try:
-        m = load_model(up[0], os.path.basename(up[1]), recalc=False)  # recalculating would write the file to disk
+        data = _report_file(up[0], os.path.basename(up[1]), kind)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    if kind == "deck":
-        from .deck import to_pptx
-
-        data = to_pptx(m)
-    else:
-        memo = build_memo(m)
-        data = to_docx(memo) if kind == "memo" else to_markdown(memo).encode("utf-8")
     media, suffix = REPORT_TYPES[kind]
     return Response(data, media_type=media, headers={
         "Content-Disposition": f'attachment; filename="{suffix}"',
         "X-OYU-Report": "Every number is from your saved workbook, with its cell. Blanks are blank; write the thesis and market sections yourself."})
+
+
+# ---------------------------------------------------------------- the offer screen (self-host only)
+#
+# /start and /export read the files (in memory, like everything else); /run, /ranges and /inputs only do arithmetic on
+# the numbers the browser sends back, so nothing is kept between requests.
+
+def _offer_call(fn):
+    from .offer import DoesNotTie
+
+    try:
+        return fn()
+    except (ValueError, DoesNotTie) as e:  # InputError is a ValueError with a plain reason
+        raise HTTPException(422, str(e)) from e
+
+
+def _price(v) -> float | None:
+    if v in (None, ""):
+        return None
+    try:
+        p = float(v)
+    except (TypeError, ValueError):
+        p = -1.0
+    if not 0 < p < 1e11:
+        raise HTTPException(422, "The price has to be a dollar amount above zero.")
+    return p
+
+
+async def _offer_body(request: Request) -> tuple[dict, dict, dict]:
+    from .offer import check_deal
+
+    try:
+        body = json.loads(await request.body())
+        deal, inputs = body["deal"], body.get("inputs") or {}
+        if not isinstance(inputs, dict):
+            raise TypeError
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise HTTPException(422, "The inputs didn't come through. Press Build my offer again.") from e
+    return _offer_call(lambda: check_deal(deal)), inputs, body
+
+
+@app.post("/api/offer/start")
+async def offer_start(
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
+) -> JSONResponse:
+    """The numbers the offer screen starts from, what your documents suggest for each input, and the list of inputs."""
+    from .offer import start
+
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                              (market_address, market_county, market_consent, market_file))
+    return JSONResponse(await run_in_threadpool(_offer_call, lambda: start(report)))
+
+
+@app.post("/api/offer/run")
+async def offer_run(request: Request) -> JSONResponse:
+    from .offer import run as run_offer
+
+    deal, inputs, body = await _offer_body(request)
+    price = _price(body.get("price"))
+    return JSONResponse(await run_in_threadpool(_offer_call, lambda: run_offer(deal, inputs, price)))
+
+
+@app.post("/api/offer/ranges")
+async def offer_ranges(request: Request) -> JSONResponse:
+    from .offer import ranges
+
+    deal, inputs, body = await _offer_body(request)
+    price, rng = _price(body.get("price")), body.get("ranges")
+    if not isinstance(rng, dict) or not all(isinstance(r, list) and len(r) == 2 for r in rng.values()):
+        raise HTTPException(422, "Give at least one driver a low and a high.")
+    return JSONResponse(await run_in_threadpool(_offer_call, lambda: ranges(deal, inputs, rng, price)))
+
+
+@app.post("/api/offer/inputs")
+async def offer_inputs(request: Request) -> Response:
+    """Your inputs as a CSV, the same file `oyu --inputs` reads."""
+    from .offer import clean_inputs, inputs_csv
+
+    deal, inputs, body = await _offer_body(request)
+    price = _price(body.get("price"))
+    text = _offer_call(lambda: inputs_csv({**clean_inputs(inputs, tuple(deal["expenses"])), **({"price": price} if price else {})}))
+    return Response(text, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="offer-inputs.csv"'})
+
+
+@app.post("/api/offer/export")
+async def offer_export(
+    request: Request,
+    kind: str = Form("xlsx"),
+    inputs: str = Form("{}"),
+    sources: str = Form("{}"),
+    price: str | None = Form(None),
+    rent_roll: UploadFile | None = File(None),
+    t12: UploadFile | None = File(None),
+    as_of: str | None = Form(None),
+    mapping: UploadFile | None = File(None),
+    overrides: str | None = Form(None),
+    thresholds: UploadFile | None = File(None),
+    om: UploadFile | None = File(None),
+    tax_bill: UploadFile | None = File(None),
+    insurance_quote: UploadFile | None = File(None),
+    loan_quote: UploadFile | None = File(None),
+    ar: UploadFile | None = File(None),
+    market_address: str | None = Form(None),
+    market_county: str | None = Form(None),
+    market_consent: str | None = Form(None),
+    market_file: UploadFile | None = File(None),
+) -> Response:
+    """The live workbook with your inputs typed in (xlsx), the IC memo or deck read from it (memo, md, deck), or the
+    workbook saved to your deals (save, only with a workspace folder on)."""
+    from .offer import to_offer_workbook
+
+    if kind not in (*REPORT_TYPES, "xlsx", "save"):
+        raise HTTPException(422, "Pick xlsx, memo, md, deck or save.")
+    if kind == "save":
+        _changing(request)
+        me, ws = _allow(request, "edit"), _workspace()
+    try:
+        inp, src = json.loads(inputs), json.loads(sources)
+        if not isinstance(inp, dict) or not isinstance(src, dict):
+            raise ValueError
+    except ValueError as e:
+        raise HTTPException(422, "The inputs didn't come through. Press Build my offer again.") from e
+    at = _price(price)
+    report, _ = await _inputs(rent_roll, t12, as_of, mapping, overrides, thresholds, om, tax_bill, insurance_quote, loan_quote, ar,
+                              (market_address, market_county, market_consent, market_file))
+    data = await run_in_threadpool(_offer_call, lambda: to_offer_workbook(report, inp, at, {str(k): str(v)[:300] for k, v in src.items()}))
+    name = workbook_name(report)
+    if kind == "save":
+        return JSONResponse(_deal_call(lambda: ws.save(data, name, stage="screening", actor=me)))
+    if kind == "xlsx":
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    made = await run_in_threadpool(_offer_call, lambda: _report_file(data, name, kind))
+    return Response(made, media_type=REPORT_TYPES[kind][0], headers={"Content-Disposition": f'attachment; filename="{REPORT_TYPES[kind][1]}"'})
 
 
 @app.post("/api/review")
