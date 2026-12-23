@@ -50,7 +50,7 @@ main.app.wide{max-width:1360px}
 #of-tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:#fff;border-radius:9px;padding:8px 11px;font-size:13px;line-height:1.4;max-width:260px} #of-tip b{display:block;font-size:15px}
 .of-key{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);margin:6px 0} .of-key span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--c);margin-right:6px;vertical-align:-1px}
 .of-price{display:flex;gap:10px;align-items:end;flex-wrap:wrap} .of-price label{font-size:14px} .of-price .of-field{width:190px}
-.of-ranges{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 1fr;gap:6px 10px;align-items:center;max-width:520px;margin:10px 0;font-size:14px} .of-bar{display:none} #of-err{margin:0 0 14px}
+.of-ranges{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 1fr;gap:6px 10px;align-items:center;max-width:520px;margin:10px 0;font-size:14px} .of-bar{display:none} #of-err{margin:0 0 14px} #of-work{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:8;margin:0;padding:10px 14px;width:max-content;max-width:calc(100vw - 32px);border:1px solid var(--ink);border-radius:10px;background:var(--teal-tint);color:var(--ink);font-size:15px}
 .of-mini{position:sticky;top:-16px;z-index:2;margin:-16px -16px 0;padding:10px 16px;background:var(--teal);color:#fff;display:flex;justify-content:space-between;align-items:baseline;font-size:14px} .of-mini b{font-size:20px;letter-spacing:-.02em}
 #of-forecast td:first-child{min-width:190px} #of-fund td:first-child,#of-pay td:first-child{min-width:170px} .of-stale{opacity:.55} .yes{color:var(--ok);font-weight:700} .no{color:var(--bad);font-weight:700}
 @media (max-width:1000px){.of-cols{grid-template-columns:minmax(0,1fr)} .of-in{position:static;max-height:none} .of-two{grid-template-columns:minmax(0,1fr)}}
@@ -63,6 +63,7 @@ OFFER_SECTION = """<div id="offer" class="hidden">
 <div class="of-top"><h1 id="of-title">Your offer</h1><button type="button" class="secondary" id="of-back">Back to the files</button></div>
 <div class="of-bar"><span>Your offer</span><b id="of-bar-n"></b></div>
 <div class="of-hero" id="of-hero" aria-live="polite"></div>
+<p id="of-work" class="hidden" role="status"></p>
 <div id="of-err" class="error-banner hidden" role="alert"></div>
 <div class="of-cols">
 <form class="card of-in" id="of-in" autocomplete="off" aria-label="Your inputs"></form>
@@ -114,7 +115,8 @@ const NEED = {t_lev_irr: 'lev_irr_used', t_em: 'em', t_unlev_irr: 'unlev_irr_use
 const row = (t, cells, cls, th) => { const tr = el('tr', null, cls); cells.forEach((c, i) => { const d = el(th ? 'th' : 'td', c instanceof Node ? null : c, i ? 'num' : ''); if (c instanceof Node) d.append(c); tr.append(d); }); t.append(tr); return tr; };
 
 async function post(url, extra, note) {
-  const t0 = Date.now(), slow = hasPdf() ? ' PDFs take longer, scans up to a minute.' : '';
+  const t0 = Date.now(), mkt = f.elements.market_consent && f.elements.market_consent.checked && (f.elements.market_address.value.trim() || f.elements.market_county.value.trim()),
+    slow = (hasPdf() ? ' PDFs take longer, scans up to a minute.' : '') + (mkt ? ' Fetching public market data can take up to a minute.' : '');
   const tick = () => { const s = Math.round((Date.now() - t0) / 1000); note.textContent = 'Working' + (s > 1 ? ` (${s}s)` : '') + '...' + slow; };
   tick(); const iv = setInterval(tick, 1000);
   try {
@@ -271,19 +273,31 @@ $('of-price').onchange = () => { if (price) $('of-price').value = shown(price, '
 $('of-ask').onclick = () => { price = S.deal.ask.value; $('of-price').value = shown(price, 'money'); go(0); };
 
 // ---- run
-function go(wait = 220) { clearTimeout(timer); $('of-out').classList.add('of-stale'); timer = setTimeout(run, wait); }
+// One request at a time: changes made while one runs are sent together when it's back, so a slow PC never builds a queue.
+let busy = false, again = false, late = false, waits = [];
+function working(on) {
+  waits.forEach(clearTimeout); waits = []; late = false; if (!on) return;
+  waits.push(setTimeout(() => { late = true; now(); }, 150));
+  waits.push(setTimeout(() => { $('of-work').textContent = 'Still working on your last change. The dimmed numbers are from before it.'; $('of-work').classList.remove('hidden'); }, 2000));
+}
+function go(wait = 220) { clearTimeout(timer); seq++; $('of-out').classList.add('of-stale'); $('of-hero').classList.add('of-stale'); if (!waits.length) working(true); timer = setTimeout(run, wait); }
 async function run() {
-  const n = ++seq, eb = $('of-err');
+  if (busy) { again = true; return; }
+  const n = seq, eb = $('of-err'); let d = null, err = null; busy = true;
   try {
-    const r = await fetch('/api/offer/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({deal: S.deal, inputs: inp, price})});
-    if (!r.ok) throw new Error(await why(r));
-    const d = await r.json(); if (n !== seq) return; last = d; eb.classList.add('hidden'); draw(d); $('of-out').classList.remove('of-stale');
-  } catch (e) { if (n !== seq) return; eb.textContent = names(e.message); eb.classList.remove('hidden'); now('Fix an input'); }
+    const r = await fetch('/api/offer/run', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({deal: S.deal, inputs: inp, price}), signal: AbortSignal.timeout(90000)});
+    if (r.ok) d = await r.json(); else err = [names(await why(r)), 'Fix an input'];
+  } catch (e) { err = ['The app didn\'t answer, so the numbers below are from before your last change. Check that it\'s still open, then change any input to try again.', 'Not updated']; }
+  busy = false; if (again) { again = false; run(); return; }
+  if (n !== seq) return;  // a newer change is waiting on its timer
+  working(false); $('of-work').classList.add('hidden');
+  if (err) { eb.textContent = err[0]; eb.classList.remove('hidden'); now(err[1]); return; }
+  last = d; eb.classList.add('hidden'); draw(d); $('of-out').classList.remove('of-stale'); $('of-hero').classList.remove('of-stale');
 }
 // "exit_cap is 5.5, outside..." reads better with the label on the screen
 function names(m) { let out = m; [...S.form.targets, ...S.form.groups.flatMap(g => g.items)].forEach(i => { if (m.startsWith(i.key + ' ') || m.startsWith(i.key + ':')) out = i.label + m.slice(i.key.length); }); return out; }
 
-function now(t) { const v = t || (last && last.offer ? usd(last.rounded) : 'No offer yet'); $('of-bar-n').textContent = v; const m = document.querySelector('.of-now'); if (m) m.textContent = v; }
+function now(t) { const v = t || (late ? 'Updating...' : last && last.offer ? usd(last.rounded) : 'No offer yet'); $('of-bar-n').textContent = v; const m = document.querySelector('.of-now'); if (m) m.textContent = v; }
 function draw(d) {
   const R = d.returns, ask = d.ask, bind = d.targets.find(t => t.key === d.binding), kinds = Object.fromEntries(S.form.targets.map(t => [t.key, t.kind]));
   const ph = Object.keys(inp).filter(k => src[k] === S.starter.source).length;

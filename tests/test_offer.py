@@ -500,6 +500,21 @@ def test_command_line(tmp_path, capsys):
     assert not (tmp_path / "p.xlsx").exists()
 
 
+def test_the_screen_shows_census_rents_and_incomes():
+    """The page promises the Census figures; they were fetched and then left off the offer screen's table."""
+    a = json.loads((ROOT / "tests" / "fixtures" / "market" / "expected.json").read_text())["acs"]
+    mk, _ = fetch()
+    m = start(process(*(_file(SAMPLES / f"larkspur-flats-{x}.xlsx") for x in ("rent-roll", "t12")), market=mk))["market"]
+    now = {x["label"]: x for x in m["facts"] if x["when"] == a["vintage"] and "County" in x["where"] and "Tract" not in x["where"]}
+    assert now["Median gross rent ($ per month)"]["text"] == f"${a['rent']:,}"
+    assert now["Median household income ($)"]["text"] == f"${a['income']:,}"
+    assert now["Population"]["text"] == f"{a['pop']:,}"
+    assert "Median" in m["facts"][0]["label"] and all(x["source"] and x["where"] for x in m["facts"])
+    # the tract's income is one Census doesn't publish: listed as not found, never shown as a number
+    assert not any("income" in x["label"] and "Tract" in x["where"] for x in m["facts"])
+    assert any("income" in x["what"] and "Tract" in x["what"] for x in m["missing"])
+
+
 def test_the_choices_on_the_screen_reach_every_debt_and_capital_input():
     """Those two groups are laid out by hand (fixed or floating, I/O, who pays), so nothing may be left off the page."""
     from oyu.offer import GROUPS

@@ -303,8 +303,10 @@ def market_context(report: Report) -> dict | None:
     mk = report.market
     if mk is None:
         return None
-    show = [f for f in mk.facts if f.section in ("Rents", "Jobs", "New supply", "Rates") and isinstance(f.value, (int, float))]
-    fmt = lambda f: f"{f.value:.2%}" if "%" in f.fmt else f"{f.value:,.0f}"  # noqa: E731
+    first = [f"acs.{scope}.{k}" for k in ("rent", "income") for scope in ("tract", "county", "county_early")] + ["acs.county.pop", "acs.county_early.pop"]
+    show = [f for f in (*(mk.get(k) for k in first), *(f for f in mk.facts if f.section in ("Rents", "Jobs", "New supply", "Rates")))
+            if f is not None and isinstance(f.value, (int, float))]
+    fmt = lambda f: f"{f.value:.2%}" if "%" in f.fmt else f"{'$' if '$' in f.fmt else ''}{f.value:,.0f}"  # noqa: E731
     return {"facts": [{"section": f.section, "label": f.label, "text": fmt(f), "where": f.geography, "when": f.vintage, "source": f.source} for f in show],
             "missing": [{"what": a, "why": b} for a, b in mk.missing]}
 
