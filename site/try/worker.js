@@ -2,7 +2,7 @@
 // Python comes from Pyodide (WebAssembly). Every file below is served from this site; files the visitor picks
 // arrive here as bytes from the page and are never sent anywhere.
 const VENDOR = new URL("./vendor/", import.meta.url);
-let py = null, run = null, booting = null, sitePackages = "";
+let py = null, run = null, scrub = null, booting = null, sitePackages = "";
 
 const say = (text) => postMessage({ type: "progress", text });
 
@@ -23,6 +23,7 @@ async function boot() {
   // The PDF reader is small; load it now so a PDF still works after the visitor goes offline.
   py.unpackArchive(await fetchBytes("oyu-pdf.zip"), "zip", { extractDir: sitePackages });
   run = py.runPython("import oyu.browser; oyu.browser.run");
+  scrub = py.runPython("import oyu.browser; oyu.browser.scrub");
 }
 
 // The last line of a Python traceback is the part a person can act on.
@@ -33,6 +34,15 @@ onmessage = async ({ data }) => {
     booting ??= boot();
     await booting;
     if (data.type === "warm") return postMessage({ type: "ready" });
+    if (data.type === "scrub") {
+      say("Scrambling your file...");
+      const arg = py.toPy([new Uint8Array(data.file.bytes), data.file.name]);
+      const result = scrub(arg, data.names || null);
+      const [json, out] = result.toJs();
+      result.destroy(); arg.destroy();
+      const bytes = out ? new Uint8Array(out) : null;
+      return postMessage({ type: "scrubbed", json, file: bytes }, bytes ? [bytes.buffer] : []);
+    }
     const files = [data.rentRoll, data.t12];
     say("Reading your files...");
     const args = files.map((f) => (f ? py.toPy([new Uint8Array(f.bytes), f.name]) : null));

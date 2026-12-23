@@ -69,3 +69,35 @@ def test_web_app_still_serves_the_same_review():
     from oyu import web
     from oyu.review import review_payload
     assert web.review_payload is review_payload
+
+
+def test_browser_scrub_scrambles_in_the_tab():
+    # The /try/ "Scramble a file" card: shape-only scrub, bytes in, JSON + bytes out, the hidden factor never returned.
+    import io
+    import json as _json
+
+    from openpyxl import load_workbook
+
+    from oyu.browser import scrub
+    from oyu.pipeline import process
+
+    data = (ROOT / "samples/larkspur-flats-rent-roll.xlsx").read_bytes()
+    info, out = scrub((data, "larkspur-flats-rent-roll.xlsx"))
+    d = _json.loads(info)
+    assert d["numbers_ok"] is True and d["name"] == "larkspur-flats-rent-roll (scrubbed).xlsx"
+    assert "factor" not in {k for k in d} and not any(ch.isdigit() for n in d["notes"] if "factor" in n for ch in n.split("factor", 1)[1])
+    after = process(rent_roll=(out, "rr.xlsx")).rent_roll.result
+    # samples/expected.json: 48 units, 43 occupied, market rent 85,600 a month. Counts stay; dollars move off 85,600.
+    assert after.metric("Total units") == 48 and after.metric("Occupied units") == 43
+    assert after.metric("Market rent, all units (monthly)") != 85600
+    ws = load_workbook(io.BytesIO(out)).active
+    assert any(c.value == "U001" for row in ws.iter_rows() for c in row)
+
+
+def test_browser_scrub_refuses_a_pdf_plainly():
+    import json as _json
+
+    from oyu.browser import scrub
+
+    info, out = scrub((b"%PDF-1.4", "rr.pdf"))
+    assert out is None and "export the report to Excel or CSV" in _json.loads(info)["error"]
