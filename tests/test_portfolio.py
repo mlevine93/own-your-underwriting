@@ -384,7 +384,7 @@ def test_cli_writes_the_portfolio_and_each_property(tmp_path, capsys):
                      "calder - P3 Tessaly Gardens underwriting.xlsx", "calder.xlsx"]
     one = load_workbook(tmp_path / "calder - P2 Brannock Court underwriting.xlsx", data_only=True)
     assert one["Summary"]["B5"].value == "brnkct - Brannock Court"  # each property's own full model, named as printed
-    assert "3 properties, 0 errors" in capsys.readouterr().out
+    assert "3 properties, 0 errors, " in capsys.readouterr().out
 
 
 def test_web_portfolio_is_self_host_only_and_stores_nothing():
