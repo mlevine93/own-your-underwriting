@@ -28,9 +28,13 @@ from .forecast import (
     by_hold,
     clean_inputs,
     driver_value,
+    funding_versions,
     grid,
+    MODES,
     lease_loss,
+    lease_loss_months,
     movers,
+    payment_versions,
     project,
     range_test,
     rent_index,
@@ -41,9 +45,11 @@ from .header import display_name
 from .pipeline import Report
 from .thresholds import current
 from .workbook import (
+    CP,
     DB,
     GR,
     GREY,
+    MC_SHEET,
     OB_EXP_HEAD,
     OB_GPR_IN,
     OB_OTHER_G,
@@ -138,8 +144,10 @@ GROUPS: list[tuple[str, str, list[Item]]] = [
         _i("reno_cost", "Cost per unit", "money", "None", PF_SHEET, f"B{RH + 2}"),
         _i("reno_premium", "Rent premium per unit, per month", "money", "None", PF_SHEET, f"B{RH + 3}"),
         _i("reno_months", "Months of premium in the year it's done", "num", "0: the premium starts the next year", PF_SHEET, f"B{RH + 4}"),
-        _i("capex_close", "Capital spending at closing", "money", "None", PF_SHEET, f"B{SU + 3}"),
         _i("capex", "Other capital spending, by year", "years", "None", PF_SHEET, "B11"),
+        _i("capex_close", "Capital spending paid at closing, on top of the plan", "money", "None", PF_SHEET, f"B{SU + 3}"),
+        _i("capex_upfront", "Share of the plan set aside at closing", "pct", "None set aside", PF_SHEET, f"B{CP + 1}"),
+        _i("capex_equity", "Share of the rest paid with new equity", "pct", "Paid from the property's cash flow", PF_SHEET, f"B{CP + 2}"),
     ]),
     ("GP / LP split", "Optional", [
         _i("lp_share", "LP share of equity", "pct", "No waterfall", PF_SHEET, f"B{WF + 1}"),
@@ -343,18 +351,21 @@ def run(deal: dict, raw_inputs: dict, price: float | None = None, full: bool = T
     offer = s["offer"]
     at = price if price else (round_down(offer) if offer else None)
     ask = (deal.get("ask") or {}).get("value")
-    r = returns_at(deal, inp, p, at) if at else None
+    r = returns_at(deal, inp, p, at, months=True) if at else None
     lines = {k: v for k, v in p.lines.items() if k != "taxes"}
     lines["taxes"] = r["taxes"] if r else p.lines["taxes"]
     idx = rent_index(inp)
     out: dict[str, Any] = {
         "offer": offer, "rounded": round_down(offer) if offer else None, "binding": s["binding"], "targets": s["rows"], "limits": s["limits"],
-        "at": at, "returns": r, "hold": p.hold, "added_rent": p.added_rent, "reserves": p.reserves, "capex": p.capex, "lines": lines,
+        "at": at, "returns": r, "hold": p.hold, "added_rent": p.added_rent, "reserves": p.reserves, "capex": p.capex, "basis": inp.get("irr_basis", "yearly"),
+        "funding": {"set_aside": p.capex_set, "equity": p.capex_eq, "cash": p.capex_cash, "at_closing": inp.get("capex_close") or 0.0}, "lines": lines,
         "price_taxes": p.tax_slope[0] > 0, "noi": r["noi"] if r else p.noi, "ask": ask,
         "ask_returns": returns_at(deal, inp, p, ask) if ask else None,
         "lease_loss": lease_loss(deal, idx), "now": {d: driver_value(deal, inp, d) for d in DRIVERS},
         "checks": checks(deal, inp, p, r),
     }
+    if full and at:
+        out["funding_versions"], out["payment_versions"] = funding_versions(deal, inp, at), payment_versions(deal, inp, at)
     if full and offer:
         out["movers"] = movers(deal, inp, s)
         out["grid"] = grid(deal, inp)
@@ -405,9 +416,19 @@ def checks(deal: dict, inp: dict, p, r: dict | None) -> list[dict]:
         stop("The loan is bigger than the price. Add a loan-to-value limit.")
     elif r["loan"] and r["cap"] and p.rates[0] > 0 and r["cap"] < p.rates[0]:
         look(f"Negative leverage on day one: the going-in cap ({r['cap']:.2%}) is below the interest rate ({p.rates[0]:.2%}). The return leans on growth and the sale.")
-    short = [y + 1 for y in range(H) if r["debt_service"][y] > 0 and r["cash_after_debt"][y] < 0]
-    if short:
-        look(f"Cash flow doesn't cover the debt in year{'s' if len(short) > 1 else ''} {', '.join(map(str, short))}. The shortfall is counted as new equity, but someone has to fund it.")
+    short = r["months"]["short"] if r.get("months") else None
+    if short and short["months"]:
+        n, capex = short["months"], sum(p.capex_cash) > 0
+        look(f"Cash flow falls short in {n} month{'s' if n > 1 else ''}, ${short['total']:,.0f} in all (worst: ${short['worst']:,.0f} in month {short['worst_month']}). "
+             + ("It has to cover debt service and the capital spending you asked it to pay for. Set more aside at closing or use new equity, or plan who funds those months."
+                if capex else "The shortfall is counted as new equity, but someone has to fund it."))
+    if r["loan"] and inp.get("spread") is not None:
+        ix = inp.get("index") or [None] * MAX_HOLD
+        gone = [y + 1 for y in range(H) if ix[y] is None and not (p.refi and y + 1 > p.refi)]
+        if gone:
+            look(f"Floating rate, but no index is typed for year{'s' if len(gone) > 1 else ''} {', '.join(map(str, gone))}. Those years use the {p.rates[gone[0] - 1]:.2%} rate you typed instead.")
+        elif inp.get("cap_strike") is None:
+            look("Floating rate with no rate cap, so nothing limits the interest if the index rises past what you typed.")
     if inp.get("exit_cap") and r["profit"] and r["profit"] > 0:
         sale = r["levered"][H] - r["cash_after_debt"][H - 1]
         back = sum(r["levered"][1:H + 1])
@@ -432,7 +453,8 @@ def items() -> dict[str, Item]:
 
 def fill(book, report: Report, deal: dict, inp: dict, price: float | None, sized: bool) -> set[tuple[str, str]]:
     """Type the inputs into the yellow cells. Returns the cells changed. sized = your lender's limits set the loan."""
-    from .offer_tab import GRD, OFFER_SHEET, T_ROW, YOC_YEAR
+    from .monthly_tab import LTL_IN
+    from .offer_tab import BASIS, GRD, OFFER_SHEET, T_ROW, YOC_YEAR
 
     changed: set[tuple[str, str]] = set()
 
@@ -461,6 +483,10 @@ def fill(book, report: Report, deal: dict, inp: dict, price: float | None, sized
     if inp.get("ltl_mode") == "leases":
         for n, x in enumerate(lease_loss(deal, rent_index(inp)) or []):
             put(OB_SHEET, f"{get_column_letter(3 + n)}{OB_PCT_IN['loss_to_lease']}", x)
+        for n, x in enumerate((lease_loss_months(deal, rent_index(inp)) or [])[:12 * MAX_HOLD]):
+            put(MC_SHEET, f"{get_column_letter(3 + n)}{LTL_IN}", x)
+    if inp.get("irr_basis") == "monthly":
+        put(OFFER_SHEET, f"B{BASIS}", "Monthly")
     for k in TARGETS:
         if inp.get(k) is not None:
             put(OFFER_SHEET, f"B{T_ROW[k]}", inp[k])
@@ -482,7 +508,7 @@ def fill(book, report: Report, deal: dict, inp: dict, price: float | None, sized
 
 def input_rows(inp: dict, deal: dict) -> list[tuple[str, str, Any, str, str]]:
     """(key, label, value, format kind, cell) for every input in use, in screen order."""
-    from .offer_tab import OFFER_SHEET, T_ROW
+    from .offer_tab import BASIS, OFFER_SHEET, T_ROW
 
     out: list[tuple[str, str, Any, str, str]] = []
     if inp.get("gpr_mode") and inp["gpr_mode"] != "t12":
@@ -492,6 +518,8 @@ def input_rows(inp: dict, deal: dict) -> list[tuple[str, str, Any, str, str]]:
     for k, (label, _, kind) in TARGETS.items():
         if inp.get(k) is not None:
             out.append((k, f"Return target: {label}", inp[k], kind, f"{OFFER_SHEET} B{T_ROW[k]}"))
+    if inp.get("irr_basis") == "monthly":
+        out.append(("irr_basis", "IRR targets measured on", "Monthly cash flows", "text", f"{OFFER_SHEET} B{BASIS}"))
     for k, it in items().items():
         v = inp.get(k)
         if k == "loss_to_lease" and inp.get("ltl_mode") == "leases":
@@ -515,7 +543,7 @@ def _log_tab(book, ctx: Ctx, deal: dict, inp: dict, sources: dict[str, str], pri
     _title_block(book, ws, ctx, "Inputs log (what was typed into the yellow cells, and where each one came from)", 4)
     ws.cell(row=5, column=1, value="As of this download. If you change a yellow cell later, this list doesn't follow it. An input that isn't listed was left blank.").font = _font(GREY, italic=True)
     _header_row(ws, 6, ["Input", "Value", "Cell it went in", "Where it came from"], {1, 3, 4})
-    fm = {"pct": "0.00%", "money": "#,##0", "num": "0.###", "x": '0.00"x"'}
+    fm = {"pct": "0.00%", "money": "#,##0", "num": "0.###", "x": '0.00"x"', "text": "General"}
     r = 7
     rows = ([("price", "Purchase price", price, "money", f"{UW_SHEET} B6")] if price else []) + input_rows(inp, deal)
     for k, label, v, kind, cell in rows:
@@ -561,7 +589,7 @@ def to_offer_workbook(report: Report, raw_inputs: dict, price: float | None = No
     _log_tab(book, ctx, deal, inp, sources or {}, price, how)
     if changed:
         Calc(book).recalc(changed)
-        _must_tie(book, s, returns_at(deal, inp, p, price) if price else None, p)
+        _must_tie(book, s, returns_at(deal, inp, p, price, months=True) if price else None, p)
     order = [ws.title for ws in book.wb.worksheets if ws.title != LOG_SHEET]
     order.insert(order.index("Offer Price") + 1, LOG_SHEET)
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
@@ -569,6 +597,7 @@ def to_offer_workbook(report: Report, raw_inputs: dict, price: float | None = No
 
 
 def _must_tie(book, s: dict, r: dict | None, p) -> None:
+    from .monthly_tab import TIE
     from .offer_tab import A_OFFER, OFFER_SHEET, T_ROW
 
     off, pf = book.cache[OFFER_SHEET], book.cache[PF_SHEET]
@@ -577,6 +606,14 @@ def _must_tie(book, s: dict, r: dict | None, p) -> None:
     if r:
         pairs += [("levered IRR", pf.get("B33"), r["lev_irr"], 1e-6), ("unlevered IRR", pf.get("B32"), r["unlev_irr"], 1e-6),
                   ("equity multiple", pf.get("B34"), r["em"], 1e-6), ("sale price", pf.get("B24"), r["sale_price"], 1.0)]
+        mc, mo = book.cache[MC_SHEET], r["months"]
+        pairs += [("monthly levered IRR", mc.get("B7"), r["lev_irr_monthly"], 1e-6), ("monthly unlevered IRR", mc.get("B8"), r["unlev_irr_monthly"], 1e-6),
+                  ("new equity for capital spending", mc.get("B10"), r["equity_called"], 1.0), ("months short", mc.get("B12"), mo["short"]["months"], 0.5),
+                  ("cash short", mc.get("B13"), mo["short"]["total"], 1.0)]
+        if r["lev_irr"] is not None:
+            pairs.append(("peak equity", mc.get("B11"), mo["peak_equity"], 1.0))
+        if mc.get(f"B{TIE + 3}") != "OK":
+            raise DoesNotTie("The monthly cash flows don't add up to the yearly ones, so no workbook was made. This is a bug in the tool, not your inputs: please report which inputs you used.")
         pairs += [(f"year {y + 1} NOI", pf.get(f"{get_column_letter(3 + y)}16"), r["noi"][y], 1.0) for y in range(MAX_HOLD + 1)]
         pairs += [(f"year {y} levered cash flow", pf.get(f"{get_column_letter(2 + y)}31"), r["levered"][y], 1.0) for y in range(p.hold + 1)
                   if r["lev_irr"] is not None]
@@ -599,6 +636,7 @@ def inputs_csv(inp: dict | None = None) -> str:
     w.writerow(["price", show(inp.get("price")), "Purchase price to run", "The offer, rounded down to $1,000"])
     for k, (label, how, _) in TARGETS.items():
         w.writerow([k, show(inp.get(k)), f"Return target: {label}. {how}", "Not a target"])
+    w.writerow(["irr_basis", inp.get("irr_basis", ""), "What the IRR targets are measured on: yearly or monthly cash flows", "yearly"])
     w.writerow(["yoc_year", show(inp.get("yoc_year")), "Year the yield on cost is measured in", "1"])
     w.writerow(["gpr_mode", inp.get("gpr_mode", ""), "Year-1 rent: t12, rent_roll (market rent x 12) or typed", "t12"])
     w.writerow(["gpr", show(inp.get("gpr")), "Gross potential rent, year 1, when gpr_mode is typed", "Not used"])
@@ -635,7 +673,7 @@ def load_inputs(data: bytes | str) -> dict[str, Any]:
         if k in LISTS:
             out[k] = [None if x == "-" else num(x, k) for x in v.split()]
         else:
-            out[k] = v if k in ("gpr_mode", "ltl_mode") else num(v, k)
+            out[k] = v if k in MODES else num(v, k)
     return out
 
 

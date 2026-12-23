@@ -42,16 +42,20 @@ main.app.wide{max-width:1360px}
 .of-checks{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px} .of-checks li{padding-left:64px;position:relative;font-size:15px;line-height:1.4}
 .of-checks b{position:absolute;left:0;font-size:13px;line-height:1.6} .of-heat td{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;border:2px solid var(--surface)} .of-heat td.me{outline:2px solid var(--ink);outline-offset:-2px;font-weight:800}
 .of-heat th{background:var(--surface);color:var(--ink-2);text-align:center;border:0}
+.of-seg{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px} .of-seg button{flex:1 1 0;white-space:nowrap;font-size:13.5px;font-weight:650;line-height:1.25;min-height:40px;padding:6px 8px;border:1px solid var(--field);border-radius:10px;background:var(--surface);color:var(--ink)}
+.of-seg button:hover{background:var(--teal-tint)} .of-seg button[aria-checked=true]{background:var(--teal);border-color:var(--ink);color:#fff}
+.of-in h3.of-sub{margin:14px 0 2px;padding-top:12px;border-top:1px solid var(--line);font-size:14.5px} .of-view{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin:10px 0} .of-view .of-seg{flex:0 1 auto} .of-view .of-seg button{min-width:92px} .of-out tr.me td{background:var(--teal-tint)}
+.of-split{display:flex;gap:2px;height:22px;margin:12px 0 4px} .of-split span{border-radius:4px;min-width:3px}
 #offer svg{display:block;width:100%;height:auto;overflow:visible;font-family:var(--font)} #offer svg text{fill:var(--ink-2);font-size:12.5px} #offer svg text.v{fill:var(--ink);font-weight:700} #offer svg .hit{fill:transparent;cursor:default} #offer svg .hit:focus{outline:2px solid var(--teal)}
 #of-tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:#fff;border-radius:9px;padding:8px 11px;font-size:13px;line-height:1.4;max-width:260px} #of-tip b{display:block;font-size:15px}
 .of-key{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);margin:6px 0} .of-key span::before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;background:var(--c);margin-right:6px;vertical-align:-1px}
 .of-price{display:flex;gap:10px;align-items:end;flex-wrap:wrap} .of-price label{font-size:14px} .of-price .of-field{width:190px}
 .of-ranges{display:grid;grid-template-columns:minmax(0,1.4fr) 1fr 1fr;gap:6px 10px;align-items:center;max-width:520px;margin:10px 0;font-size:14px} .of-bar{display:none} #of-err{margin:0 0 14px}
 .of-mini{position:sticky;top:-16px;z-index:2;margin:-16px -16px 0;padding:10px 16px;background:var(--teal);color:#fff;display:flex;justify-content:space-between;align-items:baseline;font-size:14px} .of-mini b{font-size:20px;letter-spacing:-.02em}
-#of-forecast td:first-child{min-width:190px} .of-stale{opacity:.55} .yes{color:var(--ok);font-weight:700} .no{color:var(--bad);font-weight:700}
+#of-forecast td:first-child{min-width:190px} #of-fund td:first-child,#of-pay td:first-child{min-width:170px} .of-stale{opacity:.55} .yes{color:var(--ok);font-weight:700} .no{color:var(--bad);font-weight:700}
 @media (max-width:1000px){.of-cols{grid-template-columns:minmax(0,1fr)} .of-in{position:static;max-height:none} .of-two{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:640px){#offer .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} #offer .kpi b{font-size:17px} .of-heat td,.of-heat th{padding:8px 5px} #of-targets td:first-child{min-width:130px} #of-forecast td:first-child{min-width:128px} .of-mini{display:none} .of-hero{grid-template-columns:minmax(0,1fr);padding:16px} .of-hero .side{border-left:0;border-top:1px solid #5b9aa5;padding:14px 0 0}
-.of-out>section,.of-two>section{padding:14px} .of-top button{width:100%} .of-in summary{min-height:44px;padding:10px 0} .of-field,.of-chip,.of-links button{min-height:44px}
+@media (max-width:640px){#offer .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} #offer .kpi b{font-size:17px} .of-heat td,.of-heat th{padding:8px 5px} #of-targets td:first-child{min-width:130px} #of-forecast td:first-child,#of-fund td:first-child,#of-pay td:first-child{min-width:128px} .of-mini{display:none} .of-hero{grid-template-columns:minmax(0,1fr);padding:16px} .of-hero .side{border-left:0;border-top:1px solid #5b9aa5;padding:14px 0 0}
+.of-out>section,.of-two>section{padding:14px} .of-top button{width:100%} .of-in summary{min-height:44px;padding:10px 0} .of-field,.of-chip,.of-links button,.of-seg button{min-height:44px} .of-view .of-seg{flex:1 1 100%}
 .of-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:0;z-index:5;background:var(--teal);color:#fff;border:1px solid var(--ink);border-radius:12px;padding:9px 14px;margin:0 0 12px;font-size:14px} .of-bar b{font-size:19px}}
 </style>"""
 
@@ -67,7 +71,9 @@ OFFER_SECTION = """<div id="offer" class="hidden">
 <div class="of-price" style="margin-top:14px"><label for="of-price">Try a different price<span class="of-field"><i>$</i><input id="of-price" inputmode="numeric" placeholder="Your offer"></span></label><button type="button" class="secondary" id="of-ask">Use the asking price</button></div></section>
 <section id="of-checks-box"><h2>Check before you send it</h2><ul class="of-checks" id="of-checks"></ul></section>
 <section><h2 id="of-ret-title">Returns</h2><div class="kpis" id="of-kpis" style="margin-top:10px"></div></section>
-<section><h2>10-year forecast</h2><p class="muted" id="of-fc-note"></p><div id="of-noi"></div><div class="table-scroll"><table id="of-forecast"></table></div></section>
+<section><h2>10-year forecast</h2><p class="muted" id="of-fc-note"></p><div class="of-view" id="of-view"></div><div id="of-noi"></div><div class="table-scroll"><table id="of-forecast"></table></div></section>
+<section id="of-fund-box"><h2>Your capital plan: who pays, and when</h2><p class="muted" id="of-fund-note"></p><div id="of-fund-split"></div><div class="table-scroll"><table id="of-fund"></table></div><p class="muted">New equity and cash flow give the same yearly IRR, because the same dollars go in and come out in the same year. New equity lowers the multiple. Money set aside at closing sits idle until it's spent, so it lowers the IRR, but no month depends on cash flow to pay for the work.</p></section>
+<section id="of-pay-box"><h2>Loan payments compared</h2><p class="muted">The same rate and lender limits, with no, some or all interest-only years. A DSCR limit is sized on the full amortizing payment in every row.</p><div class="table-scroll"><table id="of-pay"></table></div></section>
 <div class="of-two"><section><h2>What moves your offer</h2><p class="muted">One step each way, everything else as you typed it.</p><div id="of-movers"></div></section>
 <section id="of-believe-box"><h2 id="of-believe-title">What you'd have to believe</h2><p class="muted" id="of-believe-note"></p><div class="table-scroll"><table id="of-believe"></table></div></section></div>
 <div class="of-two"><section><h2>Offer by growth and exit cap</h2><p class="muted">Down: rent and income growth. Across: exit cap. In $ millions; yours is outlined.</p><div class="table-scroll" style="border:0"><table id="of-grid" class="of-heat"></table></div></section>
@@ -96,15 +102,15 @@ OFFER_SAVE_JS = r"""  if (b.dataset.kind === 'save') { const d = await r.json();
 OFFER_JS = r"""
 (() => {
 const $ = id => document.getElementById(id), box = $('offer'), main = document.querySelector('main.app');
-const DEF = 'oyu-offer-defaults', NEVER = ['taxes', 'insurance', 'gpr', 'loan', 'reno_units', 'capex', 'refi_loan', 'assess_ratio', 'millage'];  // these belong to one deal, not to you
-let S = null, inp = {}, src = {}, price = null, last = null, seq = 0, timer = null, cases = [], ranges = {}, openYears = new Set(), hiddenEls = [];
+const DEF = 'oyu-offer-defaults', NEVER = ['taxes', 'insurance', 'gpr', 'loan', 'reno_units', 'capex', 'capex_close', 'refi_loan', 'assess_ratio', 'millage'];  // these belong to one deal, not to you
+let S = null, inp = {}, src = {}, price = null, last = null, seq = 0, timer = null, cases = [], ranges = {}, openYears = new Set(), hiddenEls = [], picked = {}, stash = {}, view = 'year', viewYear = 1;
 const usd = v => v == null ? '-' : (v < 0 ? '-$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US');
 const mm = v => v == null ? '-' : (v < 0 ? '-$' : '$') + (Math.abs(v) >= 1e6 ? (Math.abs(v) / 1e6).toFixed(Math.abs(v) >= 1e8 ? 0 : 1) + 'M' : Math.round(Math.abs(v) / 1e3).toLocaleString('en-US') + 'K');
 const pct = (v, d = 2) => v == null ? '-' : (v * 100).toFixed(d) + '%';
 const by = (v, k) => v == null ? '-' : k === 'pct' ? pct(v) : k === 'x' ? v.toFixed(2) + 'x' : k === 'money' ? usd(v) : String(+v.toFixed(3));
 const shown = (v, k) => v == null ? '' : k === 'pct' ? String(+(v * 100).toFixed(6)) : k === 'money' ? (+v.toFixed(2)).toLocaleString('en-US') : String(+v.toFixed(6));
 const read = (t, k) => { t = t.replace(/[$,%x\s]/g, ''); if (t === '') return null; const n = Number(t); return Number.isFinite(n) ? (k === 'pct' ? +(n / 100).toFixed(10) : n) : NaN; };
-const NEED = {t_lev_irr: 'lev_irr', t_em: 'em', t_unlev_irr: 'unlev_irr', t_coc1: 'coc1', t_avg_coc: 'avg_coc', t_cap: 'cap', t_yoc: 'yoc'};
+const NEED = {t_lev_irr: 'lev_irr_used', t_em: 'em', t_unlev_irr: 'unlev_irr_used', t_coc1: 'coc1', t_avg_coc: 'avg_coc', t_cap: 'cap', t_yoc: 'yoc'};
 const row = (t, cells, cls, th) => { const tr = el('tr', null, cls); cells.forEach((c, i) => { const d = el(th ? 'th' : 'td', c instanceof Node ? null : c, i ? 'num' : ''); if (c instanceof Node) d.append(c); tr.append(d); }); t.append(tr); return tr; };
 
 async function post(url, extra, note) {
@@ -124,7 +130,7 @@ async function open() {
   try { S = await (await post('/api/offer/start', null, statusEl)).json(); } catch (e) { return; }
   hiddenEls = [...main.children].filter(x => x !== box && x.id !== 'of-tip' && x.tagName !== 'FOOTER' && !x.classList.contains('hidden') && !x.classList.contains('brand') && !x.classList.contains('topbar'));
   hiddenEls.forEach(x => x.classList.add('hidden')); box.classList.remove('hidden'); main.classList.add('wide');
-  inp = {}; src = {}; price = null; last = null; cases = []; ranges = {}; $('of-price').value = ''; $('of-range-out').replaceChildren(); $('of-dl').textContent = ''; drawCases();
+  inp = {}; src = {}; picked = {}; stash = {}; view = 'year'; viewYear = 1; price = null; last = null; cases = []; ranges = {}; $('of-price').value = ''; $('of-range-out').replaceChildren(); $('of-dl').textContent = ''; drawCases();
   $('of-title').textContent = S.deal.property || 'Your offer';
   const d = defaults(); if (d) { Object.assign(inp, d); Object.keys(d).forEach(k => src[k] = 'Your saved defaults'); usable(); }
   $('of-ask').classList.toggle('hidden', !S.deal.ask); drawInputs(); drawRanges(); drawStatic(); go(0); window.scrollTo(0, 0);
@@ -147,7 +153,57 @@ function field(kind, v, on, label, ph) {
 const hints = {};
 function hint(it) {
   const h = hints[it.key]; if (!h) return; const ph = src[it.key] === S.starter.source;
-  h.className = 'hint' + (ph ? ' ph' : ''); h.textContent = ph ? 'Placeholder. Replace with yours' : inp[it.key] == null ? 'Blank: ' + it.blank : src[it.key] === 'Typed by you' ? '' : src[it.key];
+  const need = inp[it.key] == null ? missing()[it.key] : null;
+  h.className = 'hint' + (ph || need ? ' ph' : ''); h.textContent = need ? need : ph ? 'Placeholder. Replace with yours' : inp[it.key] == null ? 'Blank: ' + it.blank : src[it.key] === 'Typed by you' ? '' : src[it.key];
+}
+// ---- choices: each one shows only the inputs it needs. Switching keeps what you typed and puts it back if you switch again.
+const has = k => inp[k] != null, some1 = v => v != null && v > 0 && v < 1;
+const CHOICES = {
+  basis: {label: 'Measure IRR targets on', now: () => inp.irr_basis || 'yearly', opts: [['yearly', 'Yearly cash flows'], ['monthly', 'Monthly cash flows']], keys: {}},
+  size: {label: 'Loan size', now: () => has('loan') && !['max_ltv', 'min_dscr', 'min_dy'].some(has) ? 'set' : 'limits', opts: [['limits', 'Lender\'s limits'], ['set', 'A set amount']], keys: {limits: ['max_ltv', 'min_dscr', 'min_dy'], set: ['loan']}},
+  rate: {label: 'Rate type', now: () => has('spread') || has('index') || has('cap_strike') ? 'floating' : 'fixed', opts: [['fixed', 'Fixed'], ['floating', 'Floating']], keys: {fixed: [], floating: ['spread', 'index', 'cap_strike']}},
+  pay: {label: 'Payments', now: () => !inp.amort ? 'io' : inp.io_years ? 'partial' : 'amort', opts: [['amort', 'Amortizing'], ['partial', 'Partial I/O'], ['io', 'Full I/O']], keys: {amort: ['amort'], partial: ['amort', 'io_years'], io: []}},
+  refi: {label: 'Refinance during the hold', now: () => has('refi_year') || has('refi_loan') ? 'yes' : 'no', opts: [['no', 'No'], ['yes', 'Yes']], keys: {no: [], yes: ['refi_year', 'refi_loan', 'refi_rate', 'refi_amort', 'refi_cost']}},
+  when: {label: 'When is it funded?', now: () => inp.capex_upfront === 1 ? 'closing' : inp.capex_upfront ? 'split' : 'later', opts: [['later', 'After closing'], ['closing', 'At closing'], ['split', 'Split']], keys: {later: [], closing: [], split: ['capex_upfront']}},
+  who: {label: 'Who pays for what comes after closing?', now: () => inp.capex_equity === 1 ? 'equity' : inp.capex_equity ? 'split' : 'cash', opts: [['cash', 'Cash flow'], ['equity', 'New equity'], ['split', 'Split']], keys: {cash: [], equity: [], split: ['capex_equity']}},
+};
+const at = c => picked[c] || CHOICES[c].now();
+function pick(c, v) {
+  const C = CHOICES[c], keep = new Set(C.keys[v] || []); picked[c] = v;
+  Object.values(C.keys).flat().forEach(k => { if (!keep.has(k) && has(k)) { stash[k] = [inp[k], src[k]]; set(k, null); } else if (keep.has(k) && !has(k) && stash[k]) { set(k, ...stash[k]); delete stash[k]; } });
+  if (c === 'basis') set('irr_basis', v === 'monthly' ? v : null);
+  const share = {when: ['capex_upfront', 'closing'], who: ['capex_equity', 'equity']}[c]; if (share) { const [k, all] = share; if (v === all) set(k, 1); else if (v !== 'split' || !some1(inp[k])) set(k, null); }
+  drawInputs(); go(0); const b = document.querySelector(`#of-in [data-c="${c}"] [aria-checked=true]`); if (b) b.focus();
+}
+// what a choice still needs before it does anything
+function missing() {
+  const m = {}, pay = at('pay'); if (!S) return m;
+  if (pay !== 'io') m.amort = 'Needed. Until you type the years, the loan is interest-only'; if (pay === 'partial') m.io_years = 'Needed. Until you type the years, it amortizes from day one';
+  if (at('rate') === 'floating') { m.spread = 'Needed. Until you type it, the rate is fixed'; m.index = 'Needed. Your view of the index each year. A blank year uses the rate above'; }
+  if (at('refi') === 'yes') { m.refi_year = 'Needed. Has to be before the sale'; m.refi_loan = 'Needed. The new loan pays off the old one'; m.refi_rate = 'Needed. Blank means 0%'; }
+  if (at('when') === 'split') m.capex_upfront = 'Needed. Until you type it, nothing is set aside'; if (at('who') === 'split') m.capex_equity = 'Needed. Until you type it, cash flow pays'; if (at('size') === 'set') m.loan = 'Needed. Until you type it, there\'s no loan';
+  return m;
+}
+function seg(label, opts, value, on, id) {
+  const w = el('div', null, 'of-seg'); w.setAttribute('role', 'radiogroup'); w.setAttribute('aria-label', label); if (id) w.dataset.c = id;
+  opts.forEach(([v, t], i) => { const b = el('button', t); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(v === value)); b.tabIndex = v === value ? 0 : -1; b.onclick = () => on(v);
+    b.onkeydown = e => { const d = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key]; if (d) { e.preventDefault(); on(opts[(i + d + opts.length) % opts.length][0]); } }; w.append(b); });
+  return w;
+}
+function choice(c, note) { const w = el('div', null, 'of-item'), l = el('label', CHOICES[c].label); l.style.gridColumn = '1/-1'; w.append(l, seg(CHOICES[c].label, CHOICES[c].opts, at(c), v => pick(c, v), c)); if (note) w.append(el('span', note, 'hint')); return w; }
+const sub = t => el('h3', t, 'of-sub');
+function debtNodes(I) {
+  const fl = at('rate') === 'floating', pay = at('pay'), size = at('size'), n = [];
+  n.push(choice('size', size === 'limits' ? 'The loan is re-sized at every price, to the tightest limit you type.' : ''));
+  if (size === 'limits') n.push(I('max_ltv'), I('min_dscr'), I('min_dy')); else n.push(I('loan'));
+  n.push(choice('rate'), I('rate', fl ? 'Rate used to size the loan' : 'Interest rate')); if (fl) n.push(I('spread', 'Spread over the index'), I('index', 'Index (such as SOFR), by year'), I('cap_strike', 'Rate cap strike'));
+  n.push(choice('pay', {amort: 'Principal and interest from the first payment.', partial: 'Interest-only (I/O) at first. The amortization schedule starts when those years end.', io: 'Interest-only (I/O) for the whole loan. A DSCR limit is then sized on the interest alone.'}[pay])); if (pay !== 'io') n.push(I('amort')); if (pay === 'partial') n.push(I('io_years'));
+  n.push(sub('Loan costs'), I('loan_fee'), I('fin_costs', fl ? 'Other financing costs (put the rate cap\'s price here)' : null)); n.push(choice('refi')); if (at('refi') === 'yes') n.push(...['refi_year', 'refi_loan', 'refi_rate', 'refi_amort', 'refi_cost'].map(k => I(k)));
+  return n;
+}
+function capitalNodes(I) {
+  const n = ['reno_units', 'reno_cost', 'reno_premium', 'reno_months', 'capex'].map(k => I(k)); n.push(sub('How the plan is paid for'), choice('when', {later: '', closing: 'Raised with the purchase and held until the work is done.', split: ''}[at('when')]));
+  if (at('when') === 'split') n.push(I('capex_upfront')); if (at('when') !== 'closing') { n.push(choice('who')); if (at('who') === 'split') n.push(I('capex_equity')); } n.push(I('capex_close')); return n;
 }
 const drawHints = () => S.form.groups.forEach(g => g.items.forEach(hint));
 function item(it) {
@@ -183,14 +239,15 @@ function drawInputs() {
   const head = el('div'); head.append(el('h2', 'Your inputs'), el('p', 'Change anything. The offer and the forecast follow.', 'muted'));
   const links = el('div', null, 'of-links'), st = el('button', 'Fill with a starter case', 'link'), cl = el('button', 'Clear all', 'link'); st.type = cl.type = 'button';
   st.title = 'Round numbers so you can see the model work. Not market data.';
-  st.onclick = () => { Object.entries(S.starter.inputs).forEach(([k, v]) => { if (inp[k] == null) set(k, v, typeof v === 'string' ? 'From your rent roll' : S.starter.source); }); drawInputs(); drawRanges(); go(0); };
-  cl.onclick = () => { inp = {}; src = {}; drawInputs(); drawRanges(); go(0); };
+  st.onclick = () => { Object.entries(S.starter.inputs).forEach(([k, v]) => { if (inp[k] == null) set(k, v, typeof v === 'string' ? 'From your rent roll' : S.starter.source); }); picked = {}; drawInputs(); drawRanges(); go(0); };
+  cl.onclick = () => { inp = {}; src = {}; picked = {}; stash = {}; drawInputs(); drawRanges(); go(0); };
   links.append(st, cl);
-  if (defaults()) { const b = el('button', 'Use my defaults', 'link'); b.type = 'button'; b.onclick = () => { const d = defaults(); Object.entries(d).forEach(([k, v]) => set(k, v, 'Your saved defaults')); usable(); drawInputs(); drawRanges(); go(0); }; links.append(b); }
+  if (defaults()) { const b = el('button', 'Use my defaults', 'link'); b.type = 'button'; b.onclick = () => { const d = defaults(); Object.entries(d).forEach(([k, v]) => set(k, v, 'Your saved defaults')); picked = {}; usable(); drawInputs(); drawRanges(); go(0); }; links.append(b); }
   head.append(links); const mini = el('div', null, 'of-mini'); mini.append(el('span', 'Your offer'), el('b', '', 'of-now')); p.append(mini, head); now();
   const sec = (title, note, nodes, open) => { const d = el('details'); d.dataset.t = title; d.open = first ? open : was.has(title); const s = el('summary', title); s.append(el('small', ' ' + note)); d.append(s, ...nodes); p.append(d); };
   const targets = S.form.targets.map(t => { const w = el('div', null, 'of-item'), l = el('label', t.label); w.append(l, field(t.kind, inp[t.key], v => { set(t.key, v); go(); }, t.label, src[t.key] === S.starter.source), el('span', t.how, 'hint')); return w; });
   const yy = el('div', null, 'of-item'); yy.append(el('label', 'Year for yield on cost'), field('num', inp.yoc_year, v => { set('yoc_year', v); go(); }, 'Year for yield on cost'), el('span', 'Blank: year 1', 'hint')); targets.push(yy);
+  targets.push(choice('basis', 'Monthly counts cash in the month it moves, so the same deal usually shows a higher IRR and a higher offer. Compare it only with other monthly IRRs.'));
   sec('Return targets', 'one or more', targets, true);
   S.form.groups.forEach((g, n) => {
     const nodes = [];
@@ -200,7 +257,9 @@ function drawInputs() {
       nodes.push(choose('gpr_mode', 'Year 1 gross potential rent', [['t12', `${A}: ${usd(gp)}`], ...(mr ? [['rent_roll', `Rent roll market rent x 12: ${usd(mr * 12)}`]] : []), ['typed', 'Type my own']], typed));
       if (S.deal.leases.length && mr) nodes.push(choose('ltl_mode', 'Loss-to-lease', [['typed', 'A % you type, or the ' + A + '\'s share'], ['leases', `Lease by lease from the rent roll (${S.deal.lease_count} leases)`]]));
     }
-    g.items.forEach(it => { if (it.key === 'loss_to_lease' && inp.ltl_mode === 'leases') return; nodes.push(item(it)); });
+    const I = (k, label) => { const it = g.items.find(x => x.key === k); return item(label ? {...it, label} : it); };
+    if (g.title === 'Debt') nodes.push(...debtNodes(I)); else if (g.title === 'Renovations and capital') nodes.push(...capitalNodes(I));
+    else g.items.forEach(it => { if (it.key === 'loss_to_lease' && inp.ltl_mode === 'leases') return; nodes.push(item(it)); });
     if (g.lines) { const d = el('details'); d.dataset.t = 'lines'; d.open = was.has('lines'); d.append(el('summary', 'Growth line by line')); g.lines.forEach(l => { const w = el('div', null, 'of-item'); w.append(el('label', l.label), field('pct', inp[l.key], v => { set(l.key, v); go(); }, l.label + ' growth')); d.append(w); }); nodes.push(d); }
     sec(g.title, g.note, nodes, n === 0 && window.innerWidth > 1000);
   });
@@ -232,7 +291,7 @@ function draw(d) {
   const h = $('of-hero'); h.replaceChildren(); const a = el('div'), b = el('div', null, 'side');
   if (d.offer) {
     a.append(el('span', 'The most you can pay and still hit every target', 'lab'), el('span', usd(d.rounded), 'big'));
-    a.append(el('p', [S.deal.units ? `${usd(d.rounded / S.deal.units)} a unit` : '', bind ? `set by your ${by(bind.target, kinds[bind.key])} ${bind.label.toLowerCase().replace('irr', 'IRR')} target` : '', d.targets.find(t => t.key === d.binding).loan ? `with a ${mm(bind.loan)} loan${bind.limit ? ' (' + bind.limit + ')' : ''}` : 'with no loan'].filter(Boolean).join(', ') + '.'));
+    a.append(el('p', [S.deal.units ? `${usd(d.rounded / S.deal.units)} a unit` : '', bind ? `set by your ${by(bind.target, kinds[bind.key])} ${bind.label.toLowerCase().replace('irr', 'IRR')} target${d.basis === 'monthly' && bind.key.endsWith('_irr') ? ' on monthly cash flows' : ''}` : '', d.targets.find(t => t.key === d.binding).loan ? `with a ${mm(bind.loan)} loan${bind.limit ? ' (' + bind.limit + ')' : ''}` : 'with no loan'].filter(Boolean).join(', ') + '.'));
   } else {
     const no = d.targets.filter(t => t.why);
     a.append(el('span', 'The most you can pay', 'lab'), el('span', 'No offer yet', 'big'));
@@ -241,7 +300,7 @@ function draw(d) {
   if (ph) a.append(el('p', `${ph} input${ph > 1 ? 's are still placeholders' : ' is still a placeholder'}, so this isn't an offer you can use yet.`));
   if (ask && d.offer) {
     const gap = d.offer / ask - 1; b.append(el('span', `Asking price ${usd(ask)}`, 'lab'), el('b', gap < 0 ? `${pct(-gap, 1)} above your offer` .replace(pct(-gap, 1), pct(ask / d.offer - 1, 1)) : `${pct(gap, 1)} of room above the ask`));
-    if (d.ask_returns.lev_irr != null) b.append(el('p', `Pay the ask and the levered IRR is ${pct(d.ask_returns.lev_irr)} on these inputs.`));
+    if (d.ask_returns.lev_irr_used != null) b.append(el('p', `Pay the ask and the ${d.basis === 'monthly' ? 'monthly ' : ''}levered IRR is ${pct(d.ask_returns.lev_irr_used)} on these inputs.`));
     b.append(el('p', S.deal.ask.ref)); b.lastChild.style.fontSize = '13px';
   } else if (ask) b.append(el('span', 'Asking price', 'lab'), el('b', usd(ask)));
   else b.append(el('span', 'Asking price', 'lab'), el('b', 'Not in your files'), el('p', 'Add the offering memo, or type a price below to test it.'));
@@ -249,23 +308,25 @@ function draw(d) {
   // targets
   const t = $('of-targets'); t.replaceChildren(); row(t, ['Target', 'You need', 'Highest price', d.at ? `At ${usd(d.at)}` : 'Result', ''], '', true);
   d.targets.forEach(x => { const got = R ? R[NEED[x.key]] : null, ok = got != null && got >= x.target - 1e-7;
-    row(t, [x.label + (x.key === d.binding ? ' (sets your offer)' : ''), by(x.target, kinds[x.key]), x.price ? usd(x.price) : x.why, by(got, kinds[x.key]), got == null ? '' : el('span', ok ? 'Met' : 'Missed', ok ? 'yes' : 'no')]); });
+    row(t, [x.label + (d.basis === 'monthly' && x.key.endsWith('_irr') ? ', monthly' : '') + (x.key === d.binding ? ' (sets your offer)' : ''), by(x.target, kinds[x.key]), x.price ? usd(x.price) : x.why, by(got, kinds[x.key]), got == null ? '' : el('span', ok ? 'Met' : 'Missed', ok ? 'yes' : 'no')]); });
   if (!d.targets.length) row(t, ['No targets yet. Type one under Return targets.', '', '', '', '']);
   // checks
-  const c = $('of-checks'); c.replaceChildren(); const list = [...(ph ? [{level: 'stop', text: `${ph} placeholder input${ph > 1 ? 's' : ''} (highlighted). Replace ${ph > 1 ? 'them' : 'it'} with your own.`}] : []), ...d.checks];
+  const c = $('of-checks'); c.replaceChildren(); const list = [...(ph ? [{level: 'stop', text: `${ph} placeholder input${ph > 1 ? 's' : ''} (highlighted). Replace ${ph > 1 ? 'them' : 'it'} with your own.`}] : []), ...Object.entries(missing()).filter(([k]) => !has(k) && k !== 'index' && k !== 'loan').map(([k, v]) => ({level: 'stop', text: `${S.form.groups.flatMap(g => g.items).find(i => i.key === k).label}: ${v[0].toLowerCase() + v.slice(1)}.`})), ...d.checks];
   list.forEach(x => { const li = el('li'); li.append(el('b', x.level === 'stop' ? 'Fix' : 'Look at', x.level === 'stop' ? 'sev-error' : 'sev-warning'), x.text); c.append(li); });
   if (!list.length) c.append(el('li', 'Nothing stands out. Have a second person read it anyway.'));
   // returns
   $('of-ret-title').textContent = d.at ? `Returns at ${usd(d.at)}` : 'Returns'; const k = $('of-kpis'); k.replaceChildren();
-  if (R) [['Levered IRR', pct(R.lev_irr)], ['Equity multiple', by(R.em, 'x')], ['Unlevered IRR', pct(R.unlev_irr)], ['Cash-on-cash, year 1', pct(R.coc1)], ['Going-in cap rate', pct(R.cap)], ['Yield on cost, year ' + R.yoc_year, pct(R.yoc)],
-    ['Loan', usd(R.loan)], ['Loan-to-value', pct(R.ltv, 1)], ['DSCR', by(R.dscr, 'x')], ['Debt yield', pct(R.debt_yield)], ['Equity', usd(R.equity)], ['Sale price, year ' + R.hold, usd(R.sale_price)],
+  if (R) [['Levered IRR, yearly', pct(R.lev_irr)], ['Levered IRR, monthly', pct(R.lev_irr_monthly)], ['Equity multiple', by(R.em, 'x')], ['Unlevered IRR', pct(R.unlev_irr)], ['Cash-on-cash, year 1', pct(R.coc1)], ['Going-in cap rate', pct(R.cap)], ['Yield on cost, year ' + R.yoc_year, pct(R.yoc)],
+    ['Loan', usd(R.loan)], ['Loan-to-value', pct(R.ltv, 1)], ['DSCR', by(R.dscr, 'x')], ['Debt yield', pct(R.debt_yield)], ['Equity at closing', usd(R.equity)], ...(R.equity_called > .5 ? [['New equity after closing', usd(R.equity_called)]] : []), ['Sale price, year ' + R.hold, usd(R.sale_price)],
     ...(R.waterfall ? [['LP IRR', pct(R.waterfall.lp_irr)], ['LP multiple', by(R.waterfall.lp_em, 'x')], ['GP IRR', pct(R.waterfall.gp_irr)], ['GP promote', usd(R.waterfall.promote)]] : [])]
     .forEach(([n, v]) => { const q = el('div', null, 'kpi'); q.append(el('span', n, 'muted'), el('b', v)); k.append(q); });
   else k.append(el('p', 'Returns show once there is an offer, or a price you typed.', 'muted'));
-  forecast(d, R); movers(d); believe(d); heat(d); holds(d); broker(d);
+  forecast(d, R); versions(d, R); movers(d); believe(d); heat(d); holds(d); broker(d);
 }
 
 function forecast(d, R) {
+  const vw = $('of-view'), M = R && R.months; vw.replaceChildren(); if (M) vw.append(seg('Show the forecast', [['year', 'By year'], ['month', 'By month']], M ? view : 'year', v => { view = v; draw(last); vw.querySelector('[aria-checked=true]').focus(); }));
+  if (M && view === 'month') { months(d, R, M, vw); return; }
   $('of-fc-note').textContent = `Sale at the end of year ${d.hold}` + (d.hold < 10 ? '; later years are shown in gray' : '') + '. Year 11 is what the next buyer earns, and sets the sale price when you hold 10 years.' + (R ? '' : ' Taxes that follow the price are left out until there is a price.');
   const t = $('of-forecast'); t.replaceChildren(); const Y = [...Array(11).keys()], N = S.form.names;
   row(t, ['', ...Y.map(y => 'Year ' + (y + 1))], '', true);
@@ -277,9 +338,34 @@ function forecast(d, R) {
   const ti = sum(Object.keys(d.lines).filter(k => !exp.includes(k))).map((v, y) => v + d.added_rent[y]); line('Total income', ti, 'sum');
   exp.forEach(k => { if (some(d.lines[k])) line(N[k] || k, d.lines[k]); }); line('Total expenses', sum(exp), 'sum'); line('Net operating income', d.noi, 'sum');
   if (some(d.reserves)) line('Replacement reserves', d.reserves); if (some(d.capex)) line('Capital spending', d.capex);
-  if (R) { const H = R.hold, cut = v => v.map((x, i) => i < H ? x : null); if (some(R.debt_service)) line('Debt service', cut(R.debt_service)); line('Cash flow after debt', cut(R.cash_after_debt), 'sum');
-    line('Net sale and refinance proceeds', Y.map(y => y < H ? R.levered[y + 1] - R.cash_after_debt[y] : null).map(v => v != null && Math.abs(v) < .5 ? 0 : v)); }
+  const F = d.funding; if (some(F.set_aside)) line('Paid from money set aside at closing', F.set_aside); if (some(F.equity)) line('Paid with new equity', F.equity);
+  if (R) { const H = R.hold, cut = v => v.map((x, i) => i < H ? x : null); if (some(R.debt_service)) line('Debt service', cut(R.debt_service)); line('Cash paid out after debt', cut(R.cash_after_debt), 'sum');
+    line('Net sale and refinance proceeds', Y.map(y => y < H ? R.levered[y + 1] - R.cash_after_debt[y] + F.equity[y] : null).map(v => v != null && Math.abs(v) < .5 ? 0 : v)); }
   bars($('of-noi'), d.noi.slice(0, 11).map((v, y) => ({l: String(y + 1), v, on: y < d.hold, tip: `Year ${y + 1} net operating income`})), 'Net operating income by year', width($('of-noi')) < 560 ? [0, 10] : [0, d.hold - 1, 10]);
+}
+
+function months(d, R, M, vw) {
+  const H = R.hold, sh = M.short; viewYear = Math.min(viewYear, H);
+  $('of-fc-note').textContent = `Every 12 months add up to the year. ${sh.months ? `Cash flow falls short in ${sh.months} month${sh.months > 1 ? 's' : ''}, ${usd(sh.total)} in all.` : 'Cash flow covers every month.'} The sale is in month ${H * 12}.`;
+  const l = el('label', 'Year in the table'), s = el('select'); s.id = 'of-vy'; l.htmlFor = 'of-vy'; for (let y = 1; y <= H; y++) { const o = el('option', `Year ${y} (months ${12 * y - 11} to ${12 * y})`); o.value = y; s.append(o); } s.value = viewYear; s.onchange = () => { viewYear = +s.value; draw(last); $('of-vy').focus(); }; l.append(s); vw.append(l);
+  bars($('of-noi'), M.after.map((v, i) => ({l: (i + 1) % 12 ? '' : (H > 6 && window.innerWidth < 640 && ((i + 1) / 12) % 2 ? '' : 'Yr ' + (i + 1) / 12), v, on: true, c: v < -.005 ? '#b42318' : null, tip: `Month ${i + 1}: ${v < -.005 ? 'cash short after debt service and capital spending' : 'cash paid out after debt service'}`})), 'Cash paid out by month', []);
+  $('of-noi').prepend(el('p', sh.months ? 'Cash paid out after debt service, by month. Red months fall short.' : 'Cash paid out after debt service, by month.', 'muted'));
+  const t = $('of-forecast'), a = 12 * (viewYear - 1), I = [...Array(12).keys()].map(i => a + i); t.replaceChildren(); row(t, ['', ...I.map(i => 'Month ' + (i + 1)), 'Year ' + viewYear], '', true);
+  const line = (n, v, cls, end) => { if (!cls && !end && !I.some(i => Math.abs(v[i]) >= .5)) return; const f = x => Math.round(x || 0).toLocaleString('en-US').replace(/^-0$/, '0'); row(t, [n, ...I.map(i => f(v[i])), end ? f(v[I[11]]) : f(I.reduce((q, i) => q + v[i], 0))], cls); };
+  const other = I.map(i => M.levered[i + 1] - M.after[i] + M.capex_equity[i]), ev = []; I.forEach((i, n) => ev[i] = other[n]);
+  line('Total income', M.income); line('Net operating income', M.noi, 'sum'); line('Replacement reserves', M.reserves); line('Capital spending from cash flow', M.capex_cash); line('Debt service', M.debt_service); line('Cash paid out after debt', M.after, 'sum');
+  line('Capital spending with new equity', M.capex_equity); line('Capital spending from money set aside', M.capex_set); line('Net sale and refinance proceeds', ev); if (R.loan) line('Loan balance, end of month', M.balance, 'off', true); if (R.set_aside > .5) line('Set aside, not yet spent', M.set_aside, 'off', true);
+}
+function versions(d, R) {
+  const v = d.funding_versions, F = d.funding, S3 = a => a.reduce((x, y) => x + y, 0), fb = $('of-fund-box'), pb = $('of-pay-box'); fb.classList.toggle('hidden', !v || !R); pb.classList.toggle('hidden', !d.payment_versions || !R);
+  const head = t => row(t, ['', 'Your offer', `Levered IRR${d.basis === 'monthly' ? ', monthly' : ''}`, 'Multiple', 'Cash-on-cash, yr 1'].concat(t.id === 'of-pay' ? ['Loan', 'Loan at the sale'] : ['Months short', 'Equity at closing', 'New equity later']), '', true);
+  if (v && R) {
+    const parts = [['Set aside at closing', S3(F.set_aside), '#006778'], ['New equity as it\'s spent', S3(F.equity), '#d7a22a'], ['Property cash flow', S3(F.cash), '#101820']].filter(p => p[1] > .5), all = S3(parts.map(p => p[1])), b = $('of-fund-split'); b.replaceChildren();
+    $('of-fund-note').textContent = `${usd(all)} over the hold.` + (F.at_closing ? ` Plus ${usd(F.at_closing)} paid at closing.` : '') + ` Returns below are at ${usd(d.at)}.`; const bar = el('div', null, 'of-split'), key = el('div', null, 'of-key');
+    parts.forEach(([n, x, c]) => { const q = el('span'); q.style.cssText = `flex:${x / all} 1 0;background:${c}`; tipOn(q, usd(x), n); bar.append(q); const k = el('span', `${n}: ${usd(x)}`); k.style.setProperty('--c', c); key.append(k); }); b.append(bar, key);
+    const t = $('of-fund'); t.replaceChildren(); head(t); v.forEach(x => row(t, [x.label + (x.yours ? ' (yours)' : ''), usd(x.offer), pct(x.lev_irr_used), by(x.em, 'x'), pct(x.coc1), x.short.months ? `${x.short.months} (${usd(x.short.total)})` : 'None', usd(x.equity), usd(x.equity_called)], x.yours ? 'me' : ''));
+  }
+  if (d.payment_versions && R) { const t = $('of-pay'); t.replaceChildren(); head(t); d.payment_versions.forEach(x => row(t, [x.label + (x.yours ? ' (yours)' : ''), usd(x.offer), pct(x.lev_irr_used), by(x.em, 'x'), pct(x.coc1), usd(x.loan), usd(x.balance)], x.yours ? 'me' : '')); }
 }
 
 // ---- charts (plain SVG)
@@ -294,12 +380,12 @@ function tipOn(node, big, small) {
 const width = p => Math.max(280, Math.min(1000, p.clientWidth || 600));
 function bars(p, data, title, labels) {
   p.replaceChildren(); const vals = data.filter(x => x.v != null); if (!vals.length) { p.append(el('p', 'Shows once there is an offer.', 'muted')); return; }
-  const W = width(p), H = 176, top = 24, bot = 24, max = Math.max(0, ...vals.map(x => x.v)), min = Math.min(0, ...vals.map(x => x.v)), y = v => top + (max - v) / ((max - min) || 1) * (H - top - bot), slot = W / data.length, w = Math.min(24, slot - 6);
+  const W = width(p), H = 176, top = 24, bot = 24, max = Math.max(0, ...vals.map(x => x.v)), min = Math.min(0, ...vals.map(x => x.v)), y = v => top + (max - v) / ((max - min) || 1) * (H - top - bot), slot = W / data.length, w = Math.max(1.5, Math.min(24, slot > 12 ? slot - 6 : slot * .7));
   const s = sv('svg', {viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': title}); s.append(sv('line', {x1: 0, x2: W, y1: y(0), y2: y(0), stroke: '#ddd8cc'}));
   data.forEach((x, i) => { const cx = slot * (i + .5);
-    if (x.v != null) { const t = Math.min(y(x.v), y(0)), h = Math.max(1, Math.abs(y(x.v) - y(0))), r = Math.min(4, h), b = t + h; s.append(sv('path', {d: x.v >= 0 ? `M${cx - w / 2},${b}V${t + r}q0,-${r} ${r},-${r}h${w - 2 * r}q${r},0 ${r},${r}V${b}Z` : `M${cx - w / 2},${t}V${b - r}q0,${r} ${r},${r}h${w - 2 * r}q${r},0 ${r},-${r}V${t}Z`, fill: x.on ? '#006778' : '#b9b3a5'}));
+    if (x.v != null) { const t = Math.min(y(x.v), y(0)), h = Math.max(1, Math.abs(y(x.v) - y(0))), r = Math.min(4, h, w / 2), b = t + h; s.append(sv('path', {d: x.v >= 0 ? `M${cx - w / 2},${b}V${t + r}q0,-${r} ${r},-${r}h${w - 2 * r}q${r},0 ${r},${r}V${b}Z` : `M${cx - w / 2},${t}V${b - r}q0,${r} ${r},${r}h${w - 2 * r}q${r},0 ${r},-${r}V${t}Z`, fill: x.c || (x.on ? '#006778' : '#b9b3a5')}));
       if (labels.includes(i)) s.append(sv('text', {x: cx, y: t - 7, 'text-anchor': 'middle', class: 'v'}, mm(x.v))); }
-    s.append(sv('text', {x: cx, y: H - 6, 'text-anchor': 'middle'}, x.l)); const hit = sv('rect', {x: slot * i, y: 0, width: slot, height: H, class: 'hit'}); tipOn(hit, x.v == null ? 'No offer' : usd(x.v), x.tip); s.append(hit); });
+    if (x.l) s.append(sv('text', {x: cx, y: H - 6, 'text-anchor': data.length > 24 ? 'end' : 'middle'}, x.l)); const hit = sv('rect', {x: slot * i, y: 0, width: slot, height: H, class: 'hit'}); tipOn(hit, x.v == null ? 'No offer' : usd(x.v), x.tip); if (data.length > 24) hit.setAttribute('tabindex', '-1'); s.append(hit); });
   p.append(s);
 }
 function movers(d) {
@@ -368,9 +454,9 @@ $('of-keep').onclick = () => { if (!last) return; cases.push({name: $('of-case')
 function drawCases() {
   $('of-cases-box').classList.toggle('hidden', !cases.length); const t = $('of-cases'); t.replaceChildren(); if (!cases.length) return; const n = (c, k) => c.d.returns ? c.d.returns[k] : null, g = c => c.inp;
   row(t, ['', ...cases.map(c => c.name)], '', true); const add = (l, fn) => row(t, [l, ...cases.map(fn)]);
-  add('Offer', c => usd(c.d.rounded)).className = 'sum'; add('Price run', c => usd(c.d.at)); add('Levered IRR', c => pct(n(c, 'lev_irr'))); add('Equity multiple', c => by(n(c, 'em'), 'x')); add('Loan', c => usd(n(c, 'loan')));
+  add('Offer', c => usd(c.d.rounded)).className = 'sum'; add('Price run', c => usd(c.d.at)); add('Levered IRR', c => pct(n(c, 'lev_irr_used')) + (c.d.basis === 'monthly' ? ' monthly' : '')); add('Equity multiple', c => by(n(c, 'em'), 'x')); add('Loan', c => usd(n(c, 'loan')));
   add('Rent and income growth', c => pct(g(c).income_growth)); add('Expense growth', c => pct(g(c).expense_growth)); add('Exit cap', c => pct(g(c).exit_cap)); add('Interest rate', c => pct(g(c).rate)); add('Hold (years)', c => String(c.d.hold));
-  row(t, ['', ...cases.map((c, i) => { const w = el('span'), a = el('button', 'Load', 'link'), b = el('button', 'Remove', 'link'); a.type = b.type = 'button'; a.style.marginRight = '12px'; a.onclick = () => { inp = structuredClone(c.inp); src = {...c.src}; price = c.price; $('of-price').value = shown(price, 'money'); drawInputs(); go(0); window.scrollTo({top: 0, behavior: 'smooth'}); }; b.onclick = () => { cases.splice(i, 1); drawCases(); }; w.append(a, b); return w; })]);
+  row(t, ['', ...cases.map((c, i) => { const w = el('span'), a = el('button', 'Load', 'link'), b = el('button', 'Remove', 'link'); a.type = b.type = 'button'; a.style.marginRight = '12px'; a.onclick = () => { inp = structuredClone(c.inp); src = {...c.src}; picked = {}; stash = {}; price = c.price; $('of-price').value = shown(price, 'money'); drawInputs(); go(0); window.scrollTo({top: 0, behavior: 'smooth'}); }; b.onclick = () => { cases.splice(i, 1); drawCases(); }; w.append(a, b); return w; })]);
 }
 
 // ---- downloads

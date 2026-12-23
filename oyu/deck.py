@@ -234,7 +234,8 @@ def to_pptx(m: Model) -> bytes:
     # 2b. Offer price (only when return targets were typed)
     of, oft, warn = offer_figs(m)
     if of:
-        s = new_slide("Offer price", "The most this deal supports with every return target met, on the inputs typed in the model")
+        s = new_slide("Offer price", "The most this deal supports with every return target met, on the inputs typed in the model"
+                      + (". IRR targets are on monthly cash flows" if any(f.value == "Monthly" for f in of) else ""))
         kpis(s, of[:4], Inches(2.0), highlight=0)
         kpis(s, of[4:8], Inches(3.35))
         if oft:

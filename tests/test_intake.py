@@ -92,7 +92,7 @@ def test_pipeline_flags_and_nothing_typed_in():
     qu = wb["Quick Underwrite"]
     for row in (7, 8, 9, 11, 12, 15, 40, 41, 42):
         assert qu.cell(row=row, column=2).value in (None, ""), row  # inputs stay blank: the user decides
-    assert wb.sheetnames.index(DOC_SHEET) == wb.sheetnames.index("Pro Forma") + 2
+    assert wb.sheetnames.index(DOC_SHEET) == wb.sheetnames.index("Operating Build") + 1
 
 
 @needs_lo
