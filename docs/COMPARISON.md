@@ -40,7 +40,6 @@ Free on GitHub (we're not the only one):
 
 - [tieout](https://github.com/kimkun0504/tieout): rent roll and T-12, source tracing, tie-outs. No license shown.
 - [rent-roll-parser](https://github.com/deverseli800/rent-roll-parser): MIT, web app and CLI, checks stated totals, uses Claude.
-- [plat-multifamily-underwriting](https://github.com/paintbrushv/plat-multifamily-underwriting): Apache-2.0, rules-based parsing plus IRR and DSCR.
 
 ## On accuracy
 
