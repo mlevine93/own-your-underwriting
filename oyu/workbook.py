@@ -1462,10 +1462,11 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
 
     ws.cell(row=29, column=1, value="Returns").font = _font(NAVY, True)
     # Year 0: unlevered = price, closing costs and cash spent at closing; levered = the equity from sources and uses.
-    unlev = {"B": (f'IF(N({price})=0,"",-({price}+N($B$10)+N($B${SU + 3})+N($B${SU + 4})))', "")}
+    unlev = {"B": (f'IF(N({price})=0,"",-({price}*(1+N($B${SU + 5}))+N($B$10)+N($B${SU + 3})+N($B${SU + 4})))', "")}
     # A loan with no interest rate would be free money: debt service reads 0 and levered returns balloon. So levered
     # returns stay blank until the rate is typed, and when the loan covers the whole cost (no equity, so no IRR).
-    no_lev = f'OR(N({price})=0,AND(N({loan})>0,N({rate})<=0),N($B${SU + 17})<=0)'
+    no_rate = f"MIN($C${DB + 13}:INDEX($C${DB + 13}:${PF_TEN[-1]}${DB + 13},{HOLD}))<=0"  # a year in the hold with no rate
+    no_lev = f'OR(N({price})=0,AND(N({loan})>0,{no_rate}),N($B${SU + 17})<=0)'
     lev = {"B": (f'IF({no_lev},"",-$B${SU + 17})', "")}
     for i, c in enumerate(five):
         y = i + 1  # after the sale year every flow is 0
@@ -1474,8 +1475,8 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
     row(30, "Unlevered cash flows", unlev)
     row(31, "Levered cash flows", lev)
     outs = [
-        (32, "Unlevered IRR", 'IF(OR(B30="",B24=""),"",IRR(B30:L30))', PCT, "Price + closing costs in; cash flow before debt service and the sale, net of selling costs, out"),
-        (33, "Levered IRR", 'IF(OR(B31="",B24=""),"",IRR(B31:L31))', PCT, "Equity in; cash flow after debt service and net sale proceeds out"),
+        (32, "Unlevered IRR", 'IF(OR(B30="",B24=""),"",IFERROR(IRR(B30:L30),""))', PCT, "Price + closing costs in; cash flow before debt service and the sale, net of selling costs, out"),
+        (33, "Levered IRR", 'IF(OR(B31="",B24=""),"",IFERROR(IRR(B31:L31),""))', PCT, "Equity in; cash flow after debt service and net sale proceeds out"),
         (34, "Equity multiple", 'IF(OR(B31="",B24="",N(B31)>=0),"",SUM(C31:L31)/-B31)', '0.00"x"', "Everything back / equity in"),
         (35, "Cash-on-cash, year 1", 'IF(OR(B31="",N(B31)>=0),"",C21/-B31)', PCT, "Year-1 cash flow after debt service / equity"),
     ]
@@ -1483,8 +1484,8 @@ def _pro_forma_tab(book: Book, ctx: Ctx) -> None:
         ws.cell(row=r, column=1, value=label).font = _font(bold=True)
         book.formula(ws, r, 2, f, "", fmt, bold=True)
         ws.cell(row=r, column=3, value=how).font = _font(GREY, italic=True)
-    why = (f'IF(AND(N({loan})>0,N({rate})<=0),"Levered returns are blank: type the interest rate on Quick Underwrite (row 8).",'
-           f'IF(AND(N({price})>0,{price}+N($B$10)-N({loan})<=0),"Levered returns are blank: the loan covers the whole cost, so there is no equity.",""))')
+    why = (f'IF(AND(N({loan})>0,{no_rate}),"Levered returns are blank: type the interest rate on Quick Underwrite (row 8).",'
+           f'IF(AND(N({price})>0,N($B${SU + 17})<=0),"Levered returns are blank: the loan covers the whole cost, so there is no equity.",""))')
     book.formula(ws, 29, 2, why, "", "General").font = _font("B91C1C", True)
     _rehab_block(book, ws, ctx, row, years)
     _exit_cap_sensitivity(book, ws)
@@ -1580,7 +1581,7 @@ def _exit_cap_sensitivity(book: Book, ws) -> None:
         ex = f"INDEX($D$16:${PF_YEARS[-1]}$16,{HOLD})"
         for i, col in enumerate(PF_TEN):  # the sale year re-prices the sale at this row's cap; every other flow is row 31's
             book.formula(ws, r, 3 + i, f'IF($A{r}="","",{col}$31+IF({i + 1}={HOLD},({ex}/$A{r}-{ex}/$B$8)*(1-N($B$9)),0))', "", MONEY)
-        book.formula(ws, r, 3 + MAX_HOLD, f'IF($A{r}="","",IRR(B{r}:{PF_TEN[-1]}{r}))', "", PCT, bold=k == 0)
+        book.formula(ws, r, 3 + MAX_HOLD, f'IF($A{r}="","",IFERROR(IRR(B{r}:{PF_TEN[-1]}{r}),""))', "", PCT, bold=k == 0)
         book.formula(ws, r, 4 + MAX_HOLD, f'IF(OR($A{r}="",N(B{r})>=0),"",SUM(C{r}:{PF_TEN[-1]}{r})/-B{r})', "", '0.00"x"', bold=k == 0)
     ws.cell(row=SN + 3 + len(SN_STEPS), column=1, value=(
         "The middle row is your exit cap and matches the levered IRR above. Only the sale price changes from row to row; "
@@ -1641,7 +1642,7 @@ def _downside_case(book: Book, ws, inc0: float, exp0: float) -> None:
     o = R["flow"] + 2
     ok = f'OR(B31="",N($B$8)=0,{cap}<=0)'
     outs = [
-        ("Levered IRR", f'IF({ok},"",IRR(B{R["flow"]}:L{R["flow"]}))', "B33", PCT),
+        ("Levered IRR", f'IF({ok},"",IFERROR(IRR(B{R["flow"]}:L{R["flow"]}),""))', "B33", PCT),
         ("Equity multiple", f'IF(OR({ok},N(B31)>=0),"",SUM(C{R["flow"]}:L{R["flow"]})/-B31)', "B34", '0.00"x"'),
         ("Lowest DSCR during the hold", f'IF(COUNT(C{R["dscr"]}:L{R["dscr"]})=0,"",MIN(C{R["dscr"]}:L{R["dscr"]}))', "", '0.00"x"'),
     ]
@@ -1663,6 +1664,7 @@ SU_INPUTS = [
     (SU + 2, "Other financing costs ($)", MONEY, "Rate cap, lender legal, and so on. Blank = none"),
     (SU + 3, "Capital spending funded at closing ($)", MONEY, "Renovations paid at closing. Blank = none. Don't also put it in row 11 or the renovation block"),
     (SU + 4, "Reserves and working capital funded at closing ($)", MONEY, "Blank = none. Treated as spent, not added back at the sale"),
+    (SU + 5, "Closing costs (% of price)", '0.00%', "On top of the $ in row 10. Blank = none"),
 ]
 
 
@@ -1682,7 +1684,7 @@ def _sources_uses(book: Book, ws, ctx: Ctx) -> None:
     _header_row(ws, SU + 6, ["Uses", "$", "% of total", "Per unit"], {1})
     uses = [
         ("Purchase price", f"N({price})"),
-        ("Closing costs (row 10)", "N($B$10)"),
+        ("Closing costs", f"N($B$10)+N($B${SU + 5})*N({price})"),
         ("Loan fees", f"N($B${SU + 1})*N({loan})"),
         ("Other financing costs", f"N($B${SU + 2})"),
         ("Capital spending funded at closing", f"N($B${SU + 3})"),
@@ -1883,9 +1885,9 @@ def _waterfall(book: Book, ws) -> None:
     L = PF_TEN[-1]
     o = WF_OUT
     outs = [
-        ("LP IRR", f'IF(OR(NOT({on}),$B$24=""),"",IRR(B{R["lpcf"]}:{L}{R["lpcf"]}))', PCT),
+        ("LP IRR", f'IF(OR(NOT({on}),$B$24=""),"",IFERROR(IRR(B{R["lpcf"]}:{L}{R["lpcf"]}),""))', PCT),
         ("LP equity multiple", f'IF(OR(NOT({on}),$B$24=""),"",SUM(C{R["lpcf"]}:{L}{R["lpcf"]})/-B{R["lpcf"]})', '0.00"x"'),
-        ("GP IRR", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",IRR(B{R["gpcf"]}:{L}{R["gpcf"]}))', PCT),
+        ("GP IRR", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",IFERROR(IRR(B{R["gpcf"]}:{L}{R["gpcf"]}),""))', PCT),
         ("GP equity multiple", f'IF(OR(NOT({on}),$B$24="",N($B${WF + 1})>=1),"",SUM(C{R["gpcf"]}:{L}{R["gpcf"]})/-B{R["gpcf"]})', '0.00"x"'),
         ("GP promote earned", f'IF(NOT({on}),"",SUM(C{R["gp"]}:{L}{R["gp"]})-(1-{sh})*SUM(C{R["dist"]}:{L}{R["dist"]}))', MONEY),
         ("Check: LP + GP = levered cash flows", f'IF(NOT({on}),"",IF(ABS(SUM(B{R["lpcf"]}:{L}{R["lpcf"]})+SUM(B{R["gpcf"]}:{L}{R["gpcf"]})-SUM(B31:{L}31))<1,"OK","DOES NOT TIE"))', "General"),
@@ -1941,7 +1943,7 @@ def _price_cap_grid(book: Book, ws) -> None:
             r = GR_FLOW + 5 * i + j
             hp, hc = f"$A${GR_IRR + i}", f"{get_column_letter(2 + j)}${GR_IRR - 1}"
             ws.cell(row=r, column=1, value=f"Price {k:+d} step(s), exit cap {kc:+d} step(s)" if k or kc else "Your price and exit cap")
-            book.formula(ws, r, 2, f'IF(OR({hp}="",{hc}=""),"",$B$31-({hp}-{u}$B$6))', "", MONEY)
+            book.formula(ws, r, 2, f'IF(OR({hp}="",{hc}=""),"",$B$31-({hp}-{u}$B$6)*(1+N($B${SU + 5})))', "", MONEY)
             for n, col in enumerate(PF_TEN):
                 book.formula(ws, r, 3 + n, f'IF($B{r}="","",{col}$31+IF({n + 1}={HOLD},({ex}/{hc}-{ex}/$B$8)*(1-N($B$9)),0))', "", MONEY)
             book.formula(ws, r, 3 + MAX_HOLD, f'IF($B{r}="","",IFERROR(IRR(B{r}:{L}{r}),""))', "", PCT)
@@ -1951,7 +1953,7 @@ def _price_cap_grid(book: Book, ws) -> None:
             book.formula(ws, GR_EM + i, 2 + j, f'IF($B{r}="","",{n_}{r})', "", '0.00"x"', bold=k == 0 and kc == 0)
     ws.cell(row=GR_EM + 6, column=1, value=(
         "The middle cell is your price and exit cap and matches the levered IRR above. A higher price is paid with more equity: the loan, "
-        "closing costs, NOI and taxes stay as typed (taxes reassessed on the price, Quick Underwrite rows 14-15, are not re-run here).")
+        "dollar closing costs, NOI and taxes stay as typed; closing costs typed as a % move with the price (taxes reassessed on the price, Quick Underwrite rows 14-15, are not re-run here).")
     ).font = _font(GREY, italic=True)
 
 
@@ -2390,6 +2392,9 @@ def build(report: Report) -> Book:
         _operating_build_tab(book, ctx)
         _pro_forma_tab(book, ctx)
         _deal_summary_tab(book, ctx)
+        from .offer_tab import offer_tab  # the most you can pay at your return targets
+
+        offer_tab(book, ctx)
     if getattr(report, "om", None) is not None:
         from .om_tab import broker_tab  # the offering memo tab lives in its own module
 
@@ -2414,7 +2419,7 @@ def build(report: Report) -> Book:
     _flags_tab(book, ctx)
     _sources_tab(book, ctx)
     _model_link_tab(book, ctx)
-    order = ["Summary", VAL_SHEET, UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Market", "Unit Mix", "Rent Roll Analytics", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
+    order = ["Summary", VAL_SHEET, "Offer Price", UW_SHEET, PF_SHEET, OB_SHEET, "Broker vs Actual", "Quotes and Bills", "Market", "Unit Mix", "Rent Roll Analytics", "AR Aging", RR_SHEET, "Lease Expirations", OS_SHEET, MAP_SHEET, "Reconciliation", "Flags", "Sources", "Model Link"]
     book.wb._sheets.sort(key=lambda ws: order.index(ws.title))
     book.wb.active = 0
     book.ctx = ctx  # type: ignore[attr-defined]  # fill.link_values reads the Model Link values from it

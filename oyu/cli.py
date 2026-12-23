@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--suggest-map", type=Path, metavar="TEMPLATE", help="Draft a fill map from your template's own labels and write it as a CSV (to --out, or '<template> map (draft).csv'), then exit. Check it, then use it with --fill-map")
     p.add_argument("--overwrite-formulas", action="store_true", help="With --fill: also write into mapped cells that hold a formula (default: skip them)")
     p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
+    p.add_argument("--inputs", type=Path, metavar="CSV", help="Your underwriting inputs and return targets (key,value; see --export-inputs). Types them into the workbook, "
+                   "solves the most you can pay and prints the offer (docs/OFFER.md)")
+    p.add_argument("--export-inputs", type=Path, metavar="FILE", help="Write a blank inputs file with every input explained, to FILE and exit")
     p.add_argument("--thresholds", type=Path, metavar="CSV", help="Your warning thresholds (key,value). Change when a check warns; never changes a number (see --export-thresholds)")
     p.add_argument("--export-thresholds", type=Path, metavar="FILE", help="Write every warning threshold in use, with its source or why we picked it, to FILE and exit")
     a = p.parse_args(argv)
@@ -59,6 +62,12 @@ def main(argv: list[str] | None = None) -> int:
     if a.export_mapping:
         a.export_mapping.write_text(mapping.to_csv())
         print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
+        return 0
+    if a.export_inputs:
+        from .offer import inputs_csv
+
+        a.export_inputs.write_text(inputs_csv())
+        print(f"Wrote {a.export_inputs}. Fill in the value column in Excel, then pass it back with --inputs.")
         return 0
     if a.suggest_map:
         from .fill_suggest import suggest_map, suggestions_csv
@@ -88,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
             p.error(f"can't tell whether {f.name} is the rent roll or the T-12; use --rent-roll and --t12")
     if not a.rent_roll and not a.t12:
         p.error("give --rent-roll, --t12, or both")
+    if a.inputs and a.fill:
+        p.error("--inputs types into our workbook and --fill into yours; run them one at a time")
+    if a.inputs and not a.t12:
+        p.error("--inputs needs a T-12: the forecast starts from its income and expenses")
     if a.om_ai and not a.om:
         p.error("--om-ai reads the file given with --om; add --om your-om.pdf")
     if a.docs_ai and not (a.tax_bill or a.insurance_quote or a.loan_quote):
@@ -146,6 +159,20 @@ def main(argv: list[str] | None = None) -> int:
         print(res.report())
         fill_errors = sum(sev == "error" for sev, _ in res.problems)
         a.out = out
+    elif a.inputs:
+        from .offer import DoesNotTie, load_inputs, offer_text, to_offer_workbook
+
+        fill_errors = 0
+        try:
+            inp = load_inputs(a.inputs.read_bytes())
+            price = inp.pop("price", None)
+            data = to_offer_workbook(report, inp, price, {k: f"Your inputs file, {a.inputs.name}" for k in inp})
+            offer = offer_text(report, inp, price)
+        except (ValueError, OSError, DoesNotTie) as e:
+            print(f"oyu: {e}", file=sys.stderr)
+            return 2
+        a.out.write_bytes(data)
+        print(offer + "\n")
     else:
         fill_errors = 0
         a.out.write_bytes(to_workbook(report))

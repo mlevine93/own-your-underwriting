@@ -660,6 +660,27 @@ def review_items(m: Model) -> list[tuple[str, str, str]]:
     return out
 
 
+OFFER = "Offer Price"
+
+
+def offer_figs(m: Model) -> tuple[list[Fig], Table | None, str]:
+    """The Offer Price tab when it holds an offer: headline figures, the targets table, and a warning when inputs on
+    the Inputs Log are still the starter placeholders. ([], None, "") for a workbook with no targets typed."""
+    top = m.find(OFFER, "Max offer that hits every target", dollars=True)
+    if not isinstance(top.value, (int, float)):
+        return [], None, ""
+    figs = [top, m.find(OFFER, "The target that sets it"), m.find(OFFER, "Offer per unit", dollars=True), m.find(OFFER, "Loan at the offer", dollars=True),
+            m.find(OFFER, "Loan set by", after="Loan at the offer"), m.find(OFFER, "Equity at the offer", dollars=True),
+            m.find(OFFER, "Asking price", dollars=True), m.find(OFFER, "Offer vs asking price")]
+    t = m.block(OFFER, "Return target", "What each target allows", cols=[1, 2, 3, 4, 5], dollars_cols={3, 4}, stop_at="Yield on cost: measured")
+    if t:
+        t.rows = [r for r in t.rows if not r[1].blank]
+    log = m.wb["Inputs Log"] if "Inputs Log" in m.wb.sheetnames else None
+    n = sum(str(r[3] or "").startswith("Placeholder") for r in log.iter_rows(min_row=7, max_col=4, values_only=True) if len(r) > 3) if log else 0
+    warn = f"{n} input(s) behind this offer are still round-number placeholders (red on the Inputs Log tab). Replace them before anyone relies on it." if n else ""
+    return [f for f in figs if not f.blank], t if t and t.rows else None, warn
+
+
 def build_memo(m: Model) -> Memo:
     d = deal_figs(m)
     prop = m.text(SU, "B5") or "Property name not printed in the files"
@@ -682,6 +703,13 @@ def build_memo(m: Model) -> Memo:
                     "key terms. Write it after reviewing the numbers below."),
         facts([d["price"], d["price_unit"], d["cap_t12"], d["noi_uw"], d["irr_lev"], d["em"], d["dscr"]]),
     ]))
+    of, ot, warn = offer_figs(m)
+    if of:
+        memo.sections.append(("Offer price", [
+            Para("The most this deal supports with every return target met, solved on the Offer Price tab from the inputs typed in the model. "
+                 "It moves with those inputs; it isn't a valuation."),
+            *([Para(warn)] if warn else []), facts(of), *([ot] if ot else []),
+        ]))
     memo.sections.append(("Investment thesis", [
         Placeholder("Deal team: why this deal, why now, and what has to be true. This tool doesn't write the thesis."),
     ]))
