@@ -110,7 +110,7 @@ def test_the_offer_is_the_most_you_can_pay(deal, seed):
     s = solve(inp, p)
     if s["offer"] is None:
         return
-    gets = {"t_lev_irr": "lev_irr", "t_em": "em", "t_unlev_irr": "unlev_irr", "t_coc1": "coc1", "t_avg_coc": "avg_coc", "t_cap": "cap", "t_yoc": "yoc"}
+    gets = {"t_lev_irr": "lev_irr_used", "t_em": "em", "t_unlev_irr": "unlev_irr_used", "t_coc1": "coc1", "t_avg_coc": "avg_coc", "t_cap": "cap", "t_yoc": "yoc"}
 
     def met(price):
         r = returns_at(deal, inp, p, price)
@@ -153,6 +153,112 @@ def test_irr_known_answers():
     assert irr([-100, 40]) == pytest.approx(-0.6)
 
 
+# ---------- capital spending: when it's funded and who pays ----------
+
+K, SALE = 100_000, NOI / 0.055  # one-year hold, no loan: everything can be done on paper
+ONE = {"exit_cap": 0.055, "hold": 1, "capex": [K]}
+
+
+def at_price(deal, price, **inp):
+    i = clean_inputs(inp, tuple(deal["expenses"]))
+    return returns_at(deal, i, project(deal, i), price, months=True)
+
+
+def test_who_pays_changes_the_multiple_not_the_irr(deal):
+    cash, equity = at_price(deal, 8e6, **ONE), at_price(deal, 8e6, **ONE, capex_equity=1)
+    assert cash["lev_irr"] == pytest.approx((NOI - K + SALE) / 8e6 - 1) and equity["lev_irr"] == pytest.approx(cash["lev_irr"])
+    assert cash["em"] == pytest.approx((NOI - K + SALE) / 8e6) and equity["em"] == pytest.approx((NOI + SALE) / (8e6 + K))
+    assert cash["coc1"] == pytest.approx((NOI - K) / 8e6) and equity["coc1"] == pytest.approx(NOI / (8e6 + K))
+    assert equity["equity_called"] == K and cash["equity_called"] == 0
+
+
+def test_money_set_aside_at_closing_is_equity_on_day_one(deal):
+    r = at_price(deal, 8e6, **ONE, capex_upfront=1)
+    assert r["equity"] == pytest.approx(8e6 + K) and r["lev_irr"] == pytest.approx((NOI + SALE) / (8e6 + K) - 1)
+    half = at_price(deal, 8e6, **ONE, capex_upfront=0.5, capex_equity=0.5)  # 50,000 at closing, 25,000 new equity, 25,000 cash flow
+    assert (half["equity"], half["equity_called"]) == (pytest.approx(8e6 + 50_000), pytest.approx(25_000))
+    assert half["cash_after_debt"][0] == pytest.approx(NOI - 25_000) and half["months"]["set_aside"][5] == pytest.approx(25_000)
+    assert half["yoc"] == pytest.approx(NOI / (8e6 + K)) == at_price(deal, 8e6, **ONE)["yoc"]  # the work costs the same either way
+
+
+def test_the_offer_follows_the_funding(deal):
+    assert offer(deal, t_em=1.1, **ONE) == pytest.approx((NOI - K + SALE) / 1.1, abs=CENT)
+    assert offer(deal, t_em=1.1, **ONE, capex_equity=1) == pytest.approx((NOI + SALE) / 1.1 - K, abs=CENT)
+    assert offer(deal, t_coc1=0.05, **ONE, capex_equity=1) == pytest.approx(NOI / 0.05 - K, abs=CENT)
+    assert offer(deal, t_lev_irr=0.1, **ONE, capex_upfront=1) == pytest.approx((NOI + SALE) / 1.1 - K, abs=CENT)
+
+
+def test_capital_spending_after_the_sale_is_never_funded(deal):
+    r = at_price(deal, 8e6, exit_cap=0.055, hold=1, capex=[K, 5e6], capex_upfront=1)
+    assert r["equity"] == pytest.approx(8e6 + K)
+
+
+# ---------- by month ----------
+
+def test_monthly_irr_target_by_hand(deal):
+    # price = 12 level months of NOI and the sale in month 12, each discounted at the monthly rate behind 12% a year
+    d = 1.12 ** (1 / 12)
+    want = sum(NOI / 12 / d**m for m in range(1, 13)) + SALE / 1.12
+    got = offer(deal, t_lev_irr=0.12, exit_cap=0.055, hold=1, irr_basis="monthly")
+    assert got == pytest.approx(want, abs=CENT) and got > offer(deal, t_lev_irr=0.12, exit_cap=0.055, hold=1)
+    assert at_price(deal, want, exit_cap=0.055, hold=1)["lev_irr_monthly"] == pytest.approx(0.12)
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_every_twelve_months_add_up_to_the_year(deal, seed):
+    inp = clean_inputs(some_inputs(seed), tuple(deal["expenses"]))
+    r = returns_at(deal, inp, project(deal, inp), 8e6, months=True)
+    m, H = r["months"], r["hold"]
+    for y in range(H):
+        s = slice(12 * y, 12 * y + 12)
+        assert sum(m["noi"][s]) == pytest.approx(r["noi"][y]) and sum(m["after"][s]) == pytest.approx(r["cash_after_debt"][y])
+        assert sum(m["levered"][12 * y + 1:12 * y + 13]) == pytest.approx(r["levered"][y + 1]) and m["balance"][12 * y + 11] == pytest.approx(r["balance"][y], abs=0.01)
+
+
+def test_months_follow_the_leases_and_the_renovations(deal):
+    flat = {**deal, "market_rent_monthly": 1000.0, "leases": [[6, 900.0, 1000.0, False]], "income": {**deal["income"], "gpr": 12000.0}}
+    i = clean_inputs({"ltl_mode": "leases", "exit_cap": 0.05, "reno_units": [2], "reno_premium": 50, "reno_months": 3, "mgmt_pct": 0}, tuple(deal["expenses"]))
+    inc = returns_at(flat, i, project(flat, i), 1e6, months=True)["months"]["income"]
+    assert inc[6] - inc[5] == pytest.approx(100)  # the lease resets to market in month 7
+    assert inc[9] - inc[8] == pytest.approx(100)  # 2 units x $50 start in month 10: the last 3 months of the year
+
+
+def test_months_that_fall_short_are_counted_and_said(deal):
+    m = at_price(deal, 8e6, exit_cap=0.055, hold=2, capex=[NOI + 12_000])["months"]["short"]
+    assert (m["months"], m["first"]) == (12, 1) and m["total"] == pytest.approx(12_000) and m["worst"] == pytest.approx(1_000)
+    say = lambda **i: " ".join(c["text"] for c in run(deal, {"exit_cap": 0.055, "capex": [NOI + 12_000], **i}, price=8e6)["checks"])  # noqa: E731
+    assert "falls short in 12 months, $12,000 in all" in say() and "falls short" not in say(capex_equity=1) and "falls short" not in say(capex_upfront=1)
+
+
+# ---------- the loan ----------
+
+def test_interest_only_none_some_and_all(deal):
+    loan = {"loan": 5e6, "rate": 0.06, "exit_cap": 0.055, "hold": 5}
+    pay = 12 * 5e6 * 0.005 / (1 - 1.005**-360)
+    assert at_price(deal, 8e6, **loan, amort=30)["debt_service"][:5] == [pytest.approx(pay)] * 5
+    some = at_price(deal, 8e6, **loan, amort=30, io_years=2)["debt_service"]
+    assert some[:5] == [pytest.approx(300_000)] * 2 + [pytest.approx(pay)] * 3  # the 30-year schedule starts when the interest-only years end
+    assert at_price(deal, 8e6, **loan)["debt_service"][:5] == [pytest.approx(300_000)] * 5
+    v = run(deal, {**loan, "amort": 30, "io_years": 2}, price=8e6)["payment_versions"]
+    assert [x["yours"] for x in v] == [False, True, False] and v[2]["balance"] == pytest.approx(5e6) and v[0]["balance"] < v[1]["balance"] < 5e6
+
+
+def test_floating_rate_is_capped_and_a_missing_index_is_said(deal):
+    i = {"loan": 5e6, "rate": 0.06, "exit_cap": 0.055, "hold": 3, "spread": 0.02, "index": [0.03, 0.05], "cap_strike": 0.04}
+    assert at_price(deal, 8e6, **i)["debt_service"][:3] == [pytest.approx(250_000), pytest.approx(300_000), pytest.approx(300_000)]
+    text = " ".join(c["text"] for c in run(deal, i, price=8e6)["checks"])
+    assert "no index is typed for year 3. Those years use the 6.00% rate" in text
+    assert "no rate cap" in " ".join(c["text"] for c in run(deal, {**i, "index": [0.03] * 3, "cap_strike": None}, price=8e6)["checks"])
+
+
+def test_funding_ways_side_by_side(deal):
+    v = run(deal, {**ONE, "t_em": 1.1, "capex_upfront": 0.5}, price=8e6)["funding_versions"]
+    assert [x["yours"] for x in v] == [False, False, False, True]
+    assert v[0]["em"] == pytest.approx((NOI - K + SALE) / 8e6) and v[1]["offer"] == pytest.approx((NOI + SALE) / 1.1 - K, abs=CENT)
+    assert v[0]["lev_irr_used"] == pytest.approx(v[1]["lev_irr_used"]) and v[2]["equity"] == pytest.approx(8e6 + K)
+    assert run(deal, {"t_cap": 0.06})["funding_versions"] is None
+
+
 # ---------- what moves it ----------
 
 def test_believe_rows_really_reach_the_price(deal):
@@ -193,7 +299,7 @@ def test_checks_say_what_a_careful_reader_would_ask(deal):
 
 # ---------- inputs ----------
 
-@pytest.mark.parametrize("bad,words", [({"exit_cap": 5.5}, "missing % sign"), ({"hold": 2.5}, "whole number"), ({"loan": -1}, "can't be negative"),
+@pytest.mark.parametrize("bad,words", [({"exit_cap": 5.5}, "missing % sign"), ({"hold": 2.5}, "whole number"), ({"io_years": 1.5}, "whole number"), ({"capex_equity": 60}, "missing % sign"), ({"irr_basis": "daily"}, "one of"), ({"loan": -1}, "can't be negative"),
                                        ({"nope": 1}, "Unknown input"), ({"rate": "6%"}, "isn't a number"), ({"growth.pool": 0.02}, "Unknown input"),
                                        ({"vacancy": 0.05}, "list"), ({"gpr_mode": "guess"}, "one of")])
 def test_typos_are_refused_not_underwritten(deal, bad, words):
@@ -259,6 +365,10 @@ def some_inputs(seed: int) -> dict:
         i |= {"refi_year": 3, "refi_loan": 5e6, "refi_rate": .055, "refi_amort": 30, "refi_cost": .01, "vacancy": [.09, .07, None, .05], "t_coc1": .04, "t_avg_coc": .05}
     if seed % 5 == 4:
         i |= {"rent_growth": [.05, None, .02], "other_growth": [.01], "growth.payroll": .045, "mgmt_pct": .03, "t_cap": .05, "t_yoc": .055, "yoc_year": min(3, i["hold"])}
+    if seed % 3 == 0:  # capital spending set aside at closing, paid with equity, or from cash flow, in every mix
+        i |= {"capex_upfront": [0, .4, 1][seed // 3 % 3], "capex_equity": [1, .5, 0][seed // 6 % 3], "t_coc1": .02}
+    if seed % 2 == 0:
+        i |= {"irr_basis": "monthly", "t_unlev_irr": .07}
     return i
 
 
@@ -388,6 +498,35 @@ def test_command_line(tmp_path, capsys):
     (tmp_path / "in.csv").write_text("key,value\nexit_cap,5.5\n")
     assert cli.main([str(SAMPLES / "larkspur-flats-t12.xlsx"), "--inputs", str(tmp_path / "in.csv"), "--out", str(tmp_path / "p.xlsx")]) == 2
     assert not (tmp_path / "p.xlsx").exists()
+
+
+def test_the_choices_on_the_screen_reach_every_debt_and_capital_input():
+    """Those two groups are laid out by hand (fixed or floating, I/O, who pays), so nothing may be left off the page."""
+    from oyu.offer import GROUPS
+    from oyu.offer_page import OFFER_JS
+
+    drawn = OFFER_JS.split("function debtNodes")[1].split("const drawHints")[0]
+    for title, _, its in GROUPS:
+        if title in ("Debt", "Renovations and capital"):
+            assert [i.key for i in its if f"'{i.key}'" not in drawn] == [], title
+
+
+def test_monthly_tab_ties_and_reaches_the_memo(report):
+    from oyu.report import build_memo, load_model, to_markdown
+
+    data = to_offer_workbook(report, {**STARTER, "irr_basis": "monthly", "capex": [K], "capex_upfront": 0.4, "capex_equity": 1.0})
+    wb = load_workbook(io.BytesIO(data), data_only=True)
+    m, d = wb["Monthly Cash Flow"], {r[0].value: r[1].value for r in wb["Deal Summary"].iter_rows(max_col=2) if r[0].value}
+    assert m["B20"].value == "OK" and wb["Offer Price"]["B15"].value == "Monthly" and m["B14"].value == pytest.approx(STARTER["t_lev_irr"], abs=1e-6)
+    assert (d["Capital spending set aside at closing"], d["Capital spending paid with new equity later"]) == (pytest.approx(0.4 * K), pytest.approx(0.6 * K))
+    text = to_markdown(build_memo(load_model(data, "x.xlsx", recalc=False)))
+    assert "Monthly levered IRR" in text and "IRR targets measured on" in text and "Capital spending set aside at closing" in text
+    from pptx import Presentation
+
+    from oyu.deck import to_pptx
+
+    deck = Presentation(io.BytesIO(to_pptx(load_model(data, "x.xlsx", recalc=False))))
+    assert any("IRR targets are on monthly cash flows" in sh.text_frame.text for sl in deck.slides for sh in sl.shapes if sh.has_text_frame)
 
 
 def test_docs_name_every_input():

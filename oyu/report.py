@@ -671,7 +671,11 @@ def offer_figs(m: Model) -> tuple[list[Fig], Table | None, str]:
         return [], None, ""
     figs = [top, m.find(OFFER, "The target that sets it"), m.find(OFFER, "Offer per unit", dollars=True), m.find(OFFER, "Loan at the offer", dollars=True),
             m.find(OFFER, "Loan set by", after="Loan at the offer"), m.find(OFFER, "Equity at the offer", dollars=True),
-            m.find(OFFER, "Asking price", dollars=True), m.find(OFFER, "Offer vs asking price")]
+            m.find(OFFER, "Asking price", dollars=True), m.find(OFFER, "Offer vs asking price"),
+            m.find(OFFER, "Measure the IRR targets on", as_label="IRR targets measured on"),
+            m.find(DS, "Monthly levered IRR"), m.find(DS, "Capital spending set aside at closing", dollars=True),
+            m.find(DS, "Capital spending paid with new equity later", dollars=True), m.find(DS, "Months cash flow falls short")]
+    figs = [f for f in figs if not (f.label.startswith(("Capital spending", "Months cash")) and f.value == 0)]
     t = m.block(OFFER, "Return target", "What each target allows", cols=[1, 2, 3, 4, 5], dollars_cols={3, 4}, stop_at="Yield on cost: measured")
     if t:
         t.rows = [r for r in t.rows if not r[1].blank]

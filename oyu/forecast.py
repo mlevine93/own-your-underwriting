@@ -12,6 +12,10 @@ because the price only moves equity, percent closing costs and reassessed taxes,
 DSCR, debt yield) is itself a straight line in the price. "Hits a 15% IRR" means the cash flows discounted at 15% add
 up to zero or more, which is again a straight line, so the highest price is worked out exactly.
 
+Months: `monthly()` spreads each year over its 12 months (loss-to-lease lease by lease, renovation premiums as units
+finish, the rest evenly), and every 12 months add back up to the year. A monthly IRR is the same straight line with more
+dates on it, so the offer can be solved on either.
+
 Nothing is assumed: a blank input means what it means in the workbook (flat growth, the T-12's own share, no cost).
 No web framework here, and no files: numbers in, numbers out.
 """
@@ -30,10 +34,10 @@ LOSSES = ("loss_to_lease", "vacancy", "concessions", "bad_debt", "non_revenue_un
 # target key -> (label, how it's measured, kind)
 TARGETS: dict[str, tuple[str, str, str]] = {
     "t_lev_irr": ("Levered IRR", "Equity in; cash flow after debt service and net sale proceeds out", "pct"),
-    "t_em": ("Equity multiple", "Everything back / equity in, over the hold", "x"),
+    "t_em": ("Equity multiple", "Everything paid out / all equity put in, over the hold", "x"),
     "t_unlev_irr": ("Unlevered IRR", "Price and costs in; cash flow before debt and the net sale out", "pct"),
-    "t_coc1": ("Cash-on-cash, year 1", "Year-1 cash flow after debt service / equity", "pct"),
-    "t_avg_coc": ("Average cash-on-cash", "Average yearly cash flow after debt service over the hold / equity", "pct"),
+    "t_coc1": ("Cash-on-cash, year 1", "Year-1 cash paid out after debt service / equity put in by then", "pct"),
+    "t_avg_coc": ("Average cash-on-cash", "Average yearly cash paid out over the hold / all equity put in", "pct"),
     "t_cap": ("Going-in cap rate", "Underwritten NOI (T-12 with your tax, insurance and fee changes) / price", "pct"),
     "t_yoc": ("Yield on cost", "NOI in the year you pick / (price, closing costs and capital spent through that year)", "pct"),
 }
@@ -42,25 +46,25 @@ TARGETS: dict[str, tuple[str, str, str]] = {
 SCALARS = {
     "price", "loan", "rate", "amort", "mgmt_pct", "taxes", "insurance", "reserves", "assess_ratio", "millage",
     "max_ltv", "min_dscr", "min_dy", "income_growth", "expense_growth", "exit_cap", "sell_costs", "closing", "closing_pct", "hold",
-    "reno_cost", "reno_premium", "reno_months", "loan_fee", "fin_costs", "capex_close", "reserves_close",
+    "reno_cost", "reno_premium", "reno_months", "loan_fee", "fin_costs", "capex_close", "capex_upfront", "capex_equity", "reserves_close",
     "io_years", "spread", "cap_strike", "refi_year", "refi_loan", "refi_rate", "refi_amort", "refi_cost",
     "gpr", "lp_share", "pref", "promote", "hurdle2", "promote2", "yoc_year", *TARGETS,
 }
 LISTS = {"capex": MAX_HOLD, "reno_units": MAX_HOLD, "index": MAX_HOLD, "rent_growth": MAX_HOLD, "other_growth": MAX_HOLD,
          "loss_to_lease": N, "vacancy": N, "concessions": N, "bad_debt": N, "non_revenue_units": N}
-MODES = {"gpr_mode": ("t12", "rent_roll", "typed"), "ltl_mode": ("typed", "leases")}
+MODES = {"gpr_mode": ("t12", "rent_roll", "typed"), "ltl_mode": ("typed", "leases"), "irr_basis": ("yearly", "monthly")}
 # (lowest, highest) a value may be, so a typo such as 5.5 for 5.5% is caught instead of underwritten.
 LIMITS = {
     "rate": (0, 0.25), "refi_rate": (0, 0.25), "exit_cap": (0.005, 0.25), "max_ltv": (0, 1), "min_dscr": (0.5, 5), "min_dy": (0.005, 0.5),
     "income_growth": (-0.25, 0.25), "expense_growth": (-0.25, 0.25), "rent_growth": (-0.5, 0.5), "other_growth": (-0.5, 1.0), "growth": (-0.5, 0.5),
     "sell_costs": (0, 0.2), "closing_pct": (0, 0.2), "loan_fee": (0, 0.2), "refi_cost": (0, 0.2), "mgmt_pct": (0, 0.2), "hold": (1, MAX_HOLD),
     "amort": (0, 40), "refi_amort": (0, 40), "io_years": (0, 40), "refi_year": (0, MAX_HOLD), "assess_ratio": (0, 2), "millage": (0, 200),
-    "reno_months": (0, 12), "spread": (0, 0.15), "index": (0, 0.25), "cap_strike": (0, 0.25), "lp_share": (0, 1), "pref": (0, 0.3),
+    "reno_months": (0, 12), "capex_upfront": (0, 1), "capex_equity": (0, 1), "spread": (0, 0.15), "index": (0, 0.25), "cap_strike": (0, 0.25), "lp_share": (0, 1), "pref": (0, 0.3),
     "promote": (0, 0.99), "hurdle2": (0, 1), "promote2": (0, 0.99), "yoc_year": (1, MAX_HOLD),
     "loss_to_lease": (-0.5, 0.9), "vacancy": (0, 0.95), "concessions": (0, 0.9), "bad_debt": (-0.1, 0.9), "non_revenue_units": (0, 0.9),
     "t_lev_irr": (0, 1), "t_unlev_irr": (0, 1), "t_em": (1, 20), "t_coc1": (0, 1), "t_avg_coc": (0, 1), "t_cap": (0.005, 0.5), "t_yoc": (0.005, 0.5),
 }
-WHOLE = {"hold", "yoc_year", "refi_year"}
+WHOLE = {"hold", "yoc_year", "refi_year", "io_years"}
 CAN_BE_NEGATIVE = {"income_growth", "expense_growth", "rent_growth", "other_growth", "loss_to_lease", "bad_debt"}
 
 
@@ -121,12 +125,12 @@ def npv(rate: float, flows: list[float]) -> float:
     return t
 
 
-def irr(flows: list[float]) -> float | None:
+def irr(flows: list[float], guess: float = 0.1) -> float | None:
     """The yearly return that brings the flows to zero, or None when there isn't one (no money in, or none back)."""
     if not flows or min(flows) >= 0 or max(flows) <= 0:
         return None
-    r = 0.1
-    for _ in range(40):  # Newton from 10%, like Excel
+    r = guess
+    for _ in range(40):  # Newton from a guess, like Excel
         f = d = 0.0
         p = 1.0
         for i, c in enumerate(flows):
@@ -154,6 +158,12 @@ def irr(flows: list[float]) -> float | None:
     return (lo + hi) / 2
 
 
+def irr_monthly(flows: list[float]) -> float | None:
+    """The yearly return behind monthly cash flows: the monthly IRR compounded over 12 months."""
+    m = irr(flows, 0.01)
+    return None if m is None else (1 + m) ** 12 - 1
+
+
 def _pmt(rate: float, months: float, balance: float) -> float:
     """Monthly payment that pays a balance off."""
     if months <= 0:
@@ -170,8 +180,8 @@ def _balance_after_year(rate_m: float, balance: float, yearly_ds: float) -> floa
 
 # ---------------------------------------------------------------- lease-by-lease roll-forward
 
-def lease_loss(deal: dict, index: list[float]) -> list[float] | None:
-    """Loss-to-lease as a share of gross potential rent, years 1-11, worked out lease by lease.
+def lease_loss_months(deal: dict, index: list[float]) -> list[float] | None:
+    """Loss-to-lease as a share of that month's gross potential rent, months 1-132, worked out lease by lease.
 
     Each occupied unit pays its in-place rent until its lease ends, then signs at that month's market rent for 12
     months, again and again. `index` is the market rent level each year (1.0 = today's rent roll). Month-to-month and
@@ -180,22 +190,24 @@ def lease_loss(deal: dict, index: list[float]) -> list[float] | None:
     leases, market = deal.get("leases"), deal.get("market_rent_monthly")
     if not leases or not market:
         return None
-    out = []
-    for y in range(N):
-        lost = 0.0
-        for end, rent, mkt, subsidized in leases:
-            now = mkt * index[y]
+    lost = [0.0] * (12 * N)
+    for end, rent, mkt, subsidized in leases:
+        for m in range(1, 12 * N + 1):
+            now = mkt * index[(m - 1) // 12]
             if subsidized:
-                lost += 12 * (mkt - rent) * index[y]
-                continue
-            for m in range(12 * y + 1, 12 * y + 13):
-                if m <= end:
-                    lost += now - rent
-                else:
-                    signed = end + 1 + 12 * ((m - end - 1) // 12)
-                    lost += now - mkt * index[(signed - 1) // 12]
-        out.append(lost / (12 * market * index[y]))
-    return out
+                lost[m - 1] += (mkt - rent) * index[(m - 1) // 12]
+            elif m <= end:
+                lost[m - 1] += now - rent
+            else:
+                signed = end + 1 + 12 * ((m - end - 1) // 12)
+                lost[m - 1] += now - mkt * index[(signed - 1) // 12]
+    return [x / (market * index[i // 12]) for i, x in enumerate(lost)]
+
+
+def lease_loss(deal: dict, index: list[float]) -> list[float] | None:
+    """The same by year, years 1-11: rent is level inside a year, so each year is the average of its months."""
+    by_month = lease_loss_months(deal, index)
+    return None if by_month is None else [sum(by_month[12 * y:12 * y + 12]) / 12 for y in range(N)]
 
 
 # ---------------------------------------------------------------- the forecast, before price
@@ -224,6 +236,12 @@ class Projection:
     b: list[float] = field(default_factory=list)
     c: list[float] = field(default_factory=list)
     ua: list[float] = field(default_factory=list)  # unlevered: ua + b x price
+    # Who pays for `capex`, years 1-10 (0 after the hold): money set aside at closing, new equity in the year it's
+    # spent, or the property's own cash flow. The three always add back up to capex.
+    capex_set: list[float] = field(default_factory=list)
+    capex_eq: list[float] = field(default_factory=list)
+    capex_cash: list[float] = field(default_factory=list)
+    ltl_months: list[float] | None = None  # loss-to-lease as a share of rent by month, when it's worked out by lease
 
 
 def _v(inp: dict, key: str) -> float:
@@ -254,15 +272,16 @@ def project(deal: dict, inp: dict) -> Projection:
     if mode == "rent_roll" and not deal.get("market_rent_monthly"):
         raise InputError("There's no market rent on the rent roll to start year 1 from. Use the T-12's rent instead.")
     gpr1 = {"t12": gpr12, "rent_roll": (deal.get("market_rent_monthly") or 0) * 12, "typed": _v(inp, "gpr")}[mode]
-    idx = rent_index(inp)
+    idx, ltl = rent_index(inp), None
     lines: dict[str, list[float]] = {"gpr": [gpr1 * x for x in idx]}
     gpr = lines["gpr"]
     for k in LOSSES:
         typed = inp.get(k) or [None] * N
         if k == "loss_to_lease" and inp.get("ltl_mode") == "leases":
-            typed = lease_loss(deal, idx)
-            if typed is None:
+            ltl = lease_loss_months(deal, idx)
+            if ltl is None:
                 raise InputError("The rent roll has no leases to roll forward. Type a loss-to-lease % instead.")
+            typed = [sum(ltl[12 * y:12 * y + 12]) / 12 for y in range(N)]
         row: list[float] = []
         for y in range(N):
             if typed[y] is not None:
@@ -321,6 +340,8 @@ def project(deal: dict, inp: dict) -> Projection:
     rsv = _v(inp, "reserves") * units
     cx = inp.get("capex") or [None] * MAX_HOLD
     capex = [(cx[y] or 0.0) + reno_cost[y] for y in range(MAX_HOLD)]
+    up, eq = _v(inp, "capex_upfront"), _v(inp, "capex_equity")
+    held = [k if y < H else 0.0 for y, k in enumerate(capex)]
 
     # ---- debt per $1 of loan, plus a refinance loan typed in dollars
     rate, am, io = _v(inp, "rate"), _v(inp, "amort"), _v(inp, "io_years")
@@ -353,11 +374,15 @@ def project(deal: dict, inp: dict) -> Projection:
             fbal = _v(inp, "refi_loan")
         fds.append(0.0), fend.append(0.0)
     p = Projection(H, lines, added, noi, slope, [rsv] * MAX_HOLD, capex, uw, rsv, unit_ds, unit_end, fds, fend, rates, refi,
-                   _v(inp, "refi_loan") * (1 - _v(inp, "refi_cost")) if refi else 0.0)
+                   _v(inp, "refi_loan") * (1 - _v(inp, "refi_cost")) if refi else 0.0,
+                   capex_set=[k * up for k in held], capex_eq=[k * (1 - up) * eq for k in held], capex_cash=[k * (1 - up) * (1 - eq) for k in held],
+                   ltl_months=ltl)
 
     # ---- each year's cash flow as a + b x price + c x loan
     cap, keep = _v(inp, "exit_cap"), 1 - _v(inp, "sell_costs")
-    close = _v(inp, "closing") + _v(inp, "capex_close") + _v(inp, "reserves_close")
+    # Money set aside for later capital spending goes in at closing. Spending paid with new equity is cash in and cash out
+    # in the same year, so it doesn't move the yearly cash flow (or the IRR); it counts as equity in the multiple.
+    close = _v(inp, "closing") + _v(inp, "capex_close") + _v(inp, "reserves_close") + sum(p.capex_set)
     p.ua = [-close]
     p.a = [-close - _v(inp, "fin_costs")]
     p.b = [-(1 + _v(inp, "closing_pct"))]
@@ -368,7 +393,7 @@ def project(deal: dict, inp: dict) -> Projection:
             for z in (p.ua, p.a, p.b, p.c):
                 z.append(0.0)
             continue
-        ua = noi[i] - rsv - capex[i]
+        ua = noi[i] - rsv - capex[i] + p.capex_set[i]
         a, b, c = ua - fds[i], -slope[i], -unit_ds[i]
         if y == refi:
             a += p.refi_net_fixed
@@ -381,6 +406,98 @@ def project(deal: dict, inp: dict) -> Projection:
             c -= unit_end[i]
         p.ua.append(ua), p.a.append(a), p.b.append(b), p.c.append(c)
     return p
+
+
+# ---------------------------------------------------------------- the same forecast by month
+
+@dataclass
+class Months:
+    """The forecast by month. Flows are a + b x price + c x loan again: index 0 = closing, then months 1-120 (0 after
+    the sale). Every 12 months add up to the year in Projection."""
+
+    income: list[float]  # total income, months 1-120, before price or loan
+    noi: list[float]  # before taxes that move with the price
+    a: list[float]
+    b: list[float]
+    c: list[float]
+    ua: list[float]
+
+
+def monthly(inp: dict, p: Projection) -> Months:
+    """Rent and most costs are level inside a year. What isn't: loss-to-lease worked out by lease, renovation premiums
+    (units done in a year earn in its last `reno_months` months), and the management fee, which follows income. A
+    refinance and the sale land in the last month of their year."""
+    H, done = p.hold, 0.0
+    ru, prem, k = inp.get("reno_units") or [None] * MAX_HOLD, _v(inp, "reno_premium"), min(12, _v(inp, "reno_months"))
+    out = Months([], [], [p.a[0]], [p.b[0]], [p.c[0]], [p.ua[0]])
+    taxes_etc = [n for n in p.lines if n not in LOSSES and n not in ("gpr", "other_income", "unmapped_income")]
+    for y in range(MAX_HOLD):
+        n = ru[y] or 0.0
+        gpr = p.lines["gpr"][y]
+        year = sum(p.lines[x][y] for x in ("gpr", *LOSSES, "other_income", "unmapped_income")) + p.added_rent[y]
+        even = year - p.added_rent[y] - (p.lines["loss_to_lease"][y] if p.ltl_months else 0.0)
+        fee = p.lines.get("management_fee", [0.0] * N)[y]
+        costs = sum(p.lines[x][y] for x in taxes_etc) - fee
+        # What the year holds besides running cash flow: refinance proceeds and the sale, in its last month.
+        run = p.noi[y] - p.reserves[y] - p.capex[y] + p.capex_set[y] if y < H else 0.0
+        ends = (p.a[y + 1] - run + (p.fixed_ds[y] if y < H else 0.0), p.b[y + 1] + (p.tax_slope[y] if y < H else 0.0),
+                p.c[y + 1] + (p.unit_ds[y] if y < H else 0.0), p.ua[y + 1] - run)
+        for m in range(1, 13):
+            inc = even / 12 + prem * (done + n * max(0.0, min(1.0, m - 12 + k)))
+            if p.ltl_months:
+                inc -= p.ltl_months[12 * y + m - 1] * gpr / 12
+            noi = inc - costs / 12 - (fee * inc / year if year else fee / 12)
+            out.income.append(inc), out.noi.append(noi)
+            if y >= H:
+                for z in (out.a, out.b, out.c, out.ua):
+                    z.append(0.0)
+                continue
+            last = m == 12
+            ua = noi - (p.reserves[y] + p.capex[y] - p.capex_set[y]) / 12
+            out.a.append(ua - p.fixed_ds[y] / 12 + (ends[0] if last else 0.0))
+            out.b.append(-p.tax_slope[y] / 12 + (ends[1] if last else 0.0))
+            out.c.append(-p.unit_ds[y] / 12 + (ends[2] if last else 0.0))
+            out.ua.append(ua + (ends[3] if last else 0.0))
+        done += n
+    return out
+
+
+def by_month(inp: dict) -> bool:
+    return inp.get("irr_basis") == "monthly"
+
+
+def months_at(inp: dict, p: Projection, price: float, loan: float) -> dict:
+    """The monthly cash flows at a price and loan: what comes in, what each month has to cover, and who puts cash in."""
+    m, H = monthly(inp, p), p.hold
+    lev = [m.a[i] + m.b[i] * price + m.c[i] * loan for i in range(12 * MAX_HOLD + 1)]
+    unlev = [m.ua[i] + m.b[i] * price for i in range(12 * MAX_HOLD + 1)]
+    yr = lambda row: [row[i // 12] / 12 for i in range(12 * H)]  # noqa: E731
+    noi = [m.noi[i] - p.tax_slope[i // 12] / 12 * price for i in range(12 * H)]
+    ds = yr([p.unit_ds[y] * loan + p.fixed_ds[y] for y in range(MAX_HOLD)])
+    rsv, cash, eq, held = yr(p.reserves), yr(p.capex_cash), yr(p.capex_eq), yr(p.capex_set)
+    after = [noi[i] - rsv[i] - cash[i] - ds[i] for i in range(12 * H)]
+    left, bal, balance = sum(p.capex_set), loan, []
+    for i in range(12 * H):
+        y = i // 12
+        r = p.rates[y] / 12
+        bal = bal * (1 + r) - ds[i]
+        balance.append(bal)
+        if p.refi and i == 12 * p.refi - 1:
+            bal = _v(inp, "refi_loan")
+    set_aside = []
+    for x in held:
+        left -= x
+        set_aside.append(left)
+    short = [i for i, x in enumerate(after) if x < -0.005]
+    paid_in, low = 0.0, 0.0  # the most equity in the deal at any point: closing plus whatever is called before cash comes back
+    for f in lev[:12 * H + 1]:
+        paid_in += f
+        low = min(low, paid_in)
+    return {"income": m.income[:12 * H], "noi": noi, "reserves": rsv, "capex_cash": cash, "capex_equity": eq, "capex_set": held, "set_aside": set_aside,
+            "debt_service": ds, "after": after, "levered": lev[:12 * H + 1], "unlevered": unlev[:12 * H + 1], "balance": balance,
+            "short": {"months": len(short), "total": -sum(after[i] for i in short), "worst": -min(after) if short else 0.0,
+                      "first": short[0] + 1 if short else None, "worst_month": after.index(min(after)) + 1 if short else None},
+            "peak_equity": -low}
 
 
 # ---------------------------------------------------------------- the loan and the price
@@ -410,29 +527,31 @@ def loan_at(limits: list[tuple[str, float, float]], price: float) -> tuple[float
     return max(0.0, amt), name
 
 
-def _target_line(key: str, t: float, inp: dict, p: Projection) -> tuple[float, float, float]:
-    """The target as A + B x price + C x loan >= 0."""
-    H = p.hold
+def _target_line(key: str, t: float, inp: dict, p: Projection, mo: Months | None = None) -> tuple[float, float, float]:
+    """The target as A + B x price + C x loan >= 0. `mo` = measure the IRR targets on monthly cash flows."""
+    H, z, d = p.hold, mo or p, (1 + t) ** (1 / 12) - 1 if mo else t
     if key == "t_lev_irr":
-        return npv(t, p.a), npv(t, p.b), npv(t, p.c)
+        return npv(d, z.a), npv(d, z.b), npv(d, z.c)
     if key == "t_unlev_irr":
-        return npv(t, p.ua), npv(t, p.b), 0.0
+        return npv(d, z.ua), npv(d, z.b), 0.0
+    called = sum(p.capex_eq)  # equity put in after closing: more in, and as much more out
     if key == "t_em":
-        return tuple(sum(z[1:]) + t * z[0] for z in (p.a, p.b, p.c))  # type: ignore[return-value]
-    cash = [p.noi[y] - p.reserves[y] - p.capex[y] - p.fixed_ds[y] for y in range(H)]
+        return sum(p.a[1:]) + called + t * (p.a[0] - called), sum(p.b[1:]) + t * p.b[0], sum(p.c[1:]) + t * p.c[0]
+    cash = [p.noi[y] - p.reserves[y] - p.capex_cash[y] - p.fixed_ds[y] for y in range(H)]
     if key == "t_coc1":
-        return cash[0] + t * p.a[0], -p.tax_slope[0] + t * p.b[0], -p.unit_ds[0] + t * p.c[0]
+        return cash[0] + t * (p.a[0] - p.capex_eq[0]), -p.tax_slope[0] + t * p.b[0], -p.unit_ds[0] + t * p.c[0]
     if key == "t_avg_coc":
-        return (sum(cash) / H + t * p.a[0], -sum(p.tax_slope[:H]) / H + t * p.b[0], -sum(p.unit_ds[:H]) / H + t * p.c[0])
+        return (sum(cash) / H + t * (p.a[0] - called), -sum(p.tax_slope[:H]) / H + t * p.b[0], -sum(p.unit_ds[:H]) / H + t * p.c[0])
     if key == "t_cap":
         return p.noi_uw, -(p.tax_slope[0] + t), 0.0
     n = min(int(inp.get("yoc_year") or 1), H)
-    return p.noi[n - 1] - t * (-p.ua[0] + sum(p.capex[:n])), -p.tax_slope[n - 1] + t * p.b[0], 0.0
+    return p.noi[n - 1] - t * (-p.ua[0] - sum(p.capex_set) + sum(p.capex[:n])), -p.tax_slope[n - 1] + t * p.b[0], 0.0
 
 
 def solve(inp: dict, p: Projection) -> dict:
     """The highest price each target allows, and the lowest of them: the most you can pay and still hit every target."""
     limits = loan_limits(inp, p)
+    mo = monthly(inp, p) if by_month(inp) and (inp.get("t_lev_irr") is not None or inp.get("t_unlev_irr") is not None) else None
     needs_rate = bool(limits) and min(p.rates[:p.hold]) <= 0  # a year with no rate would be free money
     rows, best = [], None
     for key, (label, _, _) in TARGETS.items():
@@ -445,7 +564,7 @@ def solve(inp: dict, p: Projection) -> dict:
         elif needs_rate and key in ("t_lev_irr", "t_em", "t_coc1", "t_avg_coc"):
             why = "Needs an interest rate"
         else:
-            A, B, C = _target_line(key, t, inp, p)
+            A, B, C = _target_line(key, t, inp, p, mo)
             roots = [-(A + C * a) / (B + C * b) for _, a, b in limits if B + C * b < 0] if C else []
             if limits and C and len(roots) == len(limits):
                 price = min(roots) if C > 0 else max(roots)
@@ -471,7 +590,7 @@ def max_offer(deal: dict, inp: dict) -> float | None:
 
 # ---------------------------------------------------------------- returns at a price
 
-def returns_at(deal: dict, inp: dict, p: Projection, price: float, loan: float | None = None) -> dict:
+def returns_at(deal: dict, inp: dict, p: Projection, price: float, loan: float | None = None, months: bool = False) -> dict:
     """Every return and the yearly cash flows at one price, with the loan your limits allow there (or `loan`)."""
     H = p.hold
     if loan is None:
@@ -482,9 +601,9 @@ def returns_at(deal: dict, inp: dict, p: Projection, price: float, loan: float |
     unlev = [p.ua[y] + p.b[y] * price for y in range(MAX_HOLD + 1)]
     noi = [p.noi[y] - p.tax_slope[y] * price for y in range(N)]
     ds = [p.unit_ds[y] * loan + p.fixed_ds[y] for y in range(MAX_HOLD)]
-    before = [noi[y] - p.reserves[y] - p.capex[y] for y in range(MAX_HOLD)]
+    before = [noi[y] - p.reserves[y] - (p.capex_cash[y] if y < H else p.capex[y]) for y in range(MAX_HOLD)]
     after = [before[y] - ds[y] for y in range(MAX_HOLD)]
-    equity = -lev[0]
+    equity, called = -lev[0], sum(p.capex_eq)
     cap, uw, uw_ds = inp.get("exit_cap"), p.noi_uw - p.tax_slope[0] * price, ds[0]
     ready = not (loan > 0 and min(p.rates[:H]) <= 0) and equity > 0
     n = min(int(inp.get("yoc_year") or 1), H)
@@ -494,28 +613,37 @@ def returns_at(deal: dict, inp: dict, p: Projection, price: float, loan: float |
         "ltv": loan / price if price else None, "noi_uw": uw, "cap": uw / price if price else None,
         "dscr": (uw - p.reserves_uw) / uw_ds if uw_ds else None, "debt_yield": uw / loan if loan else None,
         "unlev_irr": irr(unlev[:H + 1]) if cap else None, "lev_irr": irr(lev[:H + 1]) if cap and ready else None,
-        "em": sum(lev[1:]) / equity if cap and ready else None, "coc1": after[0] / equity if ready else None,
-        "avg_coc": sum(after[:H]) / H / equity if ready else None, "profit": sum(lev) if cap and ready else None,
-        "yoc": noi[n - 1] / (-unlev[0] + sum(p.capex[:n])), "yoc_year": n, "hold": H,
+        "em": (sum(lev[1:]) + called) / (equity + called) if cap and ready else None, "coc1": after[0] / (equity + p.capex_eq[0]) if ready else None,
+        "avg_coc": sum(after[:H]) / H / (equity + called) if ready else None, "equity_called": called, "set_aside": sum(p.capex_set), "profit": sum(lev) if cap and ready else None,
+        "yoc": noi[n - 1] / (-unlev[0] - sum(p.capex_set) + sum(p.capex[:n])), "yoc_year": n, "hold": H,
         "sale_price": noi[H] / cap if cap else None, "levered": lev, "unlevered": unlev, "noi": noi, "debt_service": ds,
         "cash_before_debt": before, "cash_after_debt": after,
         "balance": [p.unit_end[y] * loan + p.fixed_end[y] for y in range(MAX_HOLD)],
         "taxes": [p.lines["taxes"][y] + p.tax_slope[y] * price for y in range(N)],
     }
-    out["waterfall"] = waterfall(inp, lev) if cap and ready else None
+    if by_month(inp) or months:
+        m = months_at(inp, p, price, loan)
+        out["lev_irr_monthly"] = irr_monthly(m["levered"]) if cap and ready else None
+        out["unlev_irr_monthly"] = irr_monthly(m["unlevered"]) if cap else None
+        out["months"] = m if months else None
+    # the IRRs your targets are measured on
+    out["lev_irr_used"], out["unlev_irr_used"] = (out[k + ("_monthly" if by_month(inp) else "")] for k in ("lev_irr", "unlev_irr"))
+    out["waterfall"] = waterfall(inp, lev, p.capex_eq) if cap and ready else None
     return out
 
 
-def waterfall(inp: dict, flows: list[float]) -> dict | None:
-    """The Pro Forma tab's GP / LP waterfall on the levered cash flows; None without an LP share."""
+def waterfall(inp: dict, flows: list[float], paid_in: list[float] | None = None) -> dict | None:
+    """The Pro Forma tab's GP / LP waterfall on the levered cash flows; None without an LP share. `paid_in` is equity
+    put in after closing for capital spending, by year: called from both partners and paid out through the tiers."""
     sh = _v(inp, "lp_share")
     if not 0 < sh <= 1 or flows[0] >= 0:
         return None
     pref, p1, h2, p2 = _v(inp, "pref"), _v(inp, "promote"), inp.get("hurdle2"), _v(inp, "promote2")
     b1 = b2 = -flows[0] * sh
     lp, gp, promote = [flows[0] * sh], [flows[0] * (1 - sh)], 0.0
-    for f in flows[1:]:
-        call, dist = max(0.0, -f), max(0.0, f)
+    extra = paid_in or [0.0] * (len(flows) - 1)
+    for f, k in zip(flows[1:], extra):
+        call, dist = k + max(0.0, -(f + k)), max(0.0, f + k)
         b1 = b1 * (1 + pref) + call * sh
         b2 = b2 * (1 + (h2 or 0.0)) + call * sh
         t1 = min(dist, b1 / sh)
@@ -526,7 +654,7 @@ def waterfall(inp: dict, flows: list[float]) -> dict | None:
         lp.append(got - call * sh)
         gp.append(dist - got - call * (1 - sh))
         promote += dist - got - (1 - sh) * dist
-    return {"lp_irr": irr(lp), "lp_em": sum(lp[1:]) / -lp[0], "gp_irr": irr(gp) if sh < 1 else None, "promote": promote}
+    return {"lp_irr": irr(lp), "lp_em": (sum(lp[1:]) + sum(extra) * sh) / (-lp[0] + sum(extra) * sh), "gp_irr": irr(gp) if sh < 1 else None, "promote": promote}
 
 
 # ---------------------------------------------------------------- what moves the offer
@@ -652,8 +780,45 @@ def by_hold(deal: dict, inp: dict, price: float | None) -> list[dict]:
         i = {**inp, "hold": h}
         p = project(deal, i)
         r = returns_at(deal, i, p, price) if price else {}
-        out.append({"hold": h, "offer": solve(i, p)["offer"], "lev_irr": r.get("lev_irr"), "em": r.get("em")})
+        out.append({"hold": h, "offer": solve(i, p)["offer"], "lev_irr": r.get("lev_irr_used"), "em": r.get("em")})
     return out
+
+
+def _versions(deal: dict, inp: dict, price: float | None, versions: list[tuple[str, dict, bool]]) -> list[dict]:
+    out = []
+    for label, change, yours in versions:
+        i = {k: v for k, v in {**inp, **change}.items() if v is not None}
+        p = project(deal, i)
+        r = returns_at(deal, i, p, price, months=True) if price else None
+        out.append({"label": label, "yours": yours, "offer": solve(i, p)["offer"], **({k: r[k] for k in ("lev_irr_used", "em", "coc1", "loan", "dscr", "equity", "equity_called")} if r else {}),
+                    "balance": r["balance"][p.hold - 1] if r else None, "short": r["months"]["short"] if r else None})
+    return out
+
+
+def funding_versions(deal: dict, inp: dict, price: float | None) -> list[dict] | None:
+    """The same capital plan paid for three ways (and yours, if it's a mix), so the choice can be read side by side."""
+    p = project(deal, inp)
+    if not sum(p.capex[:p.hold]):
+        return None
+    up, eq = _v(inp, "capex_upfront"), _v(inp, "capex_equity")
+    mine = "closing" if up == 1 else "mix" if up or 0 < eq < 1 else "equity" if eq else "cash"
+    rows = [("As it's spent, from cash flow", {"capex_upfront": None, "capex_equity": None}, mine == "cash"),
+            ("As it's spent, with new equity", {"capex_upfront": None, "capex_equity": 1.0}, mine == "equity"),
+            ("All set aside at closing", {"capex_upfront": 1.0, "capex_equity": None}, mine == "closing")]
+    return _versions(deal, inp, price, rows + ([("Your mix", {}, True)] if mine == "mix" else []))
+
+
+def payment_versions(deal: dict, inp: dict, price: float | None) -> list[dict] | None:
+    """The same loan terms with no, some and all interest-only years. Needs a rate, an amortization and a loan."""
+    H, am, io = hold_years(inp), _v(inp, "amort"), int(_v(inp, "io_years"))
+    if not am or not _v(inp, "rate") or not loan_limits(inp, project(deal, inp)):
+        return None
+    if io >= H:
+        return _versions(deal, inp, price, [("Amortizing from day one", {"io_years": None}, False), (f"Interest-only for the {H}-year hold", {}, True)])
+    rows = [("Amortizing from day one", {"io_years": None}, io == 0)]
+    if io:
+        rows.append((f"Interest-only {io} year{'s' if io > 1 else ''}, then amortizing", {}, True))
+    return _versions(deal, inp, price, rows + [(f"Interest-only for the {H}-year hold", {"io_years": float(H)}, False)])
 
 
 def range_test(deal: dict, inp: dict, ranges: dict[str, list[float]], price: float | None = None, draws: int = 1000, seed: int = 1) -> dict:
@@ -692,7 +857,7 @@ def range_test(deal: dict, inp: dict, ranges: dict[str, list[float]], price: flo
         o = solve(i, p)["offer"]
         offers.append(o or 0.0)
         none += o is None
-        r = returns_at(deal, i, p, test)["lev_irr"]
+        r = returns_at(deal, i, p, test)["lev_irr_used"]
         if r is not None:
             irrs.append(r)
     offers.sort()

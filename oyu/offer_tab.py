@@ -9,14 +9,18 @@ the return it gets, so the answer proves itself. Same math as oyu/forecast.py; c
 from __future__ import annotations
 
 from openpyxl.styles import Alignment
+from openpyxl.worksheet.datavalidation import DataValidation
 
 from .forecast import TARGETS
 from .workbook import (
     BLUE,
+    CP_EQ,
+    CP_SET,
     DB,
     GREY,
     HOLD,
     INPUT_FILL,
+    MC_SHEET,
     MAX_HOLD,
     MONEY,
     NAVY,
@@ -48,6 +52,7 @@ MULT = '0.00"x"'
 TG = 6  # header of the targets table; one row per target follows, in TARGETS order
 T_ROW = {k: TG + 1 + i for i, k in enumerate(TARGETS)}
 YOC_YEAR = TG + 1 + len(TARGETS)  # the year yield on cost is measured in
+BASIS = YOC_YEAR + 1  # what the IRR targets are measured on: Yearly (blank) or Monthly
 AN = YOC_YEAR + 2  # the answer block
 A_OFFER, A_BIND, A_ROUND, A_UNIT, A_LOAN, A_LIMIT, A_EQUITY, A_PRICE, A_ROOM, A_ASK, A_ASKROOM = (AN + 1 + i for i in range(11))
 PR = AN + 14  # the proof: cash flows at the offer
@@ -55,8 +60,8 @@ P_FLOW, P_UNLEV, P_CASH, P_NOI = PR + 1, PR + 2, PR + 3, PR + 4
 PO = PR + 6  # returns at the offer
 GRD = PO + 11  # offer by target IRR x exit cap
 MA = GRD + 13  # the math: yearly lines
-M_X, M_S, M_R, M_K, M_BAL, M_DS, M_END, M_FDS, M_FEND, M_A, M_B, M_C, M_UA = (MA + 2 + i for i in range(13))
-LM = MA + 17  # lender limits as lines in the price
+M_X, M_S, M_R, M_K, M_BAL, M_DS, M_END, M_FDS, M_FEND, M_A, M_B, M_C, M_UA, M_SET, M_EQ = (MA + 2 + i for i in range(15))
+LM = MA + 19  # lender limits as lines in the price
 L_LTV, L_DSCR, L_DY, L_LOAN = (LM + 1 + i for i in range(4))
 SO = LM + 7  # each target's line and the price under each limit
 GF = SO + 12  # the 25 rows behind the grid
@@ -94,6 +99,15 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
     ws.cell(row=YOC_YEAR, column=1, value="Yield on cost: measured in year")
     inp(YOC_YEAR, 2, "0")
     grey(YOC_YEAR, 6, "1 to your hold. Blank = year 1. Used only with a yield-on-cost target")
+
+    ws.cell(row=BASIS, column=1, value="Measure the IRR targets on (Yearly or Monthly)")
+    inp(BASIS, 2, "General")
+    pick = DataValidation(type="list", formula1='"Yearly,Monthly"', allow_blank=True)
+    ws.add_data_validation(pick)
+    pick.add(f"B{BASIS}")
+    grey(BASIS, 6, "Blank = Yearly. Monthly counts cash in the month it moves (Monthly Cash Flow tab), so the same deal usually shows a higher IRR")
+    mo = f'$B${BASIS}="Monthly"'
+    mc = f"{q(MC_SHEET)}!"
 
     # ---- the answer
     first, last = T_ROW["t_lev_irr"], T_ROW["t_yoc"]
@@ -135,7 +149,7 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
     ten = ["B", *PF_TEN]
     _header_row(ws, PR, ["Proof: cash flows at the offer", "Year 0"] + [f"Year {i}" for i in range(1, MAX_HOLD + 1)], {1})
     ln = f"$B${A_LOAN}"
-    for r, label in ((P_FLOW, "Levered cash flow"), (P_UNLEV, "Unlevered cash flow"), (P_CASH, "Cash flow after debt service (before any refinance or sale)"),
+    for r, label in ((P_FLOW, "Levered cash flow"), (P_UNLEV, "Unlevered cash flow"), (P_CASH, "Cash paid out after debt service (before any refinance or sale)"),
                      (P_NOI, "Net operating income")):
         ws.cell(row=r, column=1, value=label).font = _font(bold=r == P_FLOW)
     for i, c in enumerate(ten):
@@ -143,15 +157,17 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
         book.formula(ws, P_UNLEV, 2 + i, f'IF({has},"",{c}{M_UA}+{c}{M_B}*{off})', "", MONEY)
         if i:
             out = f"OR({has},{i}>{H})"
-            book.formula(ws, P_CASH, 2 + i, f'IF({out},"",{c}{M_X}-{c}{M_S}*{off}-{c}{M_R}-{c}{M_K}-{c}{M_DS}*{ln}-{c}{M_FDS})', "", MONEY)
+            book.formula(ws, P_CASH, 2 + i, f'IF({out},"",{c}{M_X}-{c}{M_S}*{off}-{c}{M_R}-{c}{M_K}+{c}{M_SET}+{c}{M_EQ}-{c}{M_DS}*{ln}-{c}{M_FDS})', "", MONEY)
             book.formula(ws, P_NOI, 2 + i, f'IF({out},"",{c}{M_X}-{c}{M_S}*{off})', "", MONEY)
     _header_row(ws, PO, ["Returns at the offer", "Gets", "Your target", "Hit?"], {1})
     n = f"MAX(1,MIN({H},IF(N($B${YOC_YEAR})<1,1,INT($B${YOC_YEAR}))))"
     uwnoi = f"($B${LM + 5}-$C${M_S}*{off})"
+    irr_at = lambda row, cell: f"IF({mo},{mc}{cell},IRR(B{row}:{L}{row}))"  # noqa: E731
+    called = f"SUM($C${M_EQ}:${L}${M_EQ})"
     got = {
-        "t_lev_irr": f"IRR(B{P_FLOW}:{L}{P_FLOW})", "t_em": f"SUM(C{P_FLOW}:{L}{P_FLOW})/-B{P_FLOW}", "t_unlev_irr": f"IRR(B{P_UNLEV}:{L}{P_UNLEV})",
-        "t_coc1": f"C{P_CASH}/-B{P_FLOW}", "t_avg_coc": f"SUM(C{P_CASH}:{L}{P_CASH})/{H}/-B{P_FLOW}", "t_cap": f"{uwnoi}/{off}",
-        "t_yoc": f"INDEX(C{P_NOI}:{L}{P_NOI},{n})/(-B{P_UNLEV}+SUM(C{M_K}:INDEX(C{M_K}:{L}{M_K},{n})))",
+        "t_lev_irr": irr_at(P_FLOW, "$B$14"), "t_em": f"(SUM(C{P_FLOW}:{L}{P_FLOW})+{called})/(-B{P_FLOW}+{called})", "t_unlev_irr": irr_at(P_UNLEV, "$B$15"),
+        "t_coc1": f"C{P_CASH}/(-B{P_FLOW}+C{M_EQ})", "t_avg_coc": f"SUM(C{P_CASH}:{L}{P_CASH})/{H}/(-B{P_FLOW}+{called})", "t_cap": f"{uwnoi}/{off}",
+        "t_yoc": f"INDEX(C{P_NOI}:{L}{P_NOI},{n})/(-B{P_UNLEV}-SUM(C{M_SET}:{L}{M_SET})+SUM(C{M_K}:INDEX(C{M_K}:{L}{M_K},{n})))",
     }
     for i, (k, (label, _, kind)) in enumerate(TARGETS.items()):
         r, fmt = PO + 1 + i, MULT if kind == "x" else '0.00%'
@@ -197,7 +213,8 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
              M_R: "Replacement reserves", M_K: "Capital spending", M_BAL: "Loan balance, start of year, per $1 borrowed", M_DS: "Debt service per $1 borrowed",
              M_END: "Loan balance, end of year, per $1 borrowed", M_FDS: "Debt service on a refinance loan ($)", M_FEND: "Refinance loan balance, end of year ($)",
              M_A: "Levered cash flow: fixed part (a)", M_B: "Levered cash flow: per $1 of price (b)", M_C: "Levered cash flow: per $1 of loan (c)",
-             M_UA: "Unlevered cash flow: fixed part"}
+             M_UA: "Unlevered cash flow: fixed part", M_SET: "Capital spending paid from money set aside at closing",
+             M_EQ: "Capital spending paid with new equity that year"}
     for r, label in names.items():
         ws.cell(row=r, column=1, value=label)
     noi1 = ctx.os_vals["income"][0] - ctx.os_vals["expense"][0]  # stored values are the blank-input results, like every other tab
@@ -215,6 +232,8 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
         rate = f"{p}{c}{DB + 13}"
         book.formula(ws, M_R, 3 + i, f"{p}{c}17", 0.0, MONEY)
         book.formula(ws, M_K, 3 + i, f"{p}{c}18", 0.0, MONEY)
+        book.formula(ws, M_SET, 3 + i, f"{p}{c}{CP_SET}", 0.0, MONEY)
+        book.formula(ws, M_EQ, 3 + i, f"{p}{c}{CP_EQ}", 0.0, MONEY)
         book.formula(ws, M_BAL, 3 + i, f"IF(OR({after},{y}>{H}),0,{f'{prev}{M_END}' if i else 1})", 1.0 if y <= 5 else 0.0, small)
         bal = f"{c}{M_BAL}"
         book.formula(ws, M_DS, 3 + i, f"IF({bal}=0,0,IF(OR({am}=0,{y}<={io}),{bal}*{rate},-PMT({rate}/12,{am}*12-12*MAX(0,{y}-1-{io}),{bal})*12))", 0.0, small)
@@ -222,14 +241,14 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
         book.formula(ws, M_FDS, 3 + i, f"IF(AND({after},{y}<={H}),{p}{c}{DB + 15},0)", 0.0, MONEY)
         book.formula(ws, M_FEND, 3 + i, f"IF(AND({after},{y}<={H}),{p}{c}{DB + 18},0)", 0.0, MONEY)
         at_refi, at_sale = f"AND({refi},{y}={ry})", f"AND({y}={H},N({p}$B$8)>0)"
-        cf = f"{c}{M_X}-{c}{M_R}-{c}{M_K}"
+        cf = f"{c}{M_X}-{c}{M_R}-{c}{M_K}+{c}{M_SET}"
         sale = f"IF({at_sale},{nx}{M_X}/{p}$B$8*{keep},0)"
         live = noi1 if y <= 5 else 0.0
         book.formula(ws, M_A, 3 + i, f"IF({y}>{H},0,{cf}-{c}{M_FDS}+IF({at_refi},{p}{c}{DB + 20}+{p}{c}{DB + 21},0)+{sale}-IF({at_sale},{c}{M_FEND},0))", live, MONEY)
         book.formula(ws, M_B, 3 + i, f"IF({y}>{H},0,-{c}{M_S}-IF({at_sale},{nx}{M_S}/{p}$B$8*{keep},0))", 0.0, small)
         book.formula(ws, M_C, 3 + i, f"IF({y}>{H},0,-{c}{M_DS}-IF(OR({at_refi},{at_sale}),{c}{M_END},0))", 0.0, small)
         book.formula(ws, M_UA, 3 + i, f"IF({y}>{H},0,{cf}+{sale})", live, MONEY)
-    fixed = f"N({p}$B$10)+N({p}$B${SU + 3})+N({p}$B${SU + 4})"
+    fixed = f"N({p}$B$10)+N({p}$B${SU + 3})+N({p}$B${SU + 4})+SUM($C${M_SET}:${L}${M_SET})"
     book.formula(ws, M_A, 2, f"-({fixed}+N({p}$B${SU + 2}))", 0.0, MONEY)
     book.formula(ws, M_B, 2, f"-(1+N({p}$B${SU + 5}))", -1.0, small)
     book.formula(ws, M_C, 2, f"1-N({p}$B${SU + 1})", 1.0, small)
@@ -257,18 +276,25 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
     # ---- each target as A + B x price + C x loan = 0
     _header_row(ws, SO, ["Each target: A + B x price + C x loan = 0", "A", "B", "C", "Price, no loan", "Price if LTV sets the loan", "If DSCR does", "If debt yield does", "If your loan does",
                          "Most you can pay"], {1})
+    from .monthly_tab import MONTH_ROW, M_LAST
+
+    def value(row: int, t: str) -> str:
+        """That row's cash flows discounted at t, on the yearly or the monthly cash flows."""
+        r_ = MONTH_ROW[{M_A: "a", M_B: "b", M_C: "c", M_UA: "ua"}[row]]
+        return f"IF({mo},{mc}$B${r_}+NPV((1+{t})^(1/12)-1,{mc}$C${r_}:${M_LAST}${r_}),$B${row}+NPV({t},$C${row}:${L}${row}))"
+
     for i, (k, (label, _, _)) in enumerate(TARGETS.items()):
         r, t = SO + 1 + i, f"$B${T_ROW[k]}"
-        cash = lambda c: f"({c}{M_X}-{c}{M_R}-{c}{M_K}-{c}{M_FDS})"  # noqa: E731
+        cash = lambda c: f"({c}{M_X}-{c}{M_R}-{c}{M_K}+{c}{M_SET}+{c}{M_EQ}-{c}{M_FDS})"  # noqa: E731
         tot = lambda row: f"SUM($C${row}:INDEX($C${row}:${L}${row},{H}))"  # noqa: E731,B023
         A, B, C = {
-            "t_lev_irr": tuple(f"$B${m}+NPV({t},$C${m}:${L}${m})" for m in (M_A, M_B, M_C)),
-            "t_em": tuple(f"SUM($C${m}:${L}${m})+{t}*$B${m}" for m in (M_A, M_B, M_C)),
-            "t_unlev_irr": (f"$B${M_UA}+NPV({t},$C${M_UA}:${L}${M_UA})", f"$B${M_B}+NPV({t},$C${M_B}:${L}${M_B})", "0"),
-            "t_coc1": (f"{cash('$C$')}+{t}*$B${M_A}", f"-$C${M_S}+{t}*$B${M_B}", f"-$C${M_DS}+{t}*$B${M_C}"),
-            "t_avg_coc": (f"({tot(M_X)}-{tot(M_R)}-{tot(M_K)}-{tot(M_FDS)})/{H}+{t}*$B${M_A}", f"-{tot(M_S)}/{H}+{t}*$B${M_B}", f"-{tot(M_DS)}/{H}+{t}*$B${M_C}"),
+            "t_lev_irr": tuple(value(m, t) for m in (M_A, M_B, M_C)),
+            "t_em": (f"SUM($C${M_A}:${L}${M_A})+{called}+{t}*($B${M_A}-{called})", *(f"SUM($C${m}:${L}${m})+{t}*$B${m}" for m in (M_B, M_C))),
+            "t_unlev_irr": (value(M_UA, t), value(M_B, t), "0"),
+            "t_coc1": (f"{cash('$C$')}+{t}*($B${M_A}-$C${M_EQ})", f"-$C${M_S}+{t}*$B${M_B}", f"-$C${M_DS}+{t}*$B${M_C}"),
+            "t_avg_coc": (f"({tot(M_X)}-{tot(M_R)}-{tot(M_K)}+{tot(M_SET)}+{tot(M_EQ)}-{tot(M_FDS)})/{H}+{t}*($B${M_A}-{called})", f"-{tot(M_S)}/{H}+{t}*$B${M_B}", f"-{tot(M_DS)}/{H}+{t}*$B${M_C}"),
             "t_cap": (uw, f"-({s}+{t})", "0"),
-            "t_yoc": (f"INDEX($C${M_X}:${L}${M_X},{n})+{t}*$B${M_UA}-{t}*SUM($C${M_K}:INDEX($C${M_K}:${L}${M_K},{n}))", f"-INDEX($C${M_S}:${L}${M_S},{n})+{t}*$B${M_B}", "0"),
+            "t_yoc": (f"INDEX($C${M_X}:${L}${M_X},{n})+{t}*($B${M_UA}+SUM($C${M_SET}:${L}${M_SET}))-{t}*SUM($C${M_K}:INDEX($C${M_K}:${L}${M_K},{n}))", f"-INDEX($C${M_S}:${L}${M_S},{n})+{t}*$B${M_B}", "0"),
         }[k]
         ws.cell(row=r, column=1, value=label)
         for col, f, fmt in ((2, A, MONEY), (3, B, small), (4, C, small)):
@@ -289,9 +315,9 @@ def offer_tab(book: Book, ctx: Ctx) -> None:
             blank = f'OR({want}="",{cap}="")'
             ws.cell(row=r, column=1, value=f"IRR target {k:+d} step(s), exit cap {kc:+d} step(s)" if k or kc else "Your IRR target and exit cap")
             move = f"(1/{cap}-1/{p}$B$8)/(1+{want})^{H}"
-            book.formula(ws, r, 2, f'IF({blank},"",$B${M_A}+NPV({want},$C${M_A}:${L}${M_A})+{sale_x}*{move})', "", MONEY)
-            book.formula(ws, r, 3, f'IF({blank},"",$B${M_B}+NPV({want},$C${M_B}:${L}${M_B})-{sale_s}*{move})', "", small)
-            book.formula(ws, r, 4, f'IF({blank},"",$B${M_C}+NPV({want},$C${M_C}:${L}${M_C}))', "", small)
+            book.formula(ws, r, 2, f'IF({blank},"",{value(M_A, want)}+{sale_x}*{move})', "", MONEY)
+            book.formula(ws, r, 3, f'IF({blank},"",{value(M_B, want)}-{sale_s}*{move})', "", small)
+            book.formula(ws, r, 4, f'IF({blank},"",{value(M_C, want)})', "", small)
             _prices(book, ws, r, blank)
             book.formula(ws, top + 1 + i, 2 + j, f'IF(N($J{r})<=0,"",$J{r})', "", MONEY, bold=k == 0 and kc == 0)
     ws.freeze_panes = "A5"

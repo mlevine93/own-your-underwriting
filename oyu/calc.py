@@ -89,8 +89,8 @@ def _pmt(r: float, n: float, pv: float, fv: float = 0.0) -> float:
     return -(pv * g + fv) * r / (g - 1)
 
 
-def _irr(vals: list) -> float:
-    v = irr([float(x) for x in vals])
+def _irr(vals: list, guess: float = 0.1) -> float:
+    v = irr([float(x) for x in vals], guess)
     if v is None:
         raise CalcError("#NUM!")
     return v
@@ -156,12 +156,27 @@ class Calc:
                 if u not in self.dirty:
                     self.dirty.add(u)
                     todo.append(u)
-        for sheet, ref in self.dirty:
+        for sheet, ref in self._in_order():
             v = self.value(sheet, ref)
             self.book.cache[sheet][ref] = "" if isinstance(v, CalcError) else v
             if isinstance(v, CalcError):
                 raise Unsupported(f"{sheet}!{ref} works out to {v}")
         return len(self.dirty)
+
+    def _in_order(self) -> list[tuple[str, str]]:
+        """The changed formulas, each after the ones it reads, so a 120-month chain doesn't nest 120 deep."""
+        out, seen = [], set()
+        for start in self.dirty:
+            stack = [(start, False)]
+            while stack:
+                key, ready = stack.pop()
+                if ready:
+                    out.append(key)
+                elif key not in seen:
+                    seen.add(key)
+                    stack.append((key, True))
+                    stack += [(d, False) for d in self._compile(*key)[1] if d in self.dirty and d not in seen]
+        return out
 
     # ---- formulas
     def _compile(self, sheet: str, ref: str) -> tuple[Callable[[], Any], set]:
@@ -365,7 +380,7 @@ class _Parser:
             "N": n, "IFERROR": iferror, "SUM": lambda: sum(nums()), "MIN": lambda: min(nums(), default=0.0), "MAX": lambda: max(nums(), default=0.0),
             "COUNT": lambda: sum(isinstance(v, (int, float)) and not isinstance(v, bool) for f in a for v in _as_list(f())),
             "ABS": lambda: abs(_num(a[0]())), "INT": lambda: float(_num(a[0]()) // 1), "ROUND": rounded, "INDEX": index, "MATCH": match,
-            "IRR": lambda: _irr(nums()), "NPV": lambda: npv(_num(a[0]()), [0.0, *_flat([f() for f in a[1:]])]),
+            "IRR": lambda: _irr(_flat([a[0]()]), _num(a[1]()) if len(a) > 1 else 0.1), "NPV": lambda: npv(_num(a[0]()), [0.0, *_flat([f() for f in a[1:]])]),
             "PMT": lambda: _pmt(*rn()), "PV": pv, "FV": fv,
         }
         if name not in table:
