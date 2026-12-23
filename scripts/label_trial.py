@@ -25,40 +25,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from oyu.coa import CATEGORIES, classify  # noqa: E402
+from oyu import labels_ai  # noqa: E402
+from oyu.coa import classify  # noqa: E402
+from oyu.labels_ai import CHOICES, MAX_TOKENS, request  # noqa: E402
 from oyu.readers import Cell  # noqa: E402
 from oyu.rentroll import (  # noqa: E402
-    RENT_CHARGE_CODES,
-    SUBSIDY_CHARGE_CODES,
     _match_columns,
-    _norm,
     _status,
-    is_concession_code,
+    charge_kind,
 )
 
 LABELS = ROOT / "tests" / "fixtures" / "labels" / "labels.csv"
-MODEL = "claude-opus-5-6"
 PRICE_IN, PRICE_OUT = 4.00, 20.00  # dollars per million tokens, Claude API price list, Dec 2026
-MAX_TOKENS = 16000
 KINDS = {"t12": "T-12 lines", "status": "Unit statuses", "charge": "Charge codes", "header": "Column headers"}
-FIELDS = {
-    "unit": "unit number", "floorplan": "floorplan or unit type", "sqft": "square feet", "market_rent": "market or asking rent",
-    "rent": "in-place rent the resident pays", "status": "occupancy status", "tenant": "resident name", "lease_start": "lease start",
-    "lease_end": "lease end", "move_in": "move-in date", "balance": "balance owed", "none": "none of these",
-}
-CHOICES: dict[str, dict[str, str]] = {
-    "t12": {k: n for k, n, _ in CATEGORIES if not k.startswith("unmapped")},
-    "status": {"occupied": "someone lives there now", "vacant": "empty, a normal rentable unit", "non_revenue": "model, office, employee or down unit"},
-    "charge": {"rent": "apartment rent, including rent a housing program pays", "concession": "a discount off rent",
-               "other": "any other monthly charge"},
-    "header": FIELDS,
-}
-ASK = {
-    "t12": "These are line names from the operating statements of apartment properties, each with the section it sits in. Sort each into one category.",
-    "status": "These are values from the unit status column of apartment rent rolls. Say what each means for the unit today.",
-    "charge": "These are charge codes from apartment rent rolls that list each lease charge. Say what each charge is.",
-    "header": "These are column headers from apartment rent rolls, grouped by the rent roll they came from. Say what each column holds.",
-}
 
 
 def load() -> list[dict]:
@@ -85,8 +64,8 @@ def rules(rows: list[dict]) -> list[str | None]:
             s = _status(r["label"])
             out.append(None if s == "unknown" else s)
         elif r["kind"] == "charge":
-            n = _norm(r["label"])
-            out.append("concession" if is_concession_code(r["label"]) else "rent" if n in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES else "other")
+            k = charge_kind(r["label"])
+            out.append("rent" if k == "subsidy" else k)
         else:
             f = found[r["group"]].get(r["label"])
             f = "none" if f == "charge_amount" else f  # a total-charges column isn't one of the trial's choices
@@ -99,18 +78,8 @@ def grade(row: dict, answer: str | None) -> str:
 
 
 def question(rows: list[dict], kind: str) -> str:
-    """The whole prompt for one kind of label. The answer key and the rules' answers are never in it."""
-    lines = [ASK[kind], "", "Choices:"]
-    lines += [f"- {k}: {d}" for k, d in CHOICES[kind].items()]
-    lines += ["", "Answer every label by its number. Set sure to false when the words alone don't settle it; a person will then be asked.", "", "Labels:"]
-    lines += [f"{i}. {r['label']}" + (f"  [{r['group']}]" if r["group"] else "") for i, r in enumerate(rows) if r["kind"] == kind]
-    return "\n".join(lines)
-
-
-def schema(kind: str) -> dict:
-    item = {"type": "object", "additionalProperties": False, "required": ["number", "answer", "sure"],
-            "properties": {"number": {"type": "integer"}, "answer": {"type": "string", "enum": list(CHOICES[kind])}, "sure": {"type": "boolean"}}}
-    return {"type": "object", "additionalProperties": False, "required": ["answers"], "properties": {"answers": {"type": "array", "items": item}}}
+    """The prompt the app uses for one kind of label. The answer key and the rules' answers are never in it."""
+    return labels_ai.question([(i, r["label"], r["group"]) for i, r in enumerate(rows) if r["kind"] == kind], kind)
 
 
 def read_answers(rows: list[dict], items: list[dict]) -> list[str | None]:
@@ -133,11 +102,7 @@ def ask_claude(rows: list[dict], client, budget: dict) -> list[dict]:
         worst = (len(prompt) * PRICE_IN + MAX_TOKENS * PRICE_OUT) / 1e6  # at most one token per character
         if budget["spent"] + worst > budget["max"]:
             raise SystemExit(f"Stopped at ${budget['spent']:.2f}: the next request could pass the ${budget['max']:.2f} limit.")
-        resp = client.beta.messages.create(
-            model=MODEL, max_tokens=MAX_TOKENS, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema(kind)}},
-            messages=[{"role": "user", "content": prompt}],
-        )
+        resp = request(prompt, kind, client)
         budget["spent"] += (resp.usage.input_tokens * PRICE_IN + resp.usage.output_tokens * PRICE_OUT) / 1e6
         budget["models"].add(resp.model)
         if resp.stop_reason != "end_turn":

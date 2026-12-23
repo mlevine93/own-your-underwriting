@@ -17,6 +17,7 @@ from datetime import date, datetime
 from . import scanfix
 from .header import find_property_name
 from .model import Flag, Metric, Result
+from .coa import DEFAULT_MAPPING, UNIT_STATUSES, Mapping, normalize_label
 from .readers import Cell, Grid, excel_serial_date, parse_date
 from .thresholds import current
 
@@ -83,6 +84,14 @@ CONCESSION_CODE_WORDS = ("concession", "concessions", "concess", "conc", "specia
 def is_concession_code(code: str) -> bool:
     padded = f" {_norm(code)} "
     return any(f" {w} " in padded for w in CONCESSION_CODE_WORDS)
+
+
+def charge_kind(code: str, known: dict[str, str] | None = None) -> str:
+    """rent, subsidy (rent a housing program pays), concession or other. `known` = charge codes from the mapping file."""
+    if known and normalize_label(code) in known:
+        return known[normalize_label(code)]
+    n = _norm(code)
+    return "rent" if n in RENT_CHARGE_CODES else "subsidy" if n in SUBSIDY_CHARGE_CODES else "concession" if is_concession_code(code) else "other"
 
 
 # Subsidy / affordable programs, matched as whole words or phrases in a subsidy column, a status, or a charge code.
@@ -191,6 +200,7 @@ class Unit:
     date_issue: str = ""  # plain-English lease date problem found by _lease_date_checks ("" = none)
     finish: str = ""  # "Renovated" or "Classic" from a finish column or a plain word in the floorplan name; "" = not shown
     finish_ref: str = ""
+    charge_words: dict[str, str] = field(default_factory=dict, repr=False)  # charge codes the mapping file explains
 
     @property
     def subsidized(self) -> bool:
@@ -198,8 +208,7 @@ class Unit:
 
     @property
     def other_charges(self) -> float:
-        return sum(a for c, a, _ in self.charges
-                   if _norm(c) not in RENT_CHARGE_CODES and _norm(c) not in SUBSIDY_CHARGE_CODES and not is_concession_code(c))
+        return sum(a for c, a, _ in self.charges if charge_kind(c, self.charge_words) == "other")
 
     @property
     def effective_rent(self) -> float | None:
@@ -219,12 +228,17 @@ class RentRoll:
     as_of_source: str = ""  # plain English: where the as-of date came from
     property_name: tuple[str, str] | None = None  # (name as printed, cell ref) from the title rows; None if not printed
     bed_mix: list[dict] = field(default_factory=list)  # units by bedroom count (empty when no unit shows one)
+    headers: list[tuple[str, str, str | None]] = field(default_factory=list)  # (header text, cell, the field we read it as)
 
 
-def _match_columns(row: list[Cell]) -> dict[str, int]:
+def _match_columns(row: list[Cell], known: dict[str, str] | None = None) -> dict[str, int]:
+    """Field -> column. `known` = headers from the mapping file; they go first. Two columns it calls the same field
+    settle nothing, so our rules pick between them."""
     headers = {i: _norm(c.text) for i, c in enumerate(row) if c.text}
-    found: dict[str, int] = {}
-    used: set[int] = set()
+    said = {i: known[n] for i in headers if known and (n := normalize_label(row[i].text)) in known}
+    fields = list(said.values())
+    found: dict[str, int] = {f: i for i, f in said.items() if f != "none" and fields.count(f) == 1}
+    used: set[int] = set(found.values()) | {i for i, f in said.items() if f == "none"}
     for exact in (True, False):
         for f in FIELD_ORDER:
             if f in found:
@@ -287,7 +301,7 @@ def _combine_header_rows(top: list[Cell], bottom: list[Cell], carry_labels: bool
     return out
 
 
-def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | None:
+def _find_header(grid: Grid, known: dict[str, str] | None = None) -> tuple[int, int, dict[str, int], list[Cell]] | None:
     """Return (header row index, rows the header takes, column map, header cells)."""
     best: tuple[int, int, dict[str, int], list[Cell]] | None = None
     for r, row in enumerate(grid[:40]):
@@ -301,7 +315,7 @@ def _find_header(grid: Grid) -> tuple[int, int, dict[str, int], list[Cell]] | No
             if combined is not None:
                 candidates.append((2, combined))
         for height, cells in candidates:
-            cols = _match_columns(cells)
+            cols = _match_columns(cells, known)
             if "unit" not in cols:
                 continue
             if best is None or len(cols) > len(best[2]):
@@ -440,9 +454,9 @@ def _scan_charge_fix(u: Unit, tc: Cell, got: float, page_text: dict[str, str]) -
     return (u.unit, code, page_text.get(ref, ""), v, ref)
 
 
-def _row_rent_charge(row: list[Cell], cols: dict[str, int]) -> bool:
+def _row_rent_charge(row: list[Cell], cols: dict[str, int], known: dict[str, str] | None = None) -> bool:
     code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
-    return bool(code_cell is not None and _norm(code_cell.text) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES and amt_cell is not None and (amt_cell.number or 0) > 0)
+    return bool(code_cell is not None and charge_kind(code_cell.text, known) in ("rent", "subsidy") and amt_cell is not None and (amt_cell.number or 0) > 0)
 
 
 def _get(row: list[Cell], cols: dict[str, int], f: str) -> Cell | None:
@@ -523,14 +537,14 @@ def _unit_rows_under(grid: Grid, found: tuple) -> int:
     return n
 
 
-def pick_sheet(grids: Iterable[Grid]) -> Grid:
+def pick_sheet(grids: Iterable[Grid], known: dict[str, str] | None = None) -> Grid:
     """The first sheet with a rent roll header and at least two unit rows under it, so a cover, notes or
     property-summary sheet in front is skipped. Falls back to the first sheet with a header, then the first sheet."""
     first: Grid | None = None
     with_header: Grid | None = None
     for grid in grids:
         first = grid if first is None else first
-        found = _find_header(grid)
+        found = _find_header(grid, known)
         if not found:
             continue
         with_header = grid if with_header is None else with_header
@@ -981,12 +995,17 @@ def _lease_date(cell: Cell | None, field: str, serial_dates: dict[str, list[Cell
     return parse_date(cell.text)
 
 
-UNIT_STATUSES = ("occupied", "vacant", "non_revenue")
-
-
-def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str, str] | None = None) -> RentRoll:
+def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str, str] | None = None,
+                    mapping: Mapping | None = None) -> RentRoll:
     """unit_status: statuses set by hand on the review screen, unit name -> occupied / vacant / non_revenue.
-    They win over the file's status word, and each one is listed on the Flags tab."""
+    They win over the file's status word, and each one is listed on the Flags tab.
+    mapping: what the user's mapping file says statuses, charge codes and column headers mean; it wins over our rules."""
+    words = (mapping or DEFAULT_MAPPING).words
+    charge_words = words["charge"]
+
+    def read_status(text: str) -> str:
+        return words["status"].get(normalize_label(text)) or _status(text)
+
     unit_status = dict(unit_status or {})
     for k, v in unit_status.items():
         if v not in UNIT_STATUSES:
@@ -994,7 +1013,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
     result = Result()
     flags = result.flags
     hi, lo = current()["rr_rent_high_multiple"], current()["rr_rent_low_multiple"]  # rent vs market typo check (oyu/thresholds.py)
-    found = _find_header(grid)
+    found = _find_header(grid, words["header"])
     if not found:
         raise ValueError(
             "Couldn't find the rent roll header row. Expected a row with a Unit column plus at least two of: "
@@ -1106,7 +1125,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             continue
         if unit_cell is None or unit_cell.is_empty:
             st = _get(row, cols, "status")
-            if st is not None and any(w in _norm(st.text) for w in FUTURE_WORDS) and _status(st.text) == "unknown":
+            if st is not None and any(w in _norm(st.text) for w in FUTURE_WORDS) and read_status(st.text) == "unknown":
                 after_future_row = True  # an applicant line under the unit: its charges aren't the unit's
                 continue
             code_cell, amt_cell = _get(row, cols, "charge_code"), _get(row, cols, "charge_amount")
@@ -1130,7 +1149,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             skipped_future += 1
             continue
         row_status = _get(row, cols, "status")
-        if row_status is not None and any(w in _norm(row_status.text) for w in FUTURE_WORDS) and _status(row_status.text) == "unknown":
+        if row_status is not None and any(w in _norm(row_status.text) for w in FUTURE_WORDS) and read_status(row_status.text) == "unknown":
             skipped_future += 1
             after_future_row = True
             flags.append(Flag("info", "rent_roll", f"Unit {uid}: '{row_status.text}' row is a future resident or applicant, not counted as a unit.", row_status.ref))
@@ -1169,7 +1188,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             status = unit_status.pop(uid)
             flags.append(Flag("info", "rent_roll", f"Unit {uid}: status set to {status.replace('_', '-')} on the review screen (the file says '{raw_status or 'nothing'}').", st_cell.ref if st_cell else unit_cell.ref))
         elif st_cell is not None:
-            status = _status(raw_status)
+            status = read_status(raw_status)
             if status == "unknown" and scanned:
                 status, near = _status_near(raw_status)
                 if near:
@@ -1181,7 +1200,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
             if from_name in ("vacant", "non_revenue"):
                 status = from_name
             else:
-                status = "occupied" if (rent or 0) > 0 or (multi_charge and _row_rent_charge(row, cols)) or tenant.lower() not in ("", "vacant") else "vacant"
+                status = "occupied" if (rent or 0) > 0 or (multi_charge and _row_rent_charge(row, cols, charge_words)) or tenant.lower() not in ("", "vacant") else "vacant"
 
         fp_cell = _get(row, cols, "floorplan")
         u = Unit(
@@ -1200,6 +1219,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                   "lease_start": ls_cell.ref if ls_cell is not None else "", "lease_end": le_cell.ref if le_cell is not None else ""},
             month_to_month=bool(le_cell and lease_end is None and _norm(le_cell.text) in MTM_WORDS),
         )
+        u.charge_words = charge_words
         units.append(u)
         u.lease_state = _lease_state(raw_status, status)
         _read_beds(u, row, cols, fp_cell, flags)
@@ -1280,7 +1300,7 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         hap_units = []
         respelled: list[tuple[str, str, str]] = []  # (unit, code as read, ref): scan misreads of "rent"
         for u in units:
-            if scanned and u.charges and not any(_norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES for c, _, _ in u.charges):
+            if scanned and u.charges and not any(charge_kind(c, charge_words) in ("rent", "subsidy") for c, _, _ in u.charges):
                 # OCR reads "rent" as "rem", "ren" or "tent". Only the unit's first charge, only its biggest one, and only
                 # a near-spelling of "rent": then it's rent, and every one is listed. Anything else stays unread.
                 c0, a0, r0 = u.charges[0]
@@ -1288,14 +1308,14 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                         difflib.SequenceMatcher(None, _norm(c0), "rent").ratio() >= 0.5:
                     u.charges[0] = ("rent", a0, r0)
                     respelled.append((u.unit, c0, r0))
-            sub_charges = [(c, ref) for c, _, ref in u.charges if _norm(c) in SUBSIDY_CHARGE_CODES]
+            sub_charges = [(c, ref) for c, _, ref in u.charges if charge_kind(c, charge_words) == "subsidy"]
             if sub_charges:
                 hap_units.append(u.unit)
                 if not u.subsidy:
                     u.subsidy, u.subsidy_ref = f"Charge code: {sub_charges[0][0]}", sub_charges[0][1]
-            rent_charges = [a for c, a, _ in u.charges if _norm(c) in RENT_CHARGE_CODES | SUBSIDY_CHARGE_CODES]
+            rent_charges = [a for c, a, _ in u.charges if charge_kind(c, charge_words) in ("rent", "subsidy")]
             u.rent = sum(rent_charges) if rent_charges else None
-            conc_charges = [(a, ref) for c, a, ref in u.charges if is_concession_code(c)]
+            conc_charges = [(a, ref) for c, a, ref in u.charges if charge_kind(c, charge_words) == "concession"]
             if conc_charges and sum(a for a, _ in conc_charges):
                 u.concession, u.concession_ref = abs(sum(a for a, _ in conc_charges)), conc_charges[0][1]
             if u.charges:
@@ -1310,12 +1330,12 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                               f"{f' and {len(respelled) - 12} more' if len(respelled) > 12 else ''}. Check them against the report.", respelled[0][2]))
         if hap_units:
             flags.append(Flag("info", "rent_roll", f"Housing-program charges (HAP / subsidy codes) counted as rent, added to the resident's rent charge, on {len(hap_units)} unit(s): {', '.join(hap_units)}."))
-        conc_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if is_concession_code(c)})
+        conc_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if charge_kind(c, charge_words) == "concession"})
         if conc_codes:
             flags.append(Flag("info", "rent_roll", f"Charge codes read as concessions (a discount off rent, not rent and not other charges): {', '.join(conc_codes)}."))
-        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if not is_concession_code(c)} - RENT_CHARGE_CODES - SUBSIDY_CHARGE_CODES)
+        other_codes = sorted({_norm(c) for u in units for c, _, _ in u.charges if charge_kind(c, charge_words) == "other"})
         if other_codes:
-            flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, add it to RENT_CHARGE_CODES."))
+            flags.append(Flag("info", "rent_roll", f"Charge codes counted as other charges, not rent: {', '.join(other_codes)}. If one of these is base rent, say so in a mapping file (oyu --export-mapping) with a row like charge,{other_codes[0]},rent."))
     _concession_flags(units, cols, columns, header_row, conc_signs, flags)
     if finish_unknown:
         c = finish_unknown[0]
@@ -1544,4 +1564,4 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
         flags.append(Flag("info", "rent_roll", "No bedroom count in the floorplan names or a beds column, so there's no bedroom mix. The floorplan mix is still on the Unit Mix tab."))
 
     return RentRoll(units, columns, grid[h_idx][0].ref if grid[h_idx] else "", result, unit_mix, expirations, as_of, as_of_source,
-                    find_property_name(grid, h_idx), bed_mix)
+                    find_property_name(grid, h_idx), bed_mix, [(c.text, c.ref, {i: f for f, i in cols.items()}.get(n)) for n, c in enumerate(header_row) if c.text])

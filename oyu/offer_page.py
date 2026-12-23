@@ -127,7 +127,7 @@ async function why(r) { const t = await r.text(); try { const d = JSON.parse(t).
 
 async function open() {
   if (!f.elements.t12.files[0]) { statusEl.textContent = 'Pick the T-12 first: the offer is built on its income and expenses.'; return; }
-  try { S = await (await post('/api/offer/start', null, statusEl)).json(); } catch (e) { return; }
+  try { await sortWords(statusEl); S = await (await post('/api/offer/start', null, statusEl)).json(); } catch (e) { return; }
   hiddenEls = [...main.children].filter(x => x !== box && x.id !== 'of-tip' && x.tagName !== 'FOOTER' && !x.classList.contains('hidden') && !x.classList.contains('brand') && !x.classList.contains('topbar'));
   hiddenEls.forEach(x => x.classList.add('hidden')); box.classList.remove('hidden'); main.classList.add('wide');
   inp = {}; src = {}; picked = {}; stash = {}; view = 'year'; viewYear = 1; price = null; last = null; cases = []; ranges = {}; $('of-price').value = ''; $('of-range-out').replaceChildren(); $('of-dl').textContent = ''; drawCases();

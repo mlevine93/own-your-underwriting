@@ -26,6 +26,9 @@ def main(argv: list[str] | None = None) -> int:
                    "The PDF is sent to Anthropic's API. Every value must quote its page, checked by code; unchecked values are warnings, not used")
     p.add_argument("--docs-ai", action="store_true", help="Also let Claude read the tax bill / insurance quote / loan quote (scanned ones too) with your own "
                    "Anthropic API key. Each PDF is sent to Anthropic's API. Same page + quote check as --om-ai; the rules reader wins")
+    p.add_argument("--labels-ai", action="store_true", help="Let Claude sort the words (T-12 line names, unit statuses, charge codes, column headers) with your own Anthropic API key. "
+                   "Only those words are sent to Anthropic's API: no dollars, unit numbers, names or files. Code still does every number. "
+                   "Add --export-mapping FILE to keep the answers, so the next deal doesn't ask again")
     p.add_argument("--ar", type=Path, help="A/R aging / delinquency report (.xlsx, .csv or text .pdf): an AR Aging tab, each current resident checked against the rent roll balance")
     p.add_argument("--om", type=Path, help="Offering memo or broker package (text .pdf): its facts and financial summary go on a Broker vs Actual tab")
     p.add_argument("--market-address", metavar="ADDRESS", help="Pull free public market data (Census, BLS, HUD, FRED) for this address onto a Market tab. "
@@ -40,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fill-map", type=Path, metavar="CSV", help="Which cell gets which number: sheet,cell,key[,rows]. Not needed if your template has an OYU Map sheet or names its input cells oyu_<key>")
     p.add_argument("--suggest-map", type=Path, metavar="TEMPLATE", help="Draft a fill map from your template's own labels and write it as a CSV (to --out, or '<template> map (draft).csv'), then exit. Check it, then use it with --fill-map")
     p.add_argument("--overwrite-formulas", action="store_true", help="With --fill: also write into mapped cells that hold a formula (default: skip them)")
-    p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit")
+    p.add_argument("--export-mapping", type=Path, metavar="FILE", help="Write the mapping in use (built-in rules, or --mapping) to FILE and exit. With --labels-ai, run the deal and write it with Claude's answers added")
     p.add_argument("--inputs", type=Path, metavar="CSV", help="Your underwriting inputs and return targets (key,value; see --export-inputs). Types them into the workbook, "
                    "solves the most you can pay and prints the offer (docs/OFFER.md)")
     p.add_argument("--export-inputs", type=Path, metavar="FILE", help="Write a blank inputs file with every input explained, to FILE and exit")
@@ -59,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {a.export_thresholds}. Change a value in Excel, then pass it back with --thresholds.")
         return 0
     mapping = load_mapping(a.mapping.read_bytes(), a.mapping.name) if a.mapping else DEFAULT_MAPPING
-    if a.export_mapping:
+    if a.export_mapping and not a.labels_ai:
         a.export_mapping.write_text(mapping.to_csv())
         print(f"Wrote {a.export_mapping}. Edit it in Excel, then pass it back with --mapping.")
         return 0
@@ -107,6 +110,10 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--docs-ai reads the files given with --tax-bill, --insurance-quote or --loan-quote; add one")
     if a.market_address and a.market_county:
         p.error("give --market-address or --market-county, not both")
+    if a.labels_ai:
+        from .labels_ai import SENT
+
+        print(f"Claude is sorting the words. {SENT}", file=sys.stderr)
     market = None
     if a.market_address or a.market_county:
         from .market import Http, default_cache_dir, fetch_market
@@ -130,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
             om=(a.om.read_bytes(), a.om.name) if a.om else None,
             om_ai=a.om_ai,
             docs_ai=a.docs_ai,
+            labels_ai=a.labels_ai,
             docs=[(f.read_bytes(), f.name, kind) for f, kind in ((a.tax_bill, "tax"), (a.insurance_quote, "insurance"), (a.loan_quote, "loan")) if f],
             ar=(a.ar.read_bytes(), a.ar.name) if a.ar else None,
             market=market,
@@ -139,6 +147,11 @@ def main(argv: list[str] | None = None) -> int:
         # A plain message, not a Python traceback: most users aren't developers.
         print(f"oyu: {e}", file=sys.stderr)
         return 2
+    if a.labels_ai and a.export_mapping:
+        from .labels_ai import learn
+
+        a.export_mapping.write_text(learn(mapping, report.labels or []).to_csv())
+        print(f"Wrote {a.export_mapping}: your mapping with the words sorted on this deal. Pass it back with --mapping.")
     if a.fill:
         from .fill import deal_values, fill_template, load_fill_map
 

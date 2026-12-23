@@ -43,6 +43,8 @@ Everything the self-hosted web app does, on your computer:
 - Optional AI reader for offering memos and quotes (command line only, your own Anthropic API key):
   `OwnYourUnderwriting.exe rent-roll.xlsx t12.xlsx --om om.pdf --om-ai`. The PDF is sent to Anthropic's API
   when you use it. Every value must quote its page, checked by code. Without a key it stops and sends nothing.
+- Let Claude sort the words (off by default, your own Claude API key): tick it on the page and paste your key. Only line
+  names, statuses, charge codes and column headers are sent to Anthropic's API. The key is used for that page and never saved.
 
 ## Uninstall
 

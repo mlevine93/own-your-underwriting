@@ -149,7 +149,13 @@ oyu --export-mapping my-mapping.csv     # the built-in rules, as a CSV you can e
 oyu --t12 t12.xlsx --mapping my-mapping.csv --out underwriting.xlsx
 ```
 
-A mapping file has three columns: `type,match,category`. `line` rows map one line item by name, `account` rows map an account code, and `keyword` / `below_line` rows are matching rules checked top to bottom. If your file has keyword rows, they replace the built-in ones. The built-in rules live in [`oyu/coa.py`](oyu/coa.py).
+### Let Claude sort the words (optional)
+
+Off unless you turn it on, self-host only, with your own Claude API key. Tick "Let Claude sort the words" on the web page, or add `--labels-ai`. Claude reads the T-12 line names, unit statuses, charge codes and column headers, and says what each means. Only those words are sent to Anthropic's API, as printed: no dollar amounts, unit numbers, resident names or files. Your mapping file always wins, our rules back Claude up, and code still does every number and tie-out. Each answer that changes what our rules said gets a warning. Anything Claude isn't sure of, or that would change NOI (moving a line between income and expenses, one-time, below NOI), waits for you to pick. If Claude can't run, the deal runs on our rules and says so.
+
+Download your mapping file afterwards (or `--labels-ai --export-mapping my-mapping.csv`) and use it on the next deal: words it answers aren't sent again.
+
+A mapping file has three columns: `type,match,category`. `line` rows map one line item by name (`income_line` / `expense_line` only in that section), `status`, `charge` and `header` rows say what a rent roll word means (`status,turnkey,vacant`, `charge,resapt,rent`, `header,street rate,market_rent`), `account` rows map an account code, and `keyword` / `below_line` rows are matching rules checked top to bottom. If your file has keyword rows, they replace the built-in ones. The built-in rules live in [`oyu/coa.py`](oyu/coa.py).
 
 ## PDFs
 

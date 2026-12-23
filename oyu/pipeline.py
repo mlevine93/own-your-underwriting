@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from .coa import Mapping
+from .coa import DEFAULT_MAPPING, Mapping
 from .model import Flag, Metric
 from .readers import read_grid, read_sheets
 from .reconcile import Check, reconcile
@@ -29,6 +29,7 @@ class Report:
     om: object | None = None  # an offering memo read by oyu/om.py (OfferingMemo), shown on the Broker vs Actual tab
     docs: list = field(default_factory=list)  # tax bills, insurance and loan quotes (oyu/intake.py), on the Quotes and Bills tab
     ar: object | None = None  # an A/R aging read by oyu/ar.py (Aging), shown on the A/R Aging tab
+    labels: list | None = None  # words sorted by Claude (oyu/labels_ai.py), and what we did with each; None = not asked
     market: object | None = None  # public market data (oyu/market.py Market) and/or a firm's market file, on the Market tab
 
     @property
@@ -66,9 +67,16 @@ def process(
     ar: tuple[bytes, str] | None = None,
     market=None,
     market_file: tuple[bytes, str] | None = None,
+    labels_ai: bool = False,
+    label_answers: list[dict] | None = None,
 ) -> Report:
+    """labels_ai: let Claude sort the words in the files (oyu/labels_ai.py). label_answers: words already sorted for
+    this deal, so they aren't asked again; they apply with labels_ai off too."""
     with using(thresholds) as th:
-        report = _process(rent_roll, t12, as_of, mapping, unit_status)
+        if labels_ai or label_answers:
+            report = _process_sorted(rent_roll, t12, as_of, mapping, unit_status, labels_ai, label_answers or [], ai_client)
+        else:
+            report = _process(rent_roll, t12, as_of, mapping, unit_status)
     report.thresholds = th
     with using(th):  # the OM / quote / A/R checks read thresholds too (e.g. om_tax_reassess_share)
         if om:
@@ -87,13 +95,45 @@ def process(
 
 
 def _process(rent_roll, t12, as_of, mapping, unit_status) -> Report:
+    report = process_grids(*_grids(rent_roll, t12, mapping), as_of, mapping, unit_status)
+    report.inputs = _fingerprints(rent_roll, t12)
+    return report
+
+
+def _process_sorted(rent_roll, t12, as_of, mapping, unit_status, ask: bool, answers: list[dict], client) -> Report:
+    """Our rules read the deal first. Claude sorts the words, then the same code runs again with its answers as a
+    mapping, so every number is still computed and tied out by code."""
+    from . import labels_ai as ai
+
+    mapping = mapping or DEFAULT_MAPPING
+    grids = _grids(rent_roll, t12, mapping)
+    report = process_grids(*grids, as_of, mapping, unit_status)
+    here = {ai._key(w): w for w in ai.collect(report, mapping, set(unit_status or {}))}
+    answers = [a for a in answers if ai._key(a) in here]  # only words in these files that the mapping doesn't answer
+    known, failed = {ai._key(a) for a in answers}, ""
+    if ask:
+        try:
+            answers = answers + ai.sort_words([w for k, w in here.items() if k not in known], client)
+        except ai.LabelsAiError as e:
+            failed = str(e)
+    if any(a["by"] != "rules" for a in answers):
+        report = process_grids(*grids, as_of, ai.learn(mapping, answers, changes_only=True), unit_status)
+    order = {"error": 0, "warning": 1, "info": 2}
+    report.flags = sorted(report.flags + ai.flags(answers, failed), key=lambda f: order.get(f.severity, 3))
+    report.labels = answers
+    report.inputs = _fingerprints(rent_roll, t12)
+    return report
+
+
+def _grids(rent_roll, t12, mapping) -> tuple:
     if not rent_roll and not t12:
         raise ValueError("Upload a rent roll, a T-12, or both.")
-    rr_grid = pick_sheet(read_sheets(*rent_roll)) if rent_roll else None
-    t12_grid = read_grid(*t12) if t12 else None
-    report = process_grids(rr_grid, t12_grid, as_of, mapping, unit_status)
-    report.inputs = [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
-    return report
+    return (pick_sheet(read_sheets(*rent_roll), (mapping or DEFAULT_MAPPING).words["header"]) if rent_roll else None,
+            read_grid(*t12) if t12 else None)
+
+
+def _fingerprints(rent_roll, t12) -> list[tuple[str, str, str, int]]:
+    return [(role, f[1], hashlib.sha256(f[0]).hexdigest(), len(f[0])) for role, f in (("Rent roll", rent_roll), ("T-12", t12)) if f]
 
 
 def process_grids(rr_grid, t12_grid, as_of=None, mapping=None, unit_status=None, rr_name: tuple[str, str] | None = None,
@@ -102,7 +142,7 @@ def process_grids(rr_grid, t12_grid, as_of=None, mapping=None, unit_status=None,
     rr_name / t12_name: the property name and its cell when the caller knows it better than the title rows (a
     'Property:' heading). Thresholds come from the caller's `using()` block. Report.inputs is left for the caller."""
     flags: list[Flag] = []
-    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status) if rr_grid is not None else None
+    rr = parse_rent_roll(rr_grid, as_of=as_of, unit_status=unit_status, mapping=mapping) if rr_grid is not None else None
     if rr is not None and rr_name:
         rr.property_name = rr_name
     units = len(rr.units) if rr else None
