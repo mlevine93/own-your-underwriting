@@ -171,3 +171,22 @@ def test_every_formula_recalculates_on_a_six_month_statement():
             if want != got:
                 wrong.append((title, ref, want, got))
     assert not wrong, wrong[:10]
+
+
+def test_offer_on_a_six_month_statement_starts_from_t6_annualized(tmp_path, capsys):
+    # Going-in cap 6% on NOI (T-6 annualized) 92,400 (worked out at the top): 92,400 / 0.06 = 1,540,000.
+    # Year 1 NOI with no growth typed is the same 92,400, and the screen says the start is a short statement.
+    from oyu import cli
+    (tmp_path / "t6.csv").write_bytes(csv(T6))
+    assert cli.main(["--export-inputs", str(tmp_path / "in.csv")]) == 0
+    (tmp_path / "in.csv").write_text((tmp_path / "in.csv").read_text().replace("t_cap,,", "t_cap,6%,"))
+    capsys.readouterr()
+    assert cli.main(["--t12", str(tmp_path / "t6.csv"), "--inputs", str(tmp_path / "in.csv"), "--out", str(tmp_path / "o.xlsx")]) == 0
+    out = capsys.readouterr().out
+    assert "Offer: $1,540,000" in out and "Set by: Going-in cap rate" in out
+    assert "shorter than 12 months" in out and "T-6 annualized" in out
+    ws = load_workbook(tmp_path / "o.xlsx", data_only=True)["Offer Price"]
+    rows = {r[0]: r[1:] for r in ws.iter_rows(values_only=True) if r[0]}
+    assert rows["Max offer that hits every target"][0] == 1_540_000
+    assert rows["Net operating income"][1] == 92_400
+    assert any("6 months, not a full T-12" in str(k) for k in rows)
