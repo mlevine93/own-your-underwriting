@@ -21,7 +21,7 @@ pip install -e ".[mcp]"     # from your copy of the code; adds the oyu-mcp comma
 | Tool | What it does |
 |---|---|
 | `underwrite_deal` | Rent roll and/or T-12 file paths in (plus optional offering memo, A/R aging, tax bill, insurance quote, loan quote, a saved mapping CSV, an as-of date). Writes "<Property> underwriting.xlsx" next to the files, never over an existing file ("... (2).xlsx" instead). Returns a `deal_id`, errors first, then warnings, tie-outs, headline numbers and every metric, each with `text` (as shown in the app) and `basis` (how it was computed and from which cells) |
-| `review_flags` | Every error and warning with its cell, the T-12 lines the rules weren't sure about, rent roll units with a status it couldn't read, and the category keys |
+| `review_flags` | Every error and warning with its cell, every T-12 line with its category (`needs_check` marks the ones the rules weren't sure about), rent roll units with a status it couldn't read, and the category keys. The assistant suggests categories from this; nothing changes until you approve |
 | `remap_lines` | The user's choices (T-12 line -> category, unit -> occupied / vacant / non_revenue). Reruns the deal, rewrites its workbook, and returns the headline numbers that changed, before and after |
 | `save_mapping` | Saves the mapping in use (built-in rules plus the user's choices) as a CSV for the next deal from the same manager or software |
 | `make_ic_memo` | IC memo (Word, Markdown) and deck (PowerPoint) from a workbook, after the user typed price, loan and growth in the yellow cells and saved it. Same as `oyu-report`. Blanks come back as a dash |
@@ -36,7 +36,7 @@ The AI options (`--om-ai`, `--docs-ai`) aren't exposed here. The assistant you'r
 There are two plugins:
 
 - `plugin/own-your-underwriting/`: the one listed in Claude's plugin directory. One `underwrite-deal` skill that has Claude run the `oyu` and `oyu-report` commands (installing the package first, with the user's OK). No MCP server or hooks, because the directory accepts plugins that start a program on the user's computer only from Verified organizations.
-- `plugin/own-your-underwriting-mcp/`: the server plus an `underwrite-deal` skill that tells Claude the order: errors first, quote numbers as returned, ask before remapping. Install it from this repo.
+- `plugin/own-your-underwriting-mcp/`: the server plus an `underwrite-deal` skill that tells Claude the order: errors first, quote numbers as returned, suggest T-12 categories, and remap only what you approve. Install it from this repo.
 
 This repo is also a plugin marketplace with both:
 
