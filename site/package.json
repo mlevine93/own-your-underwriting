@@ -9,7 +9,7 @@
     "export-waitlist": "node scripts/export-waitlist.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "2.9.0",
+    "@vercel/blob": "3.0.1",
     "pyodide": "314.0.8"
   }
 }
