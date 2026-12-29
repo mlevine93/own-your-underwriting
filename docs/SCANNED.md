@@ -116,7 +116,7 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Larkspur Flats rent roll (48 units) | office scan, 200 dpi | every metric exact, no errors |
 | Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
 | Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
-| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | all 82 lines exact after the clean-up (39 as read); 67 misreads fixed from the report's own totals and OCR's second looks, none wrongly; NOI matches the owner's to the cent (82% off as read; about 1% low before second looks); no errors left |
+| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | all 82 lines exact after the clean-up (39 as read); 67 misread month cells fixed from the report's own totals and OCR's second looks, none wrongly; NOI matches the owner's to the cent (82% off as read; about 1% low before second looks); no errors left |
 | Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 4 charges fixed from their unit's Total line, none wrongly (where the charge or the Total could each be the misread one, it stays an error); in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
 | Wrenfield Commons A/R aging (48 residents) | rough scan, 110 dpi, blurred | every bucket, current, past and grand total matches the owner's file (net 7% low as read); 38 misreads fixed from the report's totals; one unit number ('7206' / '7306') named in a warning |
 
