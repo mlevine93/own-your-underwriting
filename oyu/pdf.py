@@ -56,6 +56,30 @@ class PdfGrid(list):
     def __init__(self, rows=(), notes: list[tuple[str, str, str]] | None = None):
         super().__init__(rows)
         self.notes: list[tuple[str, str, str]] = notes or []  # (severity, message, ref)
+        # Scans: where each number-like OCR cell sits on its page, so scanfix can ask OCR to look again (read_again).
+        self.ocr_boxes: dict[str, tuple[int, tuple[int, int, int, int]]] = {}  # cell ref -> (page index, pixel box)
+        self._pdf: bytes | None = None  # the PDF itself, in memory only, for those second looks
+
+    def read_again(self, refs: list[str]) -> dict[str, list[str]]:
+        """Scans only: {cell ref: [text per look]} for the given cells, from OCR looking again at the same spot on
+        the page (oyu/ocr.py read_again). Cells with no OCR box, or no OCR on this computer, are left out. Keyed by
+        ref, so it still works on a copy of the grid with rows added or dropped."""
+        if not self._pdf or not refs:
+            return {}
+        from . import ocr as _ocr
+
+        wanted: dict[int, list[tuple[int, int, int, int]]] = {}
+        order: dict[int, list[str]] = {}
+        for rc in dict.fromkeys(refs):
+            if rc in self.ocr_boxes:
+                page, box = self.ocr_boxes[rc]
+                wanted.setdefault(page, []).append(box)
+                order.setdefault(page, []).append(rc)
+        try:
+            got = _ocr.read_again(self._pdf, wanted)
+        except _ocr.OcrUnavailable:
+            return {}
+        return {rc: texts for page, rcs in order.items() for rc, texts in zip(rcs, got.get(page, []))}
 
 
 @dataclass
@@ -76,6 +100,7 @@ class _Seg:
     malformed: bool = False  # OCR read something number-like that isn't shaped like a number
     ocr: bool = False
     faint: bool = False  # OCR: one or two characters read with low confidence; a speck if it sits between columns
+    box: tuple[int, int, int, int] | None = None  # OCR: pixels on the page (ocr.Word.box)
 
 
 @dataclass
@@ -195,14 +220,15 @@ def _ocr_lines(page_no: int, height: float, words: list) -> list[_Line]:
         for w in row:
             faint = len(w.text) <= 2 and w.conf < OCR_FAINT
             if prev is None or w.x0 - prev.x1 > OCR_SEGMENT_GAP * h_med or faint or segs[-1].faint:
-                segs.append(_Seg(w.text, w.x0, w.x1, w.conf, w.malformed, True, faint))
+                segs.append(_Seg(w.text, w.x0, w.x1, w.conf, w.malformed, True, faint, w.box))
             else:
                 s = segs[-1]
                 # One number OCR split in two at a faint comma ('(6 446.40)'): join it back, but mark it so it's checked.
                 split_number = w.x0 - prev.x1 < 0.6 * h_med and _NUMBER_PIECE.match(s.text) and _NUMBER_PIECE.match(w.text) and not s.text.endswith(")")
                 sep = "" if split_number else " "
+                box = (min(s.box[0], w.box[0]), min(s.box[1], w.box[1]), max(s.box[2], w.box[2]), max(s.box[3], w.box[3])) if s.box and w.box else None
                 segs[-1] = _Seg(s.text + sep + w.text, s.x0, w.x1, min(s.conf, w.conf) if not split_number else 0.0,
-                                s.malformed or w.malformed or bool(split_number), True)
+                                s.malformed or w.malformed or bool(split_number), True, box=box)
             prev = w
         lines.append(_Line(page_no, len(lines) + 1, min(w.top for w in row), height, segs, ocr=True))
     return lines
@@ -453,6 +479,8 @@ def read_pdf(data: bytes, filename: str, ocr: bool = True) -> PdfGrid:
             text = " ".join(parts)
             if segs and segs[0].ocr and len(segs) == 1 and (segs[0].malformed or _OCR_NUMBER.match(text)):
                 ocr_cells.append((len(grid), c_idx - 1, text, segs[0].malformed))
+                if segs[0].box:
+                    grid.ocr_boxes[ref] = (ln.page - 1, segs[0].box)
                 if segs[0].conf < OCR_LOW_CONFIDENCE and not segs[0].malformed:
                     low_conf.append(ref)
             if any(s.malformed for s in segs):
@@ -497,6 +525,7 @@ def read_pdf(data: bytes, filename: str, ocr: bool = True) -> PdfGrid:
     if scanned:
         grid.tie_tolerance = 0.005
         grid.scanned = True
+        grid._pdf = data
         grid.notes.append(_ocr_note(name, sorted(i + 1 for i in scanned), low_conf, unreadable, [a for _, _, a in scanned.values()], specks))
     grid.notes.append(("info", f"Read from a PDF: {len(pages)} page(s), {len(kept)} line(s), {len(cols)} column(s) laid out from text positions. Where the file prints totals they're tied out; a misread column shows up there as a mismatch.", f"{name} p1"))
     return grid

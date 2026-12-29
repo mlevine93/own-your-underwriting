@@ -108,6 +108,78 @@ def test_an_unreadable_cell_takes_the_only_reading_that_ties():
     assert _line(t, "Parking Income").months[6] == 1234.56
 
 
+def _second_looks(g: PdfGrid, looks: dict[tuple[str, int], list[str]]) -> PdfGrid:
+    """Stand in for OCR's second looks (oyu/ocr.py read_again): (line, month index) -> what each look read."""
+    by_ref = {}
+    for (label, k), texts in looks.items():
+        r = next(i for i, row in enumerate(g) if row[0].value == label)
+        by_ref[g[r][1 + k].ref] = texts
+    asked = []
+    g.read_again = lambda refs: asked.extend(refs) or {ref: by_ref[ref] for ref in refs if ref in by_ref}
+    g.asked = asked
+    return g
+
+
+def test_a_second_look_that_reads_the_page_right_is_used_where_the_totals_then_tie():
+    # May Parking 1,234.56 read as 1,284.86: two characters off, too far for the totals alone. A second look reads
+    # the printed 1,234.56, and with it both the line and the TOTAL INCOME column tie.
+    g = _second_looks(_t12({("Parking Income", 4): 1284.86}), {("Parking Income", 4): ["1,284.86", "1.234.56", ""]})
+    t = parse_t12(g)
+    assert _line(t, "Parking Income").months[4] == 1234.56
+    assert not [f for f in t.result.flags if f.severity == "error"]
+    assert any("read as '1284.86' is 1,234.56 (read again)" in f.message for f in t.result.flags)
+
+
+def test_a_second_look_that_doesnt_make_the_totals_tie_is_not_used():
+    g = _second_looks(_t12({("Parking Income", 4): 1284.86}), {("Parking Income", 4): ["1,294.56", "1.284.86"]})
+    t = parse_t12(g)
+    assert _line(t, "Parking Income").months[4] == 1284.86
+    assert [f for f in t.result.flags if f.severity == "error"]
+
+
+def test_a_second_look_that_would_break_a_column_that_tied_is_not_used():
+    # May is misread and nothing reads it right. June's second look (1,184.26) would make the Parking line tie, but
+    # June's column ties as printed, so that reading is wrong: left alone, and May stays an error.
+    g = _second_looks(_t12({("Parking Income", 4): 1284.86}), {("Parking Income", 5): ["1,184.26"]})
+    t = parse_t12(g)
+    assert _line(t, "Parking Income").months[4] == 1284.86
+    assert _line(t, "Parking Income").months[5] == 1234.56
+    assert [f for f in t.result.flags if f.severity == "error"]
+
+
+def test_second_looks_are_asked_only_for_lines_and_columns_that_dont_add_up():
+    g = _second_looks(_t12({("Parking Income", 4): 1284.86}), {})
+    parse_t12(g)
+    # Parking Income is row 4 of the grid and May is column F: only that line and that column are read again.
+    assert g.asked and all(ref.endswith("!F4") or ref.split("!")[1][1:] == "4" or ref.split("!")[1][0] == "F" for ref in g.asked)
+    g2 = _second_looks(_t12({}), {})
+    parse_t12(g2)
+    assert g2.asked == []  # everything ties: OCR isn't asked again
+
+
+def test_a_text_pdf_has_no_second_looks():
+    assert PdfGrid([[Cell(1.0, "t.pdf p1!A1")]]).read_again(["t.pdf p1!A1"]) == {}
+
+
+@needs_ocr
+def test_ocr_looks_again_at_the_same_spot_on_the_page(rough_t12):
+    # Every number-like OCR cell keeps where it sits on its page, so a second look reads the same printed number.
+    ref, (page, box) = next((r, pb) for r, pb in rough_t12.ocr_boxes.items() if pb[0] == 0)
+    cell = next(c for row in rough_t12 for c in row if c.ref == ref)
+    looks = rough_t12.read_again([ref])[ref]
+    assert len(looks) == len(ocr.LOOKS)
+    assert any(scanfix.page_digits(t) and scanfix.page_digits(t)[:3] == scanfix.page_digits(cell.text)[:3] for t in looks), (cell.text, looks)
+
+
+def test_shaped_value_reads_only_numbers_printed_in_the_report_shape():
+    assert scanfix.shaped_value("2.133.08") == 2133.08
+    assert scanfix.shaped_value("$50.00") == 550.0  # a rough 5 read as $
+    assert scanfix.shaped_value("§,713.27") == 5713.27
+    assert scanfix.shaped_value("(1,250.00)") == -1250.0
+    for text in ("366568", "2.278.586", "2,2700", "", "12/02/2026"):
+        assert scanfix.shaped_value(text) is None, text
+
+
 def test_looks_like_compares_digits_after_look_alikes():
     assert scanfix.looks_like("§,713.27", 5713.27)
     assert scanfix.looks_like("50", 550.0)  # a dropped digit
@@ -260,13 +332,15 @@ def test_rough_t12_scan_fixes_change_nothing_that_was_right(rough_t12, monkeypat
     noi = fixed.result.metric("NOI (T-12)")
     noi_close = abs(noi - WE["t12"]["noi"]) <= 0.02 * WE["t12"]["noi"]  # read as is, it was 82% off
     assert noi_close or any(m.startswith("NOI doesn't tie") for m in errors), noi
-    # How much the clean-up can fix depends on how this Tesseract build reads the rough scan: Ubuntu's 5.3.4 (Linux
-    # CI, OYU_OCR_REFERENCE=1) gets 33 cells and NOI within 1%; Windows builds 5.0-5.5.3 get 23-26 and leave bigger
-    # misreads (341,154.49 read as 31,184.49 is two characters off) as errors.
+    # How much the clean-up can fix depends on how this Tesseract build reads the rough scan. Ubuntu's 5.3.4 (Linux
+    # CI, OYU_OCR_REFERENCE=1), with OCR's second looks (a faint 5 read as '§' or '$', or dropped: '550.00' as '50'),
+    # gets every one of the 82 lines right and NOI to the cent (before second looks: 33 cells, 21 lines wrong, NOI
+    # about 1% low). Windows builds 5.0-5.5.3 read it differently; whatever they leave wrong stays an error (above).
     assert len(changed) >= 18, len(changed)
     if os.environ.get("OYU_OCR_REFERENCE"):
-        assert len(changed) >= 30, len(changed)
-        assert noi_close, noi
+        assert right_after == set(range(len(truth)))  # every cell of every line is the owner's number
+        assert round(noi, 2) == WE["t12"]["noi"], noi
+        assert not [m for m in errors if "doesn't tie" in m or "don't add up" in m], errors
 
 
 @needs_ocr

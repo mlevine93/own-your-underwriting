@@ -77,6 +77,16 @@ is pinned down twice. On a scan (never on a typed file or a text PDF) the reader
 Every change is a warning on that line (cell, text as read, value used), and a summary says how many. Anything the
 totals can't prove stays as read and stays an error.
 
+**Second looks (T-12).** If a section still doesn't add up after that, OCR looks again at every number in the lines
+and columns that are off, six ways: the same spot as is, drawn twice as big, softened, with bolder strokes, with
+thinner strokes, and as is with any character allowed (a faint 5 often reads as '§' or '$', which a digits-only read
+drops: '$50.00' is 550.00, '§,713.27' is 5,713.27). These readings are only candidates. One is used when, with it, a
+line or column that was off ties to the cent; it's the only set of readings (up to three cells) in that line or column
+that does; and it doesn't break a check that tied before. The totals never fill a cell in on their own here: on the
+rough Wrenfield T-12 that made wrong changes, because a section with many misreads can add up more than one way. The
+warning marks each such value "(read again)". This needs the PDF in memory while the file is read, as before; nothing
+is written to disk. It adds a few seconds, only on a scanned T-12 that doesn't add up.
+
 The rent roll gets the same treatment where it can be proven:
 
 - **Charges.** A unit whose charges miss its Total line: if exactly one cell (a charge or the Total) can be one
@@ -106,15 +116,15 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Larkspur Flats rent roll (48 units) | office scan, 200 dpi | every metric exact, no errors |
 | Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
 | Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
-| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | 56 of 82 lines exact after the clean-up (39 as read); 36 misreads fixed from the report's own totals, none wrongly; NOI within 1% (82% off as read); every miss left is an error on that line |
+| Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | all 82 lines exact after the clean-up (39 as read); 67 misreads fixed from the report's own totals and OCR's second looks, none wrongly; NOI matches the owner's to the cent (82% off as read; about 1% low before second looks); no errors left |
 | Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 4 charges fixed from their unit's Total line, none wrongly (where the charge or the Total could each be the misread one, it stays an error); in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
 | Wrenfield Commons A/R aging (48 residents) | rough scan, 110 dpi, blurred | every bucket, current, past and grand total matches the owner's file (net 7% low as read); 38 misreads fixed from the report's totals; one unit number ('7206' / '7306') named in a warning |
 
 The rough-scan numbers above are on Ubuntu's Tesseract 5.3.4. Other Tesseract builds read the same rough page a little
 differently (not a setting we control: the cleaned-up page Tesseract binarizes is identical, the words it reads differ).
-On the Windows builds (5.0 to 5.5.3, what the Windows app bundles) and Tesseract 5.5.1+ on Linux, the clean-up fixes
-about 20-26 T-12 cells instead of 33, so some lines and NOI stay off, each an error; the rent roll still has all 216
-units. One market rent misread as another rent its floorplan really has (B1 Reno 1,810 read as 1,820) can't be seen
+On the Windows builds (5.0 to 5.5.3, what the Windows app bundles) and Tesseract 5.5.1+ on Linux, the clean-up (before
+second looks) fixed about 20-26 T-12 cells instead of 33, so some lines and NOI stayed off, each an error; the rent
+roll still has all 216 units. One market rent misread as another rent its floorplan really has (B1 Reno 1,810 read as 1,820) can't be seen
 by the floorplan check; the file's total market rent not tying is the error that flags it. What holds on every build
 (tested): no right number is changed, every changed number is the owner's, and every number still wrong is in an error.
 `tests/test_scanfix.py` checks those on any build and the 5.3.4 quality numbers only where `OYU_OCR_REFERENCE=1`
@@ -126,7 +136,7 @@ The office scans come from `scripts/make_scan_samples.py` (tests/fixtures/scan/)
 ## Speed
 
 About 4 seconds a page for a dense page on a laptop-class CPU (a 3-page T-12 in ~12 seconds, a 21-page rent roll in
-under a minute). Text PDFs and Excel files are unaffected.
+under a minute). Second looks on a rough T-12 that doesn't add up take about 10 seconds more on 4 cores. Text PDFs and Excel files are unaffected.
 
 ## Optional: AI
 
