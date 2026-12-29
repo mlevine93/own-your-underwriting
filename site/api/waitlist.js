@@ -31,37 +31,42 @@ export function clean(body) {
   return { entry };
 }
 
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.setHeader('Allow', 'POST');
-    return res.status(405).json({ error: 'Method not allowed.' });
-  }
-  // Same-origin only.
-  const origin = req.headers.origin;
-  if (origin) {
+// `store` is Vercel Blob's put; tests pass a stand-in so nothing goes over the network.
+export function makeHandler(store = put) {
+  return async function handler(req, res) {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      return res.status(405).json({ error: 'Method not allowed.' });
+    }
+    // Same-origin only.
+    const origin = req.headers.origin;
+    if (origin) {
+      try {
+        if (new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'Forbidden.' });
+      } catch { return res.status(403).json({ error: 'Forbidden.' }); }
+    }
+    let body = req.body;
+    if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = null; } }
+    // Honeypot: bots fill the hidden field. Pretend it worked and store nothing.
+    if (body && typeof body.website === 'string' && body.website.trim()) return res.status(200).json({ ok: true });
+
+    const { entry, error } = clean(body);
+    if (error) return res.status(400).json({ error });
+
+    const key = createHash('sha256').update(entry.email).digest('hex').slice(0, 32);
     try {
-      if (new URL(origin).host !== req.headers.host) return res.status(403).json({ error: 'Forbidden.' });
-    } catch { return res.status(403).json({ error: 'Forbidden.' }); }
-  }
-  let body = req.body;
-  if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = null; } }
-  // Honeypot: bots fill the hidden field. Pretend it worked and store nothing.
-  if (body && typeof body.website === 'string' && body.website.trim()) return res.status(200).json({ ok: true });
-
-  const { entry, error } = clean(body);
-  if (error) return res.status(400).json({ error });
-
-  const key = createHash('sha256').update(entry.email).digest('hex').slice(0, 32);
-  try {
-    await put(`waitlist/${key}${entry.source === 'try' ? '-try' : ''}.json`, JSON.stringify({ ...entry, joined_at: new Date().toISOString() }), {
-      access: 'private',
-      contentType: 'application/json',
-      addRandomSuffix: false,
-      allowOverwrite: true,
-    });
-  } catch (e) {
-    console.error('waitlist store failed:', e && e.name); // no personal data in logs
-    return res.status(500).json({ error: 'Something went wrong on our side. Please try again.' });
-  }
-  return res.status(200).json({ ok: true });
+      await store(`waitlist/${key}${entry.source === 'try' ? '-try' : ''}.json`, JSON.stringify({ ...entry, joined_at: new Date().toISOString() }), {
+        access: 'private',
+        contentType: 'application/json',
+        addRandomSuffix: false,
+        allowOverwrite: true,
+      });
+    } catch (e) {
+      console.error('waitlist store failed:', e && e.name); // no personal data in logs
+      return res.status(500).json({ error: 'Something went wrong on our side. Please try again.' });
+    }
+    return res.status(200).json({ ok: true });
+  };
 }
+
+export default makeHandler();
