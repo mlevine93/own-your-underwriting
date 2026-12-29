@@ -126,7 +126,131 @@ def repair_t12(grid: list[list[Cell]], first_row: int, month_cols: list[int], to
             continue
         current.append(r)
     fixes = repair_blocks(grid, blocks, month_cols, total_col)
-    return [(label(r), fs) for r, fs in fixes.items()]
+    if hasattr(grid, "read_again"):
+        more = second_looks(grid, blocks, month_cols, total_col)
+        if more:
+            for r, fs in repair_blocks(grid, blocks, month_cols, total_col).items():
+                more.setdefault(r, []).extend(fs)
+            for r, fs in more.items():
+                seen = {f.ref: f for f in fixes.get(r, [])}
+                for f in fs:
+                    first = seen.get(f.ref)
+                    seen[f.ref] = Fix(f.ref, first.read_as, f.value, f.why) if first else f
+                fixes[r] = sorted(seen.values(), key=lambda f: f.ref)
+    return [(label(r), fs) for r, fs in sorted(fixes.items())]
+
+
+# A value OCR read on a second look, after look-alikes: '2,133.08', '2.133.08', '(1,250.00)'. The last mark before
+# two digits is the decimal point; any other marks must split off groups of three. Anything else isn't used.
+_SHAPED = re.compile(r"^(\(|-)?(\d{1,3}(?:[.,]\d{3})*)[.,](\d{2})(\)|-)?$")
+
+
+def shaped_value(text: str) -> float | None:
+    t = (text or "").strip().translate(_LOOKALIKE)
+    m = _SHAPED.match(t)
+    if not m:
+        return None
+    v = int(re.sub(r"\D", "", m.group(2))) + int(m.group(3)) / 100
+    return -v if m.group(1) or m.group(4) else v
+
+
+def _one_way(grid, blk, kind: str, k: int, options, cell, month_cols, total_col, most: int = 3):
+    """In one line (kind "row") or column ("col") that doesn't tie: the only set of second readings, fewest cells first
+    (up to `most`), that makes it tie without breaking a check that tied before. None if there's none or more than one.
+    The line's total never fills a cell in by itself here: on the rough Wrenfield T-12 that made 9 wrong changes,
+    because a section with many misreads has more than one way to add up."""
+    from itertools import combinations, product
+
+    rows, sub = blk
+    cols = list(month_cols) + [total_col]
+    ties = (lambda: _row_ties(k, cell, month_cols, total_col)) if kind == "row" else (lambda: _col_ties(blk, k, cell))
+    if ties():
+        return None
+    line = [(k, c) for c in cols] if kind == "row" else [(r, k) for r in rows + [sub]]
+    mine = [rc for rc in line if rc in options]
+
+    def other(rc):
+        return (lambda: _col_ties(blk, rc[1], cell)) if kind == "row" else (lambda: _row_ties(rc[0], cell, month_cols, total_col))
+
+    for n in range(1, min(most, len(mine)) + 1):
+        hits = []
+        for rcs in combinations(mine, n):
+            if sum(len(options[rc]) for rc in rcs) > 40:
+                continue
+            before = [other(rc)() for rc in rcs]
+            saved = [grid[r][c] for r, c in rcs]
+            for vals in product(*(options[rc] for rc in rcs)):
+                for (r, c), v, was in zip(rcs, vals, saved):
+                    grid[r][c] = Cell(float(v), was.ref)
+                if ties() and all(other(rc)() or not b for rc, b in zip(rcs, before)):
+                    hits.append(list(zip(rcs, vals)))
+            for (r, c), was in zip(rcs, saved):
+                grid[r][c] = was
+            if len(hits) > 1:
+                return None
+        if hits:
+            return hits[0]
+    return None
+
+
+def second_looks(grid, blocks: list[tuple[list[int], int]], month_cols: list[int], total_col: int,
+                 min_ties: int = 3) -> dict[int, list[Fix]]:
+    """Scans only, after repair_blocks: for each section that still doesn't add up, OCR looks again at every number in
+    the lines and columns that are off (oyu/ocr.py LOOKS: the same spot drawn bigger, and softened). A value read on
+    a second look is used only when, with it, a line or column that was off ties to the cent, it is the only second
+    reading in that line or column that does, and it doesn't break the cell's other check if that one tied before.
+    The value is then both read off the page and proven by a printed total. Returns {row: [fixes]}."""
+    cols = list(month_cols) + [total_col]
+
+    def cell(r: int, c: int) -> Cell | None:
+        row = grid[r]
+        return row[c] if c < len(row) else None
+
+    todo = []
+    for blk in blocks:
+        rows = blk[0] + [blk[1]]
+        ties = sum(1 for c in cols if _col_ties(blk, c, cell))
+        if ties < min(min_ties, len(cols) - 1):
+            continue  # a TOTAL row that isn't a plain sum of the lines above
+        bad_rows = [r for r in rows if not _row_ties(r, cell, month_cols, total_col)]
+        bad_cols = [c for c in cols if not _col_ties(blk, c, cell)]
+        if bad_rows or bad_cols:
+            spots = {(r, c) for r in bad_rows for c in cols} | {(r, c) for c in bad_cols for r in rows}
+            todo.append((blk, sorted(rc for rc in spots if cell(*rc) is not None)))
+    refs = [cell(*rc).ref for _, spots in todo for rc in spots]
+    if not refs:
+        return {}
+    looks = grid.read_again(refs)
+    fixes: dict[int, list[Fix]] = {}
+    for blk, spots in todo:
+        rows = blk[0] + [blk[1]]
+        options: dict[tuple[int, int], list[float]] = {}
+        for rc in spots:
+            cur = _num(cell(*rc))
+            seen = list(looks.get(cell(*rc).ref, []))
+            if cur is None:
+                seen.append(cell(*rc).text)  # the first read, with look-alikes: '§,713.27' is 5,713.27
+            vals = {round(v, 2) for t in seen if (v := shaped_value(t)) is not None}
+            vals = [v for v in sorted(vals) if cur is None or abs(v - cur) >= CENT]
+            if vals:
+                options[rc] = vals
+        for _ in range(len(options)):
+            found = None
+            for kind, k in [("row", r) for r in rows] + [("col", c) for c in cols]:
+                found = _one_way(grid, blk, kind, k, options, cell, month_cols, total_col)
+                if found:
+                    break
+            if not found:
+                break
+            for (r, c), v in found:
+                was = grid[r][c]
+                grid[r][c] = Cell(float(v), was.ref)
+                options.pop((r, c), None)
+                both = _row_ties(r, cell, month_cols, total_col) and _col_ties(blk, c, cell)
+                why = ("read again on the scan; its line and its column both tie with it" if both else
+                       "read again on the scan; the only second reading that makes its " + ("line" if kind == "row" else "section's TOTAL") + " tie")
+                fixes.setdefault(r, []).append(Fix(was.ref, was.text, v, why))
+    return fixes
 
 
 def repair_blocks(grid: list[list[Cell]], blocks: list[tuple[list[int], int]], month_cols: list[int],
@@ -353,11 +477,16 @@ def _need_from_col(blk: tuple[list[int], int], r: int, c: int, cell) -> float | 
 
 
 def describe(label: str, fixes: list[Fix]) -> str:
-    parts = [f"{f.ref.split('!')[-1]} read as '{f.read_as}' is {f.value:,.2f}" for f in fixes[:4]]
+    again = [f.why.startswith("read again") for f in fixes]
+    parts = [f"{f.ref.split('!')[-1]} read as '{f.read_as}' is {f.value:,.2f}{' (read again)' if a else ''}" for f, a in zip(fixes[:4], again)]
     more = f" and {len(fixes) - 4} more" if len(fixes) > 4 else ""
+    how = []
+    if not all(again):
+        how.append("its digits are within one character of the page (two for a cell OCR couldn't read at all)")
+    if any(again):
+        how.append("a value marked 'read again' is what OCR read on a second look at the same spot on the page")
     return (f"'{label}': misread on the scan and corrected from the report's own totals: {'; '.join(parts)}{more}. "
-            "Each is the only value that makes the report's printed totals tie, and its digits are within one character of the "
-            "page (two for a cell OCR couldn't read at all). Check the scan if this line matters.")
+            f"Each is the only value that makes the report's printed totals tie, and {'; '.join(how)}. Check the scan if this line matters.")
 
 
 # --- Unit numbers on a scanned rent roll -------------------------------------------------------------------------------

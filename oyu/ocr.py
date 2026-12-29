@@ -73,6 +73,7 @@ class Word:
     conf: float  # 0-100, Tesseract's own score (after a re-read, the re-read's score)
     reread: bool = False  # re-read digits-only because the first read was unsure or malformed
     malformed: bool = False  # looks like a number but isn't shaped like one even after the re-read: kept as text
+    box: tuple[int, int, int, int] | None = None  # pixels on the cleaned page, for a second look (see read_again)
 
 
 def bundled_dir() -> str | None:
@@ -243,18 +244,22 @@ def _strip_edges(text: str) -> str:
     return text.strip(" .,:;'\"|_—=*`‘’“”•»«")
 
 
-def _reread_many(img, boxes: list[tuple[int, int, int, int]]) -> list[tuple[str, float]]:
+def _reread_many(img, boxes: list[tuple[int, int, int, int]], look=None, digits_only: bool = True) -> list[tuple[str, float]]:
     """Read values again, digits and number marks only: every box cut out and stacked one under the other on a
     blank strip with room between them, so one Tesseract run re-reads a whole page's worth. Returns (text, confidence)
-    per box, in order; ("", 0) where nothing was read."""
+    per box, in order; ("", 0) where nothing was read. `look` changes each cut-out first (see LOOKS); digits_only=False
+    lets Tesseract print any character, so a '5' it takes for '§' or '$' comes back as that mark instead of vanishing."""
     from PIL import Image
 
     if not boxes:
         return []
-    if len(boxes) > REREAD_BATCH:  # Tesseract refuses images over 32,767 pixels tall
-        return _reread_many(img, boxes[:REREAD_BATCH]) + _reread_many(img, boxes[REREAD_BATCH:])
+    batch = REREAD_BATCH // 2 if look else REREAD_BATCH  # a cut-out drawn twice as big takes twice the height
+    if len(boxes) > batch:  # Tesseract refuses images over 32,767 pixels tall
+        return _reread_many(img, boxes[:batch], look, digits_only) + _reread_many(img, boxes[batch:], look, digits_only)
     pad, gap = 10, 24
     crops = [img.crop((max(0, x0 - pad), max(0, y0 - pad), x1 + pad, y1 + pad)) for x0, y0, x1, y1 in boxes]
+    if look:
+        crops = [look(c) for c in crops]
     width = max(c.width for c in crops) + 2 * pad
     height = sum(c.height + gap for c in crops) + gap
     strip = Image.new("L", (width, height), 255)
@@ -264,7 +269,8 @@ def _reread_many(img, boxes: list[tuple[int, int, int, int]]) -> list[tuple[str,
         strip.paste(c, (pad, y))
         spans.append((y, y + c.height))
         y += c.height + gap
-    words = _tsv_words(_run(strip, ["--psm", "6", *SAUVOLA, "-c", f"tessedit_char_whitelist={NUMBER_CHARS}", "tsv"]))
+    only = ["-c", f"tessedit_char_whitelist={NUMBER_CHARS}"] if digits_only else []
+    words = _tsv_words(_run(strip, ["--psm", "6", *SAUVOLA, *only, "tsv"]))
     found: list[list[tuple[int, str, float]]] = [[] for _ in boxes]
     for text, left, top, w, h, conf in words:
         mid = top + h / 2
@@ -276,6 +282,58 @@ def _reread_many(img, boxes: list[tuple[int, int, int, int]]) -> list[tuple[str,
     for parts in found:
         parts.sort()
         out.append(("".join(t for _, t, _ in parts), min(c for _, _, c in parts)) if parts else ("", 0.0))
+    return out
+
+
+def _bigger(img):
+    from PIL import Image
+
+    return img.resize((img.width * 2, img.height * 2), Image.LANCZOS)
+
+
+def _softer(img):
+    from PIL import ImageFilter
+
+    return img.filter(ImageFilter.GaussianBlur(1))
+
+
+def _bolder(img):
+    from PIL import ImageFilter
+
+    return img.filter(ImageFilter.MinFilter(3))  # dark strokes one pixel thicker: a broken '5' closes up
+
+
+def _thinner(img):
+    from PIL import ImageFilter
+
+    return img.filter(ImageFilter.MaxFilter(3))  # dark strokes one pixel thinner: a smudged '9' opens up
+
+
+# Other ways to look at the same printed number: (change to the cut-out, digits and number marks only?). As is,
+# drawn twice as big, softened, with bolder strokes, with thinner ones, and as is with any character allowed (a
+# rough '5' often reads as '§' or '$', which the digits-only reads drop: '$50.00' for 550.00). A rough scan reads
+# differently each way, and on the rough Wrenfield T-12 one of them often finds the printed digits where the first
+# read didn't. They are only ever candidates: oyu/scanfix.py uses one only where the report's own totals then tie,
+# and a misread that every look agrees on stays a misread.
+LOOKS = ((None, True), (_bigger, True), (_softer, True), (_bolder, True), (_thinner, True), (None, False))
+
+
+def read_again(data: bytes, wanted: dict[int, list[tuple[int, int, int, int]]]) -> dict[int, list[list[str]]]:
+    """Second looks at some numbers on scanned pages: {page index: [box, ...]} (boxes as Word.box) ->
+    {page index: [[text per look in LOOKS], ...]}, digits and number marks only. The page is drawn and cleaned
+    exactly as on the first read, in memory, so the boxes land on the same pixels."""
+    out: dict[int, list[list[str]]] = {}
+    if not wanted or missing():
+        return out
+    from concurrent.futures import ThreadPoolExecutor
+
+    pages = {i: _clean(raw)[0] for i, raw in _render(data, sorted(wanted)).items()}
+    jobs = [(i, n) for i in pages for n in range(len(LOOKS))]
+    # Each look on each page is its own Tesseract process, so they run side by side (as read_pages does).
+    with ThreadPoolExecutor(max_workers=max(1, min(len(jobs), os.cpu_count() or 2, 8))) as pool:
+        reads = dict(zip(jobs, pool.map(lambda job: _reread_many(pages[job[0]], wanted[job[0]], *LOOKS[job[1]]), jobs)))
+    for i in pages:
+        out[i] = [[_strip_edges(reads[(i, n)][k][0]) for n in range(len(LOOKS))] for k in range(len(wanted[i]))]
     return out
 
 
@@ -306,7 +364,8 @@ def _read_page(raw) -> tuple[float, list[Word], float]:
     for text, left, top, width, height, conf in _tsv_words(_run(img, ["--psm", "6", *SAUVOLA, "tsv"])):
         if text not in JOINERS and (not any(ch.isalnum() for ch in text) or _SPECK.match(text)):
             continue  # scanner specks and rules read as '.', ':', '—', '__—s': no value in them
-        w = Word(text, left * scale, (left + width) * scale, top * scale, (top + height) * scale, conf)
+        w = Word(text, left * scale, (left + width) * scale, top * scale, (top + height) * scale, conf,
+                 box=(left, top, left + width, top + height))
         if _numberish(text):
             w.text = _strip_edges(text)
             if not well_formed(w.text) or conf < LOW_CONFIDENCE or _SIGN_IN_DIGITS.search(w.text):
