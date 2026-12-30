@@ -106,3 +106,34 @@ test('handler: a storage failure is a plain 500 and logs no personal data', asyn
   } finally { console.error = orig; }
   assert.deepEqual(logged, ['waitlist store failed: BlobError']);
 });
+
+// The real @vercel/blob put, with the network swapped out: checks that the installed version still
+// sends our options (private, no random suffix, overwrite allowed) when the package is upgraded.
+// Blob 3.x calls the global fetch; a version that doesn't would reach for the network, so the timeout
+// turns that into a plain failure instead of a hang.
+test('handler: the real Blob library sends a private, fixed-name, overwriting write', { timeout: 15000 }, async () => {
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  const realToken = process.env.BLOB_READ_WRITE_TOKEN;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), method: init?.method, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+    return new Response(JSON.stringify({ url: 'https://store.private.blob.vercel-storage.com/x.json', downloadUrl: 'https://store/x', pathname: 'x.json', contentType: 'application/json', contentDisposition: 'inline' }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  process.env.BLOB_READ_WRITE_TOKEN = 'vercel_blob_rw_teststore_notarealsecret';
+  try {
+    const { default: handler } = await import('../api/waitlist.js');
+    const res = await call(handler, { body: ANA, origin: 'https://ownyourunderwriting.com' });
+    assert.equal(res.code, 200);
+    assert.equal(sent.length, 1);
+    const { url, method, headers } = sent[0];
+    assert.equal(method, 'PUT');
+    assert.match(decodeURIComponent(url), /pathname=waitlist\/[0-9a-f]{32}\.json/);
+    assert.equal(headers['x-vercel-blob-access'], 'private');
+    assert.equal(headers['x-add-random-suffix'], '0');
+    assert.equal(headers['x-allow-overwrite'], '1');
+    assert.equal(headers['x-content-type'], 'application/json');
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realToken === undefined) delete process.env.BLOB_READ_WRITE_TOKEN; else process.env.BLOB_READ_WRITE_TOKEN = realToken;
+  }
+});
