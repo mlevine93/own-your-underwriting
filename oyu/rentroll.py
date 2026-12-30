@@ -333,7 +333,9 @@ _STATUS_VOCAB = ("occupied", "vacant", "notice", "unrented", "rented", "leased",
 def _status_near(raw: str) -> tuple[str, str | None]:
     """For a status read off a scan: each word swapped for the one status word it's a near-spelling of, if that makes
     the status readable. Returns (status, the respelled text) or ("unknown", None). The caller flags every one."""
-    words = _norm(raw).split(" ")
+    # Scanner dirt or a stray digit run into the word ('486Occupred', '§=6Vacant') is dropped from its front first.
+    words = [re.sub(r"^[^a-z]+(?=[a-z]{4})", "", w) for w in _norm(raw).split(" ")]
+    words = [w for w in words if w]
     fixed = []
     for w in words:
         if w in _STATUS_VOCAB or len(w) < 4:
@@ -345,7 +347,7 @@ def _status_near(raw: str) -> tuple[str, str | None]:
         else:
             fixed.append(w)
     text = " ".join(fixed)
-    if text == " ".join(words):
+    if text == _norm(raw):
         return "unknown", None
     status = _status(text)
     return (status, text) if status != "unknown" else ("unknown", None)
@@ -452,6 +454,53 @@ def _scan_charge_fix(u: Unit, tc: Cell, got: float, page_text: dict[str, str]) -
     code, _a, ref = u.charges[i]
     u.charges[i] = (code, v, ref)
     return (u.unit, code, page_text.get(ref, ""), v, ref)
+
+
+def _scan_charge_second_looks(grid, units: list[Unit], charge_totals: dict[str, Cell], off: list, charge_fixes: list,
+                              page_text: dict[str, str], tol: float) -> list:
+    """Scans only: units whose charges still miss their Total line get a second OCR look at every charge and the Total
+    (PdfGrid.read_again, as on the T-12). A unit is fixed only when exactly one set of second readings (up to two
+    cells) makes it tie to the cent. Returns the units still off; fixes go in charge_fixes, with '(read again)'."""
+    from itertools import combinations, product
+
+    by_unit = {u.unit: u for u in units}
+    todo = [(uid, by_unit[uid], charge_totals[uid]) for uid, _why, _ref in off if uid in by_unit and charge_totals.get(uid) is not None]
+    refs = [ref for _, u, tc in todo for ref in [*(r for _, _, r in u.charges), tc.ref]]
+    looks = grid.read_again(refs) if refs else {}
+    still = []
+    done = set()
+    for uid, u, tc in todo:
+        cells = [(i, a, ref) for i, (_c, a, ref) in enumerate(u.charges)] + [(-1, tc.number, tc.ref)]
+        options = {}
+        for i, a, ref in cells:
+            vals = {round(v, 2) for t in looks.get(ref, []) if (v := scanfix.shaped_value(t)) is not None}
+            vals = [v for v in sorted(vals) if a is None or abs(v - a) >= 0.005]
+            if vals:
+                options[(i, ref)] = vals
+        cur = {i: a for i, a, _ in cells}
+        hits = []
+        for n in (1, 2):
+            for keys in combinations(options, n):
+                for vals in product(*(options[k] for k in keys)):
+                    trial = dict(cur)
+                    trial.update({k[0]: v for k, v in zip(keys, vals)})
+                    if None in trial.values():
+                        continue
+                    if abs(trial[-1] - sum(v for i, v in trial.items() if i >= 0)) <= tol:
+                        hits.append(list(zip(keys, vals)))
+            if hits:
+                break
+        if len(hits) != 1:
+            continue
+        for (i, ref), v in hits[0]:
+            if i < 0:
+                charge_fixes.append((uid, "Total line (read again)", tc.text, v, ref))
+            else:
+                code, _a, _r = u.charges[i]
+                u.charges[i] = (code, v, ref)
+                charge_fixes.append((uid, f"{code} (read again)", page_text.get(ref, ""), v, ref))
+        done.add(uid)
+    return [o for o in off if o[0] not in done]
 
 
 def _row_rent_charge(row: list[Cell], cols: dict[str, int], known: dict[str, str] | None = None) -> bool:
@@ -1193,6 +1242,21 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                 status, near = _status_near(raw_status)
                 if near:
                     ocr_statuses.append((uid, raw_status, near, st_cell.ref))
+            if status == "unknown" and scanned and not raw_status.strip() and cols["status"] > 0:
+                # A blank status on a scan, with a status word printed at the end of the cell to its left
+                # ('980 §«=6— Occupied'): OCR ran the two columns together. The word is on the page; it's used, with a warning.
+                left = row[cols["status"] - 1] if cols["status"] - 1 < len(row) else None
+                m = re.search(r"(?:^|[^A-Za-z])([A-Za-z][A-Za-z -]{3,})$", left.text) if left is not None else None
+                if m:
+                    tail = m.group(1)
+                    st2 = read_status(tail)
+                    near = None
+                    if st2 == "unknown":
+                        st2, near = _status_near(tail)
+                    if st2 != "unknown":
+                        status = st2
+                        flags.append(Flag("warning", "rent_roll", f"Unit {uid}: the status column is blank on the scan, but '{left.text}' "
+                                          f"ends in a status word, so the two columns were read together; counted as '{near or tail}'. Check it against the scan.", left.ref))
             if status == "unknown":
                 flags.append(Flag("warning", "rent_roll", f"Unit {uid}: status '{raw_status}' not recognized; not counted as occupied.", st_cell.ref if st_cell else unit_cell.ref))
         else:
@@ -1287,11 +1351,15 @@ def parse_rent_roll(grid: Grid, as_of: date | None = None, unit_status: dict[str
                     charge_fixes.append(fix)
                     continue
                 off.append((u.unit, f"its charges add up to {got:,.2f} but its Total line says {tc.number:,.2f}", tc.ref))
+        if scanned and off and hasattr(grid, "read_again"):
+            off = _scan_charge_second_looks(grid, units, charge_totals, off, charge_fixes, page_text, tol)
         if charge_fixes:
             shown = "; ".join(f"Unit {uid} {code} read as '{was}' is {v:,.2f}" for uid, code, was, v, _ in charge_fixes[:6])
+            again = any(code.endswith("(read again)") for _, code, _, _, _ in charge_fixes)
             flags.append(Flag("warning", "rent_roll", f"On this scan, {len(charge_fixes)} charge(s) were misread and corrected from the unit's own Total "
                               f"line: {shown}{' and more' if len(charge_fixes) > 6 else ''}. Each is the only charge one character from the page that "
-                              "makes its unit's Total tie; where two could, nothing was changed and the unit stays an error.", charge_fixes[0][4]))
+                              "makes its unit's Total tie" + (", or (read again) the only set of values OCR read on a second look at the same spot that does" if again else "")
+                              + "; where two could, nothing was changed and the unit stays an error.", charge_fixes[0][4]))
         for uid, why, ref in off[:20]:
             flags.append(Flag("error", "rent_roll", f"Unit {uid}: {why}. A charge (rent included) may be misread or missing; check this unit.", ref))
         if len(off) > 20:

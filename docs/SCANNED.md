@@ -92,6 +92,11 @@ The rent roll gets the same treatment where it can be proven:
 - **Charges.** A unit whose charges miss its Total line: if exactly one cell (a charge or the Total) can be one
   character off and make it tie, that value is used ('3' read for vtrash 30). If two could, nothing changes and the
   unit stays an error.
+  Still off after that, OCR takes a second look at the unit's charges and Total (as on the T-12): a set of readings
+  (up to two cells) is used only if it's the only one that makes the unit tie (petrent '38' is 35.00 on a second look).
+- **Status words.** A status with scanner dirt stuck to its front ('486Occupred') is read as the status it's spelled
+  like, and a blank status whose word ran into the cell before it ('980 §«=6— Occupied' under Sq Ft) is taken from
+  there. Both are warnings.
 - **Unit numbers.** On a rent roll sorted by unit number, a unit that breaks the order ('102' between 5101 and 5103, or
   1206 twice after 1204) is renumbered only when exactly one ascending numbering fits the units on either side, is
   not used elsewhere, and is one character from the page. Every renumbered unit is listed. Anything else keeps the
@@ -117,7 +122,7 @@ Measured on our own synthetic files (`tests/test_ocr.py`), not yet on real scans
 | Larkspur Flats T-12 | office scan, 200 dpi | every line and total exact, NOI ties |
 | Wrenfield Commons T-12 (82 lines) | office scan, 200 dpi | 76+ of 82 lines exact; every miss is an error on that line |
 | Wrenfield Commons T-12 | rough scan, 110 dpi, blurred | all 82 lines exact after the clean-up (39 as read); 67 misread month cells fixed from the report's own totals and OCR's second looks, none wrongly; NOI matches the owner's to the cent (82% off as read; about 1% low before second looks); no errors left |
-| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 4 charges fixed from their unit's Total line, none wrongly (where the charge or the Total could each be the misread one, it stays an error); in-place rent within about 1%; every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
+| Wrenfield Commons rent roll (216 units) | rough scan, 110 dpi, blurred | all 216 units counted (213 as read; 18 unit numbers renumbered, 2 left misnamed and flagged); 200 of 200 occupied units; 31 charges fixed from their unit's Total line (27 with a second look), none wrongly; in-place rent $10 from the owner's (one unit's misread, an error; about 1% low before); every misread rent is an error on that unit, every misread market rent is in the floorplan warning |
 | Wrenfield Commons A/R aging (48 residents) | rough scan, 110 dpi, blurred | every bucket, current, past and grand total matches the owner's file (net 7% low as read); 38 misreads fixed from the report's totals; one unit number ('7206' / '7306') named in a warning |
 
 The rough-scan numbers above are on Ubuntu's Tesseract 5.3.4. Other Tesseract builds read the same rough page a little

@@ -278,6 +278,55 @@ def test_a_charge_gap_two_cells_could_explain_stays_an_error():
     assert any(f.severity == "error" and f.message.startswith("Unit 104: its charges add up to 1,065.00") for f in rr.result.flags)
 
 
+def test_a_second_look_settles_a_charge_gap_two_cells_could_explain():
+    # rubs 60 read as 65: one character from 60, but the Total (1,060 -> 1,065) is too, so the totals alone can't
+    # say which. A second look at the rubs cell reads 60.00, and that alone makes the unit tie.
+    us = _units()
+    us[3] = ("104", 1000.0, [("rent", 1000.0), ("rubs", 65.0)], 1060.0)
+    g = _rr(us)
+    rubs_ref = next(row[5].ref for row in g if row[4].value == "rubs" and row[5].value == 65.0)
+    g.read_again = lambda refs: {rubs_ref: ["65.00", "60.00", ""]} if rubs_ref in refs else {}
+    rr = parse_rent_roll(g)
+    u = next(u for u in rr.units if u.unit == "104")
+    assert [a for _c, a, _r in u.charges] == [1000.0, 60.0]
+    assert any("Unit 104 rubs (read again) read as '65' is 60.00" in f.message for f in rr.result.flags)
+    assert not [f for f in rr.result.flags if f.severity == "error" and "Unit 104" in f.message]
+
+
+def test_a_second_look_that_could_fix_a_charge_two_ways_is_not_used():
+    us = _units()
+    us[3] = ("104", 1000.0, [("rent", 1000.0), ("rubs", 65.0)], 1060.0)
+    g = _rr(us)
+    r = next(i for i, row in enumerate(g) if row[5].value == 65.0)  # unit 104's rubs; its Total line is the next row
+    refs = {65.0: g[r][5].ref, 1060.0: g[r + 1][5].ref}
+    g.read_again = lambda asked: {refs[65.0]: ["60.00"], refs[1060.0]: ["1,065.00"]}  # either one ties: ambiguous
+    rr = parse_rent_roll(g)
+    assert [a for _c, a, _r in next(u for u in rr.units if u.unit == "104").charges] == [1000.0, 65.0]
+    assert any(f.severity == "error" and f.message.startswith("Unit 104: its charges add up to 1,065.00") for f in rr.result.flags)
+
+
+def test_a_status_with_scanner_dirt_run_into_it_is_read():
+    from oyu.rentroll import _status_near
+
+    assert _status_near("486Occupred") == ("occupied", "occupied")
+    assert _status_near("§=6Vacamt") == ("vacant", "vacant")
+    assert _status_near("486") == ("unknown", None)
+
+
+def test_a_blank_status_whose_word_ran_into_the_cell_before_it_is_read_on_a_scan():
+    # The scan ran sq ft and status together: '980 §«=6— Occupied' in Sq Ft, nothing under Unit Status.
+    rows = [["Unit", "Floorplan", "Sq Ft", "Unit Status", "Market Rent", "Rent"]]
+    rows += [[str(101 + i), "A1", 735.0, "Occupied", 1000.0, 1000.0] for i in range(20)]
+    rows.append(["121", "A1", "980 §«=6— Occupied", None, 1000.0, 1000.0])
+    g = PdfGrid([[Cell(v, f"r.pdf p1!{chr(65 + j)}{i + 1}") for j, v in enumerate(r)] for i, r in enumerate(rows)])
+    g.scanned, g.tie_tolerance = True, 0.005
+    rr = parse_rent_roll(g)
+    assert next(u for u in rr.units if u.unit == "121").status == "occupied"
+    assert any(f.severity == "warning" and "Unit 121: the status column is blank on the scan" in f.message for f in rr.result.flags)
+    g.scanned = False  # a typed file is read as printed: a blank status isn't taken from the next cell
+    assert next(u for u in parse_rent_roll(g).units if u.unit == "121").status == "unknown"
+
+
 def test_a_market_rent_no_other_unit_of_its_floorplan_shows_is_flagged_on_a_scan():
     us = _units()
     us[7] = ("108", 3000.0, [("rent", 1000.0), ("rubs", 60.0)], 1060.0)  # 1,000 read as 3,000
@@ -373,13 +422,24 @@ def test_rough_rent_roll_scan_renumbers_and_fixes_only_to_the_owners_numbers(rou
     for u in got - set(want):  # '66' for 6306 is two digits off, so it stays misnamed and the order check names it
         assert f"before Unit {u} " in errors or f"Unit {u} comes before" in errors, u
     fixes = next(f for f in rr.result.flags if "charge(s) were misread and corrected" in f.message)
-    fixed = re.findall(r"Unit (\S+) \S+ read as", fixes.message)
+    fixed = re.findall(r"Unit (\S+) \S+(?: \(read again\))? read as", fixes.message)
     # How many charges get fixed depends on the Tesseract build: Ubuntu's 5.3.4 (Linux CI, OYU_OCR_REFERENCE=1)
     # fixes 4; the build on an ARM Windows PC fixed 3 (Dec 21). Any build must fix at least one, and only to the
     # owner's amounts (checked below).
     assert fixed
     if os.environ.get("OYU_OCR_REFERENCE"):
         assert len(fixed) >= 4, fixed
+    # Every unit whose rent still differs from the owner's is named in an error (its charges miss its Total line).
+    for u in rr.units:
+        if u.unit in want and abs((u.rent or 0) - (want[u.unit].rent or 0)) >= 0.005:
+            assert f"Unit {u.unit}:" in errors, u.unit
+    if os.environ.get("OYU_OCR_REFERENCE") and _tesseract_version().startswith("5.3."):
+        # With second looks at the charges (a faint 5 read as 8: petrent 35 as 38) and status words run into dirt or
+        # into the next column ('486Occupred', '980 §«=6— Occupied'): 200 occupied units, in-place rent off by one
+        # unit's misread $10 (7202, an error). Before: 198 occupied, about 1% low.
+        m = {x.name: x.value for x in rr.result.metrics}
+        assert m["Occupied units"] == WE["rent_roll"]["occupied"]
+        assert abs(m["In-place rent, occupied units (monthly)"] - WE["rent_roll"]["inplace_rent_occupied"]) <= 20
     # Where the charge and the Total line could each be one character off (65.06 / 1,547.00), it stays an error.
     for unit in fixed:
         u = next(x for x in rr.units if x.unit == unit)
