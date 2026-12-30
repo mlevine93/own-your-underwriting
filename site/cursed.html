@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Cursed Rent Roll bounty | Own Your Underwriting</title>
+<meta name="description" content="Send us the worst rent roll or T-12 export you've ever had to clean, with the numbers scrambled. If the tool can't read it, we fix it in public. Free Pro for life.">
+<!-- PREVIEW ONLY: remove at launch, same as index.html. -->
+<meta name="robots" content="noindex, nofollow">
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#f7f5ef">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="mark" href="./"><span class="mark-icon" aria-hidden="true"></span>Own Your Underwriting</a>
+    <nav aria-label="Site">
+      <a href="./#how">How it works</a>
+      <a href="./#accuracy">Accuracy</a>
+      <a href="cursed.html" aria-current="page">Bounty</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<!-- DRAFT, not launched. Before this goes live (Mack's go only):
+     1. Replace [SUBMIT ADDRESS] with the real inbox Mack picks.
+     2. Confirm the reward (free Pro for life) with Mack.
+     3. The scoreboard below lists only our own synthetic files. Add a row per donated shape; never commit a donated file
+        (each one is rebuilt as a synthetic fixture in scripts/make_*_samples.py). -->
+<section class="hero wrap narrow">
+  <p class="eyebrow">The Cursed Rent Roll bounty</p>
+  <h1>Send us the <span class="hl">worst export</span> you've ever had to clean</h1>
+  <p class="lede">Merged cells, three header rows, subtotals in the middle, a total that doesn't foot. If Own Your Underwriting can't read your file, we fix it in public and you get Pro free for life.</p>
+  <p class="actions">
+    <a class="btn" href="#send">How to send one</a>
+    <a class="plain" href="#scoreboard">See the scoreboard</a>
+  </p>
+  <p class="note">Your real numbers never leave your desk. You scramble the file on your own computer first.</p>
+</section>
+
+<section class="wrap narrow" id="how-it-works" aria-labelledby="how-h">
+  <h2 id="how-h">How it works</h2>
+  <ol class="steps">
+    <li><p><strong>Scramble it on your computer.</strong> The scrub tool's shape-only mode takes out names, emails, phones and the property name. It multiplies every dollar by one hidden random factor and swaps unit numbers for U001, U002 and so on. The layout stays exactly as it was, and the file's own totals still tie.</p></li>
+    <li><p><strong>Look it over and send it.</strong> Open the scrambled copy before you send it. No tool catches every name.</p></li>
+    <li><p><strong>We fix it in public.</strong> If the tool misreads it, we rebuild that layout with made-up numbers, add it to the test suite and fix the parser. Every fix ships as a release, with a short post saying what broke. You get Pro for life, and your name on the scoreboard if you want it.</p></li>
+  </ol>
+</section>
+
+<section class="wrap narrow" id="send" aria-labelledby="send-h">
+  <h2 id="send-h">How to send one</h2>
+  <p>The easiest way: open <a href="/try/#scramble">Scramble a file to send us</a> on the try page, pick your file and press the button. It runs in your browser tab, nothing is uploaded, and the scrambled copy is saved to your computer.</p>
+  <p>Or, with Own Your Underwriting installed (self-host or the Windows app):</p>
+<pre><code>oyu-scrub "worst rent roll ever.xlsx" --shape-only</code></pre>
+  <p>Either way, it reads both files afterward and checks that every count matches and every dollar moved by the same factor. If that check fails, you get no copy: don't send the file, tell us instead.</p>
+  <p>Email the scrubbed copy to <strong>[SUBMIT ADDRESS]</strong>. Tell us which property-management system it came from, if you know, and what went wrong.</p>
+  <div class="plainbox">
+    <h3>What a scrambled file still shows</h3>
+    <ul>
+      <li>Hidden: names, emails, phone numbers, IDs, notes, the property name, unit numbers, and every real dollar amount.</li>
+      <li>Still visible: how many units there are, the floorplans, square feet, bedrooms, lease dates and the layout itself.</li>
+      <li>Only send a file if you're allowed to share that much. If you're not sure, ask first or don't send it.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="wrap narrow" aria-labelledby="rules-h">
+  <h2 id="rules-h">The rules</h2>
+  <ul>
+    <li>Excel (.xlsx) or CSV, scrambled with shape-only mode. We can't scrub PDFs yet; export the report to Excel or CSV from your system instead.</li>
+    <li>Only files you have the right to share. We'd rather go without the file than have you break an agreement.</li>
+    <li>We never post or commit your file. We rebuild the layout with made-up numbers, and only that rebuilt file goes into the code.</li>
+    <li>We delete the copy you sent once the rebuilt file is in the test suite.</li>
+    <li>One Pro-for-life reward per person, for the first file that shows us something new.</li>
+    <li>If the tool already reads your file cleanly, it goes on the scoreboard as a win. That counts too.</li>
+  </ul>
+</section>
+
+<section class="wrap" id="scoreboard" aria-labelledby="score-h">
+  <h2 id="score-h">Scoreboard</h2>
+  <p>Files sent in by analysts so far: <strong>0</strong>. The rows below are our own made-up files, built to look like common exports, so you can see how we score. They are not real property files.</p>
+  <div class="table-scroll">
+    <table class="compare">
+      <thead>
+        <tr><th scope="col">#</th><th scope="col">File shape</th><th scope="col">From</th><th scope="col">Result</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">1</th><td>Yardi-style rent roll, one row per charge</td><td>Ours (synthetic)</td><td>Reads clean: 7 of 7 checked numbers right</td></tr>
+        <tr><th scope="row">2</th><td>RealPage-style rent roll</td><td>Ours (synthetic)</td><td>Reads clean: 7 of 7</td></tr>
+        <tr><th scope="row">3</th><td>Entrata-style rent roll (CSV)</td><td>Ours (synthetic)</td><td>Reads clean: 7 of 7</td></tr>
+        <tr><th scope="row">4</th><td>AppFolio-style rent roll</td><td>Ours (synthetic)</td><td>Reads clean: 7 of 7</td></tr>
+        <tr><th scope="row">5</th><td>ResMan-style rent roll, two header rows</td><td>Ours (synthetic)</td><td>Reads clean: 7 of 7</td></tr>
+        <tr><th scope="row">6</th><td>Yardi-style T&#8209;12</td><td>Ours (synthetic)</td><td>Reads clean: 29 of 29 lines, income, expenses and NOI tie</td></tr>
+        <tr><th scope="row">7</th><td>RealPage-style 13-month T&#8209;12</td><td>Ours (synthetic)</td><td>Reads clean: 29 of 29, all tie</td></tr>
+        <tr><th scope="row">8</th><td>Entrata-style T&#8209;12 (CSV)</td><td>Ours (synthetic)</td><td>Reads clean: 29 of 29, all tie</td></tr>
+        <tr><th scope="row">9</th><td>AppFolio-style T&#8209;12</td><td>Ours (synthetic)</td><td>Reads clean: 29 of 29, all tie</td></tr>
+        <tr><th scope="row">10</th><td>ResMan-style T&#8209;12</td><td>Ours (synthetic)</td><td>Reads clean: 29 of 29, all tie</td></tr>
+        <tr><th scope="row">11</th><td>Rent roll behind a cover sheet</td><td>Ours (synthetic)</td><td>Reads clean. One of three shapes that used to fool the parser; fixed Dec 7</td></tr>
+        <tr><th scope="row">12</th><td>Rent roll with subtotal rows and a recap block</td><td>Ours (synthetic)</td><td>Reads clean. Fixed Dec 7</td></tr>
+        <tr><th scope="row">13</th><td>Rent roll with future residents and month-to-month leases</td><td>Ours (synthetic)</td><td>Reads clean. Fixed Dec 7</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="fine">Rows 1 to 10: the numbers come from <code>python scripts/coverage.py</code> on the files in <code>tests/fixtures/pms/</code>. Rows 11 to 13: <code>tests/fixtures/edge/</code>, tested in <code>tests/test_edge_shapes.py</code>. Each analyst file gets its own row here once it comes in, including the ones we can't read yet.</p>
+</section>
+
+<section class="closing wrap narrow">
+  <div class="cta">
+    <h2>Got one that's cursed?</h2>
+    <p>Scramble it, look it over, send it. We'll tell you what broke.</p>
+    <p><a class="btn" href="#send">How to send one</a></p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-row">
+    <p class="by">Made by Mack Levine.</p>
+  </div>
+</footer>
+</body>
+</html>

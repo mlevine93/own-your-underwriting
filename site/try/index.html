@@ -140,6 +140,21 @@
   <p class="actions left"><button class="btn secondary" id="recheck" type="button">Recheck</button></p>
 </section>
 
+<section class="wrap narrow try-panel" id="scramble" aria-labelledby="scramble-h">
+  <h2 id="scramble-h">Scramble a file to send us</h2>
+  <p class="note">For the <a href="/cursed.html">Cursed Rent Roll bounty</a>. This takes out names, emails, phones, IDs, notes and the property name, multiplies every dollar by one hidden random factor and swaps unit numbers for U001, U002. The layout stays and the totals still tie. It all happens in this tab, and the scrambled copy is saved to your computer.</p>
+  <label class="drop" for="scrub-file">
+    <span class="drop-title">Rent roll or T&#8209;12</span>
+    <span class="drop-hint">.xlsx or .csv</span>
+    <input type="file" id="scrub-file" accept=".xlsx,.xlsm,.csv">
+    <span class="drop-file" id="scrub-pick" aria-live="polite">No file picked</span>
+  </label>
+  <label class="asof">Other text to take out <small>optional: property name, address, owner, separated by commas</small><input type="text" id="scrub-names"></label>
+  <p class="actions left"><button class="btn secondary" id="scrub-run" type="button">Scramble and save a copy</button></p>
+  <div id="scrub-status" role="status" aria-live="polite"></div>
+  <p class="fine">Still visible in the copy: how many units there are, floorplans, square feet, bedrooms and lease dates. Only send it if you're allowed to share that much.</p>
+</section>
+
 <section class="wrap narrow try-proof" aria-labelledby="proof-h">
   <h2 id="proof-h">Don't take our word for it</h2>
   <ul class="plainlist">
